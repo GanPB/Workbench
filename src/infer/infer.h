@@ -2,6 +2,8 @@
 
 #include <glm/glm.hpp>
 
+#include <vector>
+
 #include "kernel/mesh.h"
 #include "render/Camera.h"
 
@@ -17,6 +19,7 @@ struct SnapHit {
     Vec3 point{0.0};
     int vertex = -1;
     int edge = -1;
+    int segment = -1;
     int face = -1;
     Vec3 axis{0.0};
     double pixelDistance = 0.0;
@@ -27,6 +30,9 @@ const char* snapLabel(SnapKind kind);
 
 struct InferQuery {
     const Mesh* mesh = nullptr;
+    /// Edges drawn outside any face. Without these, closing a triangle would not
+    /// snap to the point it started from.
+    const std::vector<Segment>* segments = nullptr;
     const Camera* camera = nullptr;
     glm::dvec2 screen{0.0};  // cursor, pixels from the top-left corner
     const Vec3* anchor = nullptr;

@@ -144,6 +144,55 @@ SnapHit infer(const InferQuery& query)
         }
     }
 
+    // Loose edges: lines drawn in empty space are not in the mesh yet, but they
+    // still have to be snappable, or a triangle could never be closed.
+    if (query.segments) {
+        for (const Segment& segment : *query.segments) {
+            for (const Vec3& point : {segment.a, segment.b}) {
+                glm::dvec2 screen;
+                if (!camera.project(point, screen)) continue;
+                const double distance = glm::distance(screen, query.screen);
+                if (distance > tolerance) continue;
+
+                SnapHit hit;
+                hit.kind = SnapKind::Endpoint;
+                hit.point = point;
+                hit.segment = static_cast<int>(&segment - query.segments->data());
+                consider(hit, kRankEndpoint, distance);
+            }
+
+            glm::dvec2 screenA;
+            glm::dvec2 screenB;
+            if (!camera.project(segment.a, screenA) || !camera.project(segment.b, screenB)) continue;
+
+            const glm::dvec2 ab = screenB - screenA;
+            const double lengthSquared = glm::dot(ab, ab);
+            double t = lengthSquared > 1e-12
+                           ? glm::dot(query.screen - screenA, ab) / lengthSquared
+                           : 0.0;
+            t = std::clamp(t, 0.0, 1.0);
+            const double distance = glm::distance(screenA + ab * t, query.screen);
+            if (distance > tolerance) continue;
+
+            const int index = static_cast<int>(&segment - query.segments->data());
+            const Vec3 midpoint = 0.5 * (segment.a + segment.b);
+            glm::dvec2 midpointScreen;
+            if (camera.project(midpoint, midpointScreen)) {
+                SnapHit hit;
+                hit.kind = SnapKind::Midpoint;
+                hit.point = midpoint;
+                hit.segment = index;
+                consider(hit, kRankMidpoint, glm::distance(midpointScreen, query.screen));
+            }
+
+            SnapHit onEdge;
+            onEdge.kind = SnapKind::OnEdge;
+            onEdge.point = segment.a + (segment.b - segment.a) * t;
+            onEdge.segment = index;
+            consider(onEdge, kRankOnEdge, distance);
+        }
+    }
+
     // Axis lock from the current anchor, which is what makes a line snap to the
     // red, green or blue axis as you draw it.
     if (mesh && query.anchor && query.allowAxis) {

@@ -114,7 +114,7 @@ void renderFrame(QOpenGLFunctions_3_3_Core& gl, Grid& grid, const Camera& camera
     gl.glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
     gl.glLineWidth(1.0f);
 
-    grid.draw(&gl, camera.viewProjection(), camera.target(), camera.distance());
+    grid.draw(&gl, camera.viewProjection(), camera.target(), camera.viewHeight());
     if (mesh) {
         mesh->draw(&gl, camera.viewProjection());
         mesh->drawOverlay(&gl, camera.viewProjection());
@@ -141,13 +141,11 @@ long drawnPixels(const QImage& rgb)
 /// The grid should always show a sane number of cells across the view.
 bool spacingStaysUsable()
 {
-    constexpr double kTanHalfFov = 0.3153;  // tan(35 degrees / 2)
-    for (double distance = 0.05; distance < 20000.0; distance *= 1.7) {
-        const double visibleHeight = 2.0 * distance * kTanHalfFov;
-        const double cells = visibleHeight / Grid::spacingFor(distance);
-        if (cells < 15.0 || cells > 60.0) {
-            std::printf("render_smoke: spacing %g at distance %g gives %g cells\n",
-                        Grid::spacingFor(distance), distance, cells);
+    for (double height = 0.03; height < 13000.0; height *= 1.7) {
+        const double cells = height / Grid::spacingFor(height);
+        if (cells < 10.0 || cells > 60.0) {
+            std::printf("render_smoke: spacing %g for view height %g gives %g cells\n",
+                        Grid::spacingFor(height), height, cells);
             return false;
         }
     }
@@ -269,6 +267,46 @@ int main(int argc, char** argv)
         std::printf("render_smoke: %-24s %ld drawn pixels: %s\n", testCase.label, drawn,
                     enough ? "ok" : "TOO EMPTY");
         ok = ok && enough;
+    }
+
+    // --- Zooming the way the app does: wheel notches, cursor anchored --------
+    // Regression test: the grid used to be spaced from the orbit distance, which
+    // never changes in parallel projection — zoom in there and the cells stayed
+    // metres wide while the view shrank to centimetres, so the ground looked
+    // blank.
+    {
+        struct ZoomCase {
+            bool orthographic;
+            int notches;
+            const char* label;
+            const char* file;
+        };
+        const ZoomCase zoomCases[] = {
+            {false, 60, "perspective, 60 wheel notches", "render_zoom_wheel.png"},
+            {true, 40, "parallel, 40 wheel notches", "render_ortho_zoom.png"},
+        };
+
+        for (const ZoomCase& zoomCase : zoomCases) {
+            Camera zoomCamera;
+            zoomCamera.setViewport(kWidth, kHeight);
+            zoomCamera.setOrthographic(zoomCase.orthographic);
+            for (int i = 0; i < zoomCase.notches; ++i)
+                zoomCamera.zoom(1.0, {kWidth * 0.5, kHeight * 0.5});
+
+            const double cells =
+                zoomCamera.viewHeight() / Grid::spacingFor(zoomCamera.viewHeight());
+            renderFrame(gl, grid, zoomCamera);
+
+            const QImage frame = fbo.toImage().convertToFormat(QImage::Format_RGB32);
+            frame.save(QString::fromLatin1(zoomCase.file));
+
+            const long drawn = drawnPixels(frame);
+            const bool enough = drawn >= 20000 && cells >= 10.0 && cells <= 60.0;
+            std::printf("render_smoke: %-31s view %.4g m, %.1f cells, %ld px: %s\n",
+                        zoomCase.label, zoomCamera.viewHeight(), cells, drawn,
+                        enough ? "ok" : "BLANK");
+            ok = ok && enough;
+        }
     }
 
     // --- Solid rendering: faces lit, edges darker ---------------------------

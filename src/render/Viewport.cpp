@@ -153,7 +153,7 @@ void Viewport::paintGL()
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
     glLineWidth(1.0f);
 
-    grid_.draw(this, camera_.viewProjection(), camera_.target(), camera_.distance());
+    grid_.draw(this, camera_.viewProjection(), camera_.target(), camera_.viewHeight());
 
     const glm::mat4 viewProjection = camera_.viewProjection();
     meshRenderer_.draw(this, viewProjection);
@@ -241,6 +241,7 @@ wb::InferQuery Viewport::inferQueryAt(const QPointF& position) const
 {
     wb::InferQuery query;
     query.mesh = &document_.mesh();
+    query.segments = &document_.looseEdges();
     query.camera = &camera_;
 
     // Mouse events are in logical pixels; the camera works in its own pixel

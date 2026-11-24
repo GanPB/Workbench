@@ -97,10 +97,10 @@ void main()
 constexpr int kAxisFloatsPerVertex = 7;  // vec3 position + vec4 color
 constexpr float kMajorEvery = 5.0f;
 
-/// Grid patch half-size and fade radius, as multiples of the camera distance.
-/// Tying both to the distance keeps the patch filling the view at every zoom
+/// Grid patch half-size and fade radius, as multiples of the visible height.
+/// Tying both to the view keeps the patch filling the screen at every zoom
 /// level, and keeping the patch finite keeps fragment coordinates precise.
-constexpr double kExtentFactor = 8.0;
+constexpr double kExtentFactor = 12.0;
 constexpr double kFadeStartFactor = 0.45;
 constexpr double kFadeEndFactor = 1.0;
 
@@ -112,11 +112,12 @@ struct AxisLine {
 
 }  // namespace
 
-double Grid::spacingFor(double cameraDistance)
+double Grid::spacingFor(double viewHeight)
 {
-    // Aim for roughly 30 minor cells across the visible height, then snap to a
-    // 1-2-5 ladder so the lines do not crawl while zooming.
-    const double ideal = std::clamp(0.0315 * cameraDistance, 1e-4, 1e6);
+    // Aim for roughly 20 minor cells across the visible height, then snap to a
+    // 1-2-5 ladder so the lines subdivide in steps instead of crawling. The
+    // clamps cover deep zoom in either projection without losing precision.
+    const double ideal = std::clamp(0.05 * viewHeight, 1e-5, 1e6);
     const double base = std::pow(10.0, std::floor(std::log10(ideal)));
     if (ideal / base >= 5.0) return base * 5.0;
     if (ideal / base >= 2.0) return base * 2.0;
@@ -213,10 +214,11 @@ bool Grid::buildAxes(QOpenGLFunctions_3_3_Core* gl)
 }
 
 void Grid::draw(QOpenGLFunctions_3_3_Core* gl, const glm::mat4& viewProjection,
-                const glm::dvec3& focus, double cameraDistance)
+                const glm::dvec3& focus, double viewHeight)
 {
-    const float spacing = static_cast<float>(spacingFor(cameraDistance));
-    const float extent = static_cast<float>(kExtentFactor * cameraDistance);
+    const double height = std::max(viewHeight, 1e-9);
+    const float spacing = static_cast<float>(spacingFor(height));
+    const float extent = static_cast<float>(kExtentFactor * height);
     const float fadeStart = static_cast<float>(kFadeStartFactor * extent);
     const float fadeEnd = static_cast<float>(kFadeEndFactor * extent);
 

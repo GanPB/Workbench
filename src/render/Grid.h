@@ -15,14 +15,16 @@ public:
 
     /// `focus` is the ground point the camera is looking at; the grid is built
     /// around it so it is always present under the view, at any zoom level.
+    /// `viewHeight` is the visible world height (see `Camera::viewHeight()`),
+    /// which is what makes the cells subdivide when zooming in.
     void draw(QOpenGLFunctions_3_3_Core* gl, const glm::mat4& viewProjection,
-              const glm::dvec3& focus, double cameraDistance);
+              const glm::dvec3& focus, double viewHeight);
 
     void destroy(QOpenGLFunctions_3_3_Core* gl);
 
-    /// Grid cell size in world units for a given camera distance. Exposed for
+    /// Grid cell size in world units for a given visible height. Exposed for
     /// testing: it should follow a 1-2-5 ladder and stay in a sane screen range.
-    static double spacingFor(double cameraDistance);
+    static double spacingFor(double viewHeight);
 
 private:
     bool buildPlane(QOpenGLFunctions_3_3_Core* gl);

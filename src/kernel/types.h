@@ -8,6 +8,13 @@ namespace wb {
 /// are narrowed to float.
 using Vec3 = glm::dvec3;
 
+/// A straight edge between two points. Geometry that is not part of a face yet
+/// (a line drawn in empty space) is stored as segments until a loop closes.
+struct Segment {
+    Vec3 a{0.0};
+    Vec3 b{0.0};
+};
+
 /// Tolerance for exact-ish geometric comparisons (orientation, coplanarity).
 inline constexpr double kGeometryEpsilon = 1e-9;
 

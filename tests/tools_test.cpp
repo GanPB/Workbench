@@ -56,11 +56,12 @@ double area(const wb::Document& document)
 }
 
 /// A cursor query aimed at a world point, the way the viewport builds it.
-wb::InferQuery queryAt(const Camera& camera, const wb::Mesh& mesh, const wb::Vec3& world,
+wb::InferQuery queryAt(const Camera& camera, const wb::Document& document, const wb::Vec3& world,
                        double tolerance = 4.0)
 {
     wb::InferQuery query;
-    query.mesh = &mesh;
+    query.mesh = &document.mesh();
+    query.segments = &document.looseEdges();
     query.camera = &camera;
     query.tolerancePixels = tolerance;
 
@@ -80,7 +81,7 @@ void rectangleWithTypedSize()
     wb::RectangleTool tool(document);
     tool.activate();
 
-    const wb::InferQuery start = queryAt(camera, document.mesh(), wb::Vec3(0.0, 0.0, 0.0));
+    const wb::InferQuery start = queryAt(camera, document, wb::Vec3(0.0, 0.0, 0.0));
     check(!tool.click(start), "the first rectangle click only places the corner");
     check(tool.hasCorner(), "the rectangle tool remembers the first corner");
 
@@ -108,9 +109,9 @@ void rectangleByClicks()
     wb::RectangleTool tool(document);
     tool.activate();
 
-    check(!tool.click(queryAt(camera, document.mesh(), wb::Vec3(0.0, 0.0, 0.0))),
+    check(!tool.click(queryAt(camera, document, wb::Vec3(0.0, 0.0, 0.0))),
           "first click places the corner");
-    check(tool.click(queryAt(camera, document.mesh(), wb::Vec3(3.0, 2.0, 0.0))),
+    check(tool.click(queryAt(camera, document, wb::Vec3(3.0, 2.0, 0.0))),
           "second click commits the rectangle");
 
     const wb::Mesh& mesh = document.mesh();
@@ -130,14 +131,14 @@ void inferenceHits()
     document.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(4.0, 0.0, 0.0),
                       wb::Vec3(4.0, 3.0, 0.0), wb::Vec3(0.0, 3.0, 0.0)});
 
-    const wb::SnapHit endpoint = wb::infer(queryAt(camera, document.mesh(), wb::Vec3(4.0, 0.0, 0.0)));
+    const wb::SnapHit endpoint = wb::infer(queryAt(camera, document, wb::Vec3(4.0, 0.0, 0.0)));
     check(endpoint.valid, "an endpoint is inferred");
     check(endpoint.kind == wb::SnapKind::Endpoint, "corner snaps as an endpoint, got " +
                                                        std::string(wb::snapLabel(endpoint.kind)));
     check(glm::distance(endpoint.point, wb::Vec3(4.0, 0.0, 0.0)) < 1e-9,
           "endpoint is at the corner");
 
-    const wb::SnapHit midpoint = wb::infer(queryAt(camera, document.mesh(), wb::Vec3(2.0, 0.0, 0.0)));
+    const wb::SnapHit midpoint = wb::infer(queryAt(camera, document, wb::Vec3(2.0, 0.0, 0.0)));
     check(midpoint.kind == wb::SnapKind::Midpoint, "edge centre snaps as a midpoint, got " +
                                                        std::string(wb::snapLabel(midpoint.kind)));
     check(glm::distance(midpoint.point, wb::Vec3(2.0, 0.0, 0.0)) < 1e-9,
@@ -146,12 +147,12 @@ void inferenceHits()
     // A tight tolerance: the midpoint of this 3 m edge is only a few pixels
     // away, and midpoints outrank on-edge points.
     const wb::SnapHit onEdge =
-        wb::infer(queryAt(camera, document.mesh(), wb::Vec3(0.0, 1.0, 0.0), 1.5));
+        wb::infer(queryAt(camera, document, wb::Vec3(0.0, 1.0, 0.0), 1.5));
     check(onEdge.kind == wb::SnapKind::OnEdge, "a point along an edge snaps on edge, got " +
                                                    std::string(wb::snapLabel(onEdge.kind)));
 
     // Along the X axis from the corner, with no geometry out there: axis lock.
-    wb::InferQuery axisQuery = queryAt(camera, document.mesh(), wb::Vec3(6.0, 0.0, 0.0));
+    wb::InferQuery axisQuery = queryAt(camera, document, wb::Vec3(6.0, 0.0, 0.0));
     const wb::Vec3 anchor(0.0, 0.0, 0.0);
     axisQuery.anchor = &anchor;
     const wb::SnapHit axis = wb::infer(axisQuery);
@@ -175,11 +176,11 @@ void lineSplitsFace()
     wb::LineTool tool(document);
     tool.activate();
 
-    const wb::InferQuery start = queryAt(camera, document.mesh(), wb::Vec3(2.0, 0.0, 0.0));
+    const wb::InferQuery start = queryAt(camera, document, wb::Vec3(2.0, 0.0, 0.0));
     check(!tool.click(start), "the first line click only sets the anchor");
     check(tool.hasAnchor(), "the line tool holds an anchor");
 
-    const wb::InferQuery end = queryAt(camera, document.mesh(), wb::Vec3(2.0, 3.0, 0.0));
+    const wb::InferQuery end = queryAt(camera, document, wb::Vec3(2.0, 3.0, 0.0));
     check(tool.click(end), "the second line click cuts the face");
 
     const wb::Mesh& mesh = document.mesh();
@@ -210,6 +211,54 @@ void lineSplitsFace()
                            std::to_string(shared) + " half-edges");
 }
 
+void triangleClosesIntoFace()
+{
+    wb::Document document;
+    Camera camera;
+    camera.setViewport(800, 600);
+    // Off the symmetric default view: in the isometric default, a point that
+    // moves (+x, -y) projects onto the same screen column as its anchor, and the
+    // Z-axis inference legitimately captures the cursor there.
+    camera.orbit(53.0, -17.0);
+
+    wb::LineTool tool(document);
+    tool.activate();
+
+    const wb::Vec3 a(0.0, 0.0, 0.0);
+    const wb::Vec3 b(2.0, 0.0, 0.0);
+    const wb::Vec3 c(0.0, 2.0, 0.0);
+
+    check(!tool.click(queryAt(camera, document, a)), "the first click only sets the anchor");
+    check(tool.click(queryAt(camera, document, b)), "the second click draws the first edge");
+    check(document.looseEdges().size() == 1, "one loose edge exists so far");
+
+    // A loose edge is not in the mesh, but its midpoint must still snap, or
+    // chaining would feel broken.
+    const wb::SnapHit looseMidpoint = wb::infer(queryAt(camera, document, wb::Vec3(1.0, 0.0, 0.0)));
+    check(looseMidpoint.kind == wb::SnapKind::Midpoint,
+          "a drawn line's midpoint snaps as a midpoint, got " +
+              std::string(wb::snapLabel(looseMidpoint.kind)));
+
+    check(tool.click(queryAt(camera, document, c)), "the third click draws the second edge");
+    check(document.looseEdges().size() == 2, "two loose edges exist so far");
+
+    // The closing click has to land on the very first point.
+    check(tool.click(queryAt(camera, document, a)), "the closing click commits");
+    check(tool.snap().kind == wb::SnapKind::Endpoint,
+          "the closing point snaps to an endpoint, got " +
+              std::string(wb::snapLabel(tool.snap().kind)));
+    check(glm::distance(tool.snap().point, a) < 1e-9, "the closing point is the first point");
+
+    check(document.mesh().faceCount() == 1, "a closed loop becomes one face, got " +
+                                                std::to_string(document.mesh().faceCount()));
+    check(document.looseEdges().empty(), "the loose edges are consumed by the face");
+    check(document.mesh().vertexCount() == 3, "the triangle has three vertices");
+    check(near(area(document), 2.0, 1e-6), "triangle area is 2, got " +
+                                               std::to_string(area(document)));
+    check(document.mesh().faces()[0].normal.z > 0.99, "the triangle normal points up");
+    checkValid(document, "after closing a triangle");
+}
+
 void typedLengthDrawsLooseEdge()
 {
     wb::Document document;
@@ -219,11 +268,11 @@ void typedLengthDrawsLooseEdge()
     wb::LineTool tool(document);
     tool.activate();
 
-    const wb::InferQuery start = queryAt(camera, document.mesh(), wb::Vec3(0.0, 0.0, 0.0));
+    const wb::InferQuery start = queryAt(camera, document, wb::Vec3(0.0, 0.0, 0.0));
     tool.click(start);
 
     // Hovering down -Y while holding the anchor gives the direction.
-    tool.hover(queryAt(camera, document.mesh(), wb::Vec3(0.0, -5.0, 0.0)));
+    tool.hover(queryAt(camera, document, wb::Vec3(0.0, -5.0, 0.0)));
     check(tool.applyLength(2.5), "a typed length commits a segment");
 
     check(document.looseEdges().size() == 1, "the segment is kept as a loose edge");
@@ -244,6 +293,7 @@ int main()
     rectangleByClicks();
     inferenceHits();
     lineSplitsFace();
+    triangleClosesIntoFace();
     typedLengthDrawsLooseEdge();
 
     if (g_failures == 0) {

@@ -53,6 +53,11 @@ public:
     /// constant decoration such as snap markers.
     double worldPerPixel() const;
 
+    /// Visible world height at the target. The grid uses this as its scale
+    /// reference, so it subdivides in parallel projection too (where the orbit
+    /// distance never changes while zooming).
+    double viewHeight() const { return 2.0 * halfHeightAtTarget(); }
+
     glm::dvec2 viewportSize() const
     {
         return {static_cast<double>(width_), static_cast<double>(height_)};

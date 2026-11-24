@@ -2,8 +2,8 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
-Last updated: 2026-11-24 (session 4: drawing tools, inference, face splitting)
-Current milestone: **M1 (Shell) — complete**, **M2 (Kernel v1) — complete**, **M3 (Draw) — core done**
+Last updated: 2026-11-24 (session 5: loop closing, loose-edge snapping, grid scale)
+Current milestone: **M1 (Shell) — complete**, **M2 (Kernel v1) — complete**, **M3 (Draw) — done**
 Next milestone: **M4 (Push/Pull)**
 
 ---
@@ -31,6 +31,68 @@ cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug
 cmake --build build
 (cd build && ctest --output-on-failure)
 ```
+
+## Session 5 — fixes from user testing
+
+**Reported:** (1) drawing a triangle, the last edge does not seem to snap to the first point — is
+that the expected workflow? (2) zooming in does not make the grid finer, and it looks blank when
+zoomed in far.
+
+Both were real defects, and (1) was two defects.
+
+### 1. Loose edges were invisible to inference — fixed
+
+The expected workflow *is* to click the first point again to close the triangle (SketchUp closes
+the loop and makes a face). It failed because drawn lines live in `Document::looseEdges_` until
+geometry encloses them, and `infer()` only looked at the **mesh**. So a triangle's own edges offered
+no snap points at all — no endpoint, no midpoint, no on-edge.
+
+- `Segment` moved to `kernel/types.h` (it is geometry, not document state).
+- `InferQuery` gained `const std::vector<Segment>* segments`, and `infer()` now produces endpoint,
+  midpoint and on-edge candidates from loose edges at the same ranks as mesh edges.
+- `Viewport::inferQueryAt()` passes `document_.looseEdges()`.
+
+### 2. A closed loop now becomes a face — new
+
+`Document::closeLoops()` welds loose-edge endpoints into graph nodes, BFS-searches for a path
+between the new edge's endpoints, checks the resulting polygon is planar, and adds it as a face,
+consuming the segments. It runs after every loose edge is added, so three lines make a triangle and
+four make a square, exactly as in SketchUp. On failure nothing is consumed.
+
+Ground faces are flipped to point up. Duplicate loose edges are refused.
+
+### 3. Grid spacing was tied to the orbit distance — fixed
+
+`Grid::spacingFor()` took the camera **distance**, which never changes in parallel projection (only
+`orthoHeight_` does). Zoom in there and the cells stayed metres wide while the view shrank to
+centimetres: the ground looked blank. It also measured the patch and the fade from the distance.
+
+- `Camera::viewHeight()` = visible world height at the target (perspective: `2·d·tan(fov/2)`,
+  parallel: `orthoHeight_`).
+- `Grid::draw(..., viewHeight)` and `Grid::spacingFor(viewHeight)` now work from that, so cells
+  subdivide in **both** projections, and the patch stays `12 × viewHeight` across.
+
+### Verification
+
+```
+ctest --output-on-failure   → 4/4 passed, zero warnings
+tools_test    triangle drawn click-by-click: loose midpoint snaps, closing click snaps to the
+              first point, loop becomes one face, loose edges consumed, area 2, normal up
+render_smoke  new camera-zoom cases using the app's own wheel path:
+              perspective 60 notches → view 0.032 m, 32 cells, 376k px: ok
+              parallel   40 notches → view 0.421 m, 21 cells, 208k px: ok
+              (the parallel case drew a blank ground before the fix)
+```
+
+`render_ortho_zoom.png` was inspected: a full, correctly subdivided grid at 0.42 m across.
+
+### Deliberate behaviour, not a bug
+
+Axis inference can capture the cursor when the axis line through the anchor projects onto it. The
+default isometric view makes any move of `(+x, −y)` screen-vertical, so a click "behind" the
+anchor along the view's up direction can land on the Z axis instead of the ground — the preview
+turns blue when it does. SketchUp behaves the same way. `triangleClosesIntoFace` therefore orbits
+off the symmetric default before clicking; do not "fix" the test by relaxing the assertions.
 
 ## Session 4 — M3 (Draw)
 
@@ -101,8 +163,8 @@ the mouse moves. All of that needs one run on your desktop.
 - **Rectangle is ground-plane only.** The plane of the clicked face comes with push/pull.
 - **A line ending inside a face** stays a loose edge instead of splitting it; a chord must run
   boundary to boundary. A chord across two coplanar faces cuts only the first.
-- Loose edges are not used by inference (only mesh vertices and edges are), and duplicate/overlapping
-  loose edges are not merged.
+- Loose edges now feed inference and close into faces (session 5), but overlapping loose edges are
+  only deduplicated when they are identical end to end.
 - Snap ranking is by category only; there is no "closest wins across categories" blend, and no
   parallel/perpendicular inference yet.
 
@@ -196,7 +258,7 @@ projected pixels. Frame inspected: correct occlusion, clean 1px edges, grid and 
 | `src/render/Camera.{h,cpp}` | Turntable camera, `f64`, perspective/ortho, `rayThrough()`, `project()` |
 | `src/render/Grid.{h,cpp}` | Procedural antialiased ground grid + axis lines |
 | `src/render/MeshRenderer.{h,cpp}` | Flat-shaded solid pass, depth-biased edges, coloured overlay pass |
-| `src/model/document.{h,cpp}` | Owns the mesh + loose edges, revision counter, `addFace`/`addEdge` |
+| `src/model/document.{h,cpp}` | Owns the mesh + loose edges, revision counter, `addFace`/`addEdge`/`closeLoops` |
 | `src/infer/infer.{h,cpp}` | Screen-space snapping: endpoint, midpoint, edge, axis, face, ground |
 | `src/tools/tools.{h,cpp}` | `LineTool`, `RectangleTool` state machines (no Qt, no GL) |
 | `src/kernel/types.h` | `Vec3`, tolerances |

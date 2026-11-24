@@ -182,15 +182,23 @@ center — only the projection changes.
 ### 7.6 The grid is procedural, not geometry
 
 The ground grid is computed per fragment with `fwidth` antialiasing and a spacing that snaps to a
-1-2-5 ladder based on camera distance. Fixed-spacing line geometry turns into moire and aliasing
-at every zoom level; procedural is both shorter and resolution-independent. Axes stay real
+1-2-5 ladder based on the **visible world height** (`Camera::viewHeight()`), not the orbit
+distance — the distance never changes in parallel projection, so using it left the grid metres
+wide while the view shrank to centimetres. Fixed-spacing line geometry turns into moire and
+aliasing at every zoom level; procedural is both shorter and resolution-independent. Axes stay real
 geometry so they can carry per-vertex colors and be extended.
 
 ### 7.7 Inference is a pure function
 
-`infer(sceneSnapshot, cursorPixels, camera, activeTool) → candidates`, ranked, with a
-**pixel-space** snap tolerance. Pixel-space is what makes snapping feel identical at every zoom
-level. Keep it free of Qt widgets so it can be unit-tested.
+`infer(sceneSnapshot, cursorPixels, camera, activeTool, anchor) → SnapHit`, with a **pixel-space**
+snap tolerance. Pixel-space is what makes snapping feel identical at every zoom level. The scene
+snapshot is the mesh **plus the loose edges**, because a line drawn in empty space is not in the
+mesh yet but must still offer endpoints and midpoints — without that, a triangle can never be
+closed. Keep it free of Qt widgets so it can be unit-tested.
+
+A closed loop of loose edges becomes a face (`Document::closeLoops`): three lines make a triangle.
+Axis inference outranks plain ground placement, so a click that lines up with an axis through the
+anchor lands on that axis and shows the axis colour — that is deliberate, and matches SketchUp.
 
 ### 7.8 One tool shape
 
@@ -275,7 +283,7 @@ GL code behind it, via the harness. See `docs/STATUS.md`.
 |---|---|---|
 | M1 | Shell **— done** | Window, viewport, camera (orbit/pan/zoom-to-cursor/persp⇄parallel), adaptive grid, axes, menus, measurements box, status bar |
 | M2 | Kernel v1 **— done except splitting** | Half-edge mesh; welded face creation, coplanar merge (heal), triangulation; solids render with depth-biased edges. `splitFaceByLine` deferred to M3, where drawing first needs it |
-| M3 | Draw **— core done** | Inference (endpoint/midpoint/on-edge/axis/on-face/ground), Line + Rectangle, face splitting on draw, typed dimensions. Still missing: selection, box select |
+| M3 | Draw **— done** | Inference (endpoint/midpoint/on-edge/axis/on-face/ground, mesh and loose edges), Line + Rectangle, face splitting on draw, loop closing into faces, typed dimensions. Still missing: selection, box select |
 | M4 | Push/Pull | Extrude a planar face with correct side walls; Erase; Circle; Polygon |
 | M5 | Move | Move/copy, Rotate, Scale, Tape Measure, Text, full undo/redo |
 | M6 | Document | Save/load, groups, flat colors, Zoom Extents on real bounds |

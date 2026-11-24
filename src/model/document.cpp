@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <queue>
 
 namespace wb {
 namespace {
@@ -155,9 +156,146 @@ bool Document::addEdge(const Vec3& a, const Vec3& b)
         }
     }
 
+    for (const Segment& existing : looseEdges_) {
+        const bool same = glm::distance(existing.a, start) <= kWeldTolerance &&
+                          glm::distance(existing.b, end) <= kWeldTolerance;
+        const bool reversed = glm::distance(existing.a, end) <= kWeldTolerance &&
+                              glm::distance(existing.b, start) <= kWeldTolerance;
+        if (same || reversed) return false;
+    }
+
     looseEdges_.push_back(Segment{start, end});
+    closeLoops();
     touch();
     return true;
+}
+
+int Document::closeLoops()
+{
+    int created = 0;
+    bool progress = true;
+
+    while (progress) {
+        progress = false;
+        if (looseEdges_.size() < 3) break;
+
+        // Weld the segment endpoints into graph nodes. Document-scale counts are
+        // small enough that a linear search is honest and obviously correct.
+        std::vector<Vec3> nodes;
+        const auto nodeOf = [&nodes](const Vec3& point) {
+            for (std::size_t i = 0; i < nodes.size(); ++i) {
+                if (glm::distance(nodes[i], point) <= kWeldTolerance)
+                    return static_cast<int>(i);
+            }
+            nodes.push_back(point);
+            return static_cast<int>(nodes.size()) - 1;
+        };
+
+        struct Link {
+            int a = -1;
+            int b = -1;
+            int segment = -1;
+        };
+        std::vector<Link> links;
+        links.reserve(looseEdges_.size());
+        for (std::size_t i = 0; i < looseEdges_.size(); ++i) {
+            links.push_back(Link{nodeOf(looseEdges_[i].a), nodeOf(looseEdges_[i].b),
+                                 static_cast<int>(i)});
+        }
+
+        for (std::size_t candidate = 0; candidate < links.size() && !progress; ++candidate) {
+            const int from = links[candidate].a;
+            const int to = links[candidate].b;
+            if (from == to) continue;
+
+            std::vector<int> parentNode(nodes.size(), -1);
+            std::vector<int> parentLink(nodes.size(), -1);
+            std::vector<char> visited(nodes.size(), 0);
+            std::queue<int> frontier;
+            frontier.push(to);
+            visited[to] = 1;
+
+            while (!frontier.empty()) {
+                const int node = frontier.front();
+                frontier.pop();
+                if (node == from) break;
+
+                for (std::size_t j = 0; j < links.size(); ++j) {
+                    if (j == candidate) continue;
+                    const Link& link = links[j];
+                    int next = -1;
+                    if (link.a == node) next = link.b;
+                    else if (link.b == node) next = link.a;
+                    if (next < 0 || visited[next]) continue;
+                    visited[next] = 1;
+                    parentNode[next] = node;
+                    parentLink[next] = static_cast<int>(j);
+                    frontier.push(next);
+                }
+            }
+            if (!visited[from]) continue;
+
+            // Walk back from `from` to `to`, collecting the path.
+            std::vector<int> chain;
+            std::vector<int> used;
+            used.push_back(links[candidate].segment);
+            int node = from;
+            bool broken = false;
+            while (node != to) {
+                chain.push_back(node);
+                const int link = parentLink[node];
+                if (link < 0) {
+                    broken = true;
+                    break;
+                }
+                used.push_back(links[link].segment);
+                node = parentNode[node];
+            }
+            if (broken) continue;
+            chain.push_back(to);
+            std::reverse(chain.begin(), chain.end());  // to .. from
+
+            std::vector<Vec3> polygon;
+            polygon.push_back(nodes[from]);
+            for (std::size_t i = 0; i + 1 < chain.size(); ++i) polygon.push_back(nodes[chain[i]]);
+            if (polygon.size() < 3) continue;
+
+            // Faces are planar by definition, so a non-planar loop stays loose.
+            Vec3 normal(0.0);
+            for (std::size_t i = 0; i < polygon.size(); ++i) {
+                const Vec3& current = polygon[i];
+                const Vec3& next = polygon[(i + 1) % polygon.size()];
+                normal.x += (current.y - next.y) * (current.z + next.z);
+                normal.y += (current.z - next.z) * (current.x + next.x);
+                normal.z += (current.x - next.x) * (current.y + next.y);
+            }
+            if (glm::length(normal) <= kGeometryEpsilon) continue;
+            normal = glm::normalize(normal);
+
+            bool planar = true;
+            for (const Vec3& point : polygon) {
+                if (std::abs(glm::dot(point - polygon.front(), normal)) > kOnEdgeTolerance) {
+                    planar = false;
+                    break;
+                }
+            }
+            if (!planar) continue;
+
+            // Keep ground faces pointing up; otherwise keep the walk order.
+            if (normal.z < 0.0) std::reverse(polygon.begin(), polygon.end());
+
+            if (mesh_.addFaceWelded(polygon) < 0) continue;
+
+            std::sort(used.begin(), used.end());
+            for (auto it = used.rbegin(); it != used.rend(); ++it)
+                looseEdges_.erase(looseEdges_.begin() + *it);
+
+            ++created;
+            progress = true;
+        }
+    }
+
+    return created;
 }
 
 void Document::clear()

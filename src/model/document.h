@@ -7,13 +7,6 @@
 
 namespace wb {
 
-/// An edge that is not (yet) part of a face. The kernel is face-centric, so
-/// edges drawn in empty space are kept here until they enclose something.
-struct Segment {
-    Vec3 a{0.0};
-    Vec3 b{0.0};
-};
-
 /// The model: owns the mesh and records every change with a revision number so
 /// the viewport can rebuild its buffers only when something actually moved.
 class Document {
@@ -27,7 +20,8 @@ public:
     bool addFace(const std::vector<Vec3>& polygon);
 
     /// Draws an edge. When it lies inside a face it cuts that face in two;
-    /// otherwise it stays a loose edge. Returns true when the model changed.
+    /// otherwise it stays a loose edge, and a loop that closes becomes a face.
+    /// Returns true when the model changed.
     bool addEdge(const Vec3& a, const Vec3& b);
 
     const std::vector<Segment>& looseEdges() const { return looseEdges_; }
@@ -51,6 +45,11 @@ private:
 
     /// Cuts `face` with an edge between two points already on its boundary.
     bool cutFace(int face, const Vec3& a, const Vec3& b);
+
+    /// Turns the loose edges into faces wherever they now form a closed loop.
+    /// SketchUp's behaviour: three lines make a triangle, four make a square.
+    /// Returns the number of faces created.
+    int closeLoops();
 
     Mesh mesh_;
     std::vector<Segment> looseEdges_;
