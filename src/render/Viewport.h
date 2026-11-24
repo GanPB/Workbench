@@ -5,13 +5,20 @@
 #include <QPoint>
 #include <QString>
 
+#include <vector>
+
 #include "Camera.h"
 #include "Grid.h"
 #include "MeshRenderer.h"
-#include "kernel/mesh.h"
+#include "model/document.h"
+#include "tools/tools.h"
 
-/// The 3D viewport: owns the GL context, the camera and (later) the model
-/// renderer. Input here is camera-only; tool input arrives with M3.
+/// Which drawing tool the viewport is running. Selection arrives with its own
+/// milestone.
+enum class ToolKind { None, Line, Rectangle };
+
+/// The 3D viewport: owns the GL context, the camera, the document and the tool
+/// state machines, and turns mouse input into geometry.
 class Viewport : public QOpenGLWidget, protected QOpenGLFunctions_3_3_Core {
     Q_OBJECT
 
@@ -22,11 +29,23 @@ public:
     Camera& camera() { return camera_; }
     const Camera& camera() const { return camera_; }
 
+    wb::Document& document() { return document_; }
+    const wb::Document& document() const { return document_; }
+
     /// True once the GL context and shaders are up.
     bool ready() const { return ready_; }
 
-    /// Frames the whole scene, or the origin when there is nothing in it.
+    /// Frames the whole document, or the origin when there is nothing in it.
     void zoomExtents();
+
+    ToolKind tool() const { return tool_; }
+    void setTool(ToolKind tool);
+    /// Abandons the current tool action (the tool stays selected).
+    void cancelTool();
+
+    /// Applies typed input from the measurements box. Returns true when the
+    /// active tool consumed it; `error` explains a refusal otherwise.
+    bool submitMeasurement(const QString& text, QString* error);
 
     QString glVersion() const { return glVersion_; }
     QString glRenderer() const { return glRenderer_; }
@@ -34,6 +53,13 @@ public:
 signals:
     /// Emitted whenever the view changes, so the shell can refresh its readouts.
     void viewChanged();
+
+    /// Emitted after the document changed and the render buffers were rebuilt.
+    void documentChanged();
+
+    /// Prompt for the status bar: what the tool expects next, and what the
+    /// cursor is currently snapped to.
+    void toolStatusChanged(const QString& status);
 
     /// Emitted when the GL context or shaders could not be brought up, so the
     /// shell can say so instead of showing an empty window.
@@ -48,17 +74,31 @@ protected:
     void mouseMoveEvent(QMouseEvent* event) override;
     void mouseReleaseEvent(QMouseEvent* event) override;
     void wheelEvent(QWheelEvent* event) override;
+    void keyPressEvent(QKeyEvent* event) override;
 
 private:
-    void buildScene();
+    /// Cursor position in the camera's pixel space (equals widget pixels unless
+    /// the display is scaled).
+    wb::InferQuery inferQueryAt(const QPointF& position) const;
+
+    void hoverTool(const QPointF& position);
+    void updateOverlay();
+    /// Re-uploads the document to the GPU. Requires a current context.
+    void rebuildModel();
+    void emitToolStatus();
+
+    const wb::SnapHit& activeSnap() const;
+    const std::vector<wb::Vec3>& activePreview() const;
 
     Camera camera_;
     Grid grid_;
     MeshRenderer meshRenderer_;
-    wb::Mesh mesh_;
+    wb::Document document_;
+    wb::LineTool lineTool_;
+    wb::RectangleTool rectangleTool_;
+    ToolKind tool_ = ToolKind::None;
+
     bool ready_ = false;
-    bool sceneReady_ = false;
-    bool framed_ = false;
     QString glVersion_;
     QString glRenderer_;
 

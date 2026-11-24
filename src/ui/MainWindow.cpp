@@ -20,27 +20,29 @@
 
 namespace {
 
-/// Tools the finished app will offer. They are listed now so the shell
-/// documents its own scope; each one is wired up in a later milestone.
-struct PlannedTool {
+/// The tool set, in SketchUp's order. Unimplemented entries stay visible but
+/// disabled so the tool bar documents the project's scope.
+struct ToolEntry {
     const char* name;
     const char* milestone;
+    bool implemented = false;
+    ToolKind kind = ToolKind::None;
 };
 
-const PlannedTool kPlannedTools[] = {
-    {"Select", "M3"},
-    {"Eraser", "M4"},
-    {"Line", "M3"},
-    {"Rectangle", "M3"},
-    {"Circle", "M4"},
-    {"Polygon", "M4"},
-    {"Push/Pull", "M4"},
-    {"Move", "M5"},
-    {"Rotate", "M5"},
-    {"Scale", "M5"},
-    {"Tape Measure", "M5"},
-    {"Offset", "M6"},
-    {"Text", "M5"},
+const ToolEntry kTools[] = {
+    {"Select", "the selection milestone", false, ToolKind::None},
+    {"Eraser", "M4", false, ToolKind::None},
+    {"Line", "", true, ToolKind::Line},
+    {"Rectangle", "", true, ToolKind::Rectangle},
+    {"Circle", "M4", false, ToolKind::None},
+    {"Polygon", "M4", false, ToolKind::None},
+    {"Push/Pull", "M4", false, ToolKind::None},
+    {"Move", "M5", false, ToolKind::None},
+    {"Rotate", "M5", false, ToolKind::None},
+    {"Scale", "M5", false, ToolKind::None},
+    {"Tape Measure", "M5", false, ToolKind::None},
+    {"Offset", "M6", false, ToolKind::None},
+    {"Text", "M5", false, ToolKind::None},
 };
 
 }  // namespace
@@ -57,10 +59,14 @@ MainWindow::MainWindow(QWidget* parent)
     createToolBar();
     createBottomBar();
 
-    statusBar()->showMessage(
-        tr("Middle-drag to orbit  ·  Shift+middle-drag to pan  ·  Wheel to zoom"));
+    modeLabel_ = new QLabel(this);
+    statusBar()->addPermanentWidget(modeLabel_);
+    refreshStatus();
 
     connect(viewport_, &Viewport::viewChanged, this, &MainWindow::refreshStatus);
+    connect(viewport_, &Viewport::documentChanged, this, &MainWindow::refreshStatus);
+    connect(viewport_, &Viewport::toolStatusChanged, this,
+            [this](const QString& status) { statusBar()->showMessage(status); });
 
     // Deferred: a modal dialog must not open from inside initializeGL.
     connect(viewport_, &Viewport::initializationFailed, this, [this](const QString& reason) {
@@ -154,13 +160,39 @@ void MainWindow::createToolBar()
     auto* toolBar = addToolBar(tr("Tools"));
     toolBar->setMovable(false);
 
-    for (const PlannedTool& tool : kPlannedTools) {
-        auto* action = new QAction(QString::fromUtf8(tool.name), this);
-        action->setEnabled(false);
-        action->setToolTip(tr("%1 — planned for %2").arg(QString::fromUtf8(tool.name),
-                                                          QString::fromUtf8(tool.milestone)));
+    auto* toolGroup = new QActionGroup(this);
+    toolGroup->setExclusive(true);
+
+    for (const ToolEntry& entry : kTools) {
+        auto* action = new QAction(QString::fromUtf8(entry.name), this);
+        if (entry.implemented) {
+            action->setCheckable(true);
+            action->setToolTip(tr("%1").arg(QString::fromUtf8(entry.name)));
+            toolGroup->addAction(action);
+            const ToolKind kind = entry.kind;
+            connect(action, &QAction::triggered, this, [this, kind] { activateTool(kind); });
+
+            if (kind == ToolKind::Line) {
+                lineAct_ = action;
+                action->setShortcut(QKeySequence(Qt::Key_L));
+            } else if (kind == ToolKind::Rectangle) {
+                rectangleAct_ = action;
+                action->setShortcut(QKeySequence(Qt::Key_R));
+            }
+        } else {
+            action->setEnabled(false);
+            action->setToolTip(tr("%1 — planned for %2")
+                                   .arg(QString::fromUtf8(entry.name),
+                                        QString::fromUtf8(entry.milestone)));
+        }
         toolBar->addAction(action);
     }
+}
+
+void MainWindow::activateTool(ToolKind tool)
+{
+    viewport_->setTool(tool);
+    viewport_->setFocus();
 }
 
 void MainWindow::createBottomBar()
@@ -218,17 +250,24 @@ void MainWindow::zoomExtents()
 
 void MainWindow::onMeasurementsEntered()
 {
-    statusBar()->showMessage(tr("No tool is active yet — numeric input is used by the drawing "
-                                "tools from M3 onward."),
-                             4000);
-    measurements_->clear();
+    QString error;
+    if (viewport_->submitMeasurement(measurements_->text(), &error)) {
+        measurements_->clear();
+        return;
+    }
+
+    statusBar()->showMessage(error, 4000);
+    measurements_->selectAll();
 }
 
 void MainWindow::refreshStatus()
 {
     const Camera& camera = viewport_->camera();
     const QString mode = camera.orthographic() ? tr("Parallel") : tr("Perspective");
-    statusBar()->showMessage(tr("%1  ·  distance %2").arg(mode).arg(camera.distance(), 0, 'f', 1));
+    const int faces = viewport_->document().mesh().faceCount();
+    modeLabel_->setText(tr("%1  ·  distance %2  ·  %n face(s)", nullptr, faces)
+                            .arg(mode)
+                            .arg(camera.distance(), 0, 'f', 1));
 }
 
 void MainWindow::about()
@@ -236,6 +275,7 @@ void MainWindow::about()
     QMessageBox::about(this, tr("About Workbench"),
                        tr("<b>Workbench %1</b><br><br>"
                           "A focused 3D sketching tool: draw, push/pull, measure.<br><br>"
-                          "Shell milestone (M1) — camera and viewport only.")
+                          "Line and Rectangle draw with live inference; drawing an edge "
+                          "across a face cuts it in two.")
                            .arg(QStringLiteral(WORKBENCH_VERSION)));
 }

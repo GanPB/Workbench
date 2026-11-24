@@ -138,6 +138,18 @@ Ray Camera::rayThrough(const glm::dvec2& cursorPixels) const
     return ray;
 }
 
+bool Camera::project(const glm::dvec3& world, glm::dvec2& screenPixels) const
+{
+    const glm::vec4 clip = viewProjection() * glm::vec4(world, 1.0);
+    if (!(clip.w > 1e-9)) return false;
+
+    const double ndcX = clip.x / clip.w;
+    const double ndcY = clip.y / clip.w;
+    screenPixels.x = (ndcX * 0.5 + 0.5) * static_cast<double>(width_);
+    screenPixels.y = (1.0 - (ndcY * 0.5 + 0.5)) * static_cast<double>(height_);
+    return true;
+}
+
 glm::dvec3 Camera::viewPlanePoint(const glm::dvec2& cursorPixels) const
 {
     const Ray ray = rayThrough(cursorPixels);

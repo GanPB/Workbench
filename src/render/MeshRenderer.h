@@ -2,6 +2,8 @@
 
 #include <glm/glm.hpp>
 
+#include <vector>
+
 #include <QOpenGLShaderProgram>
 
 #include "kernel/triangulate.h"
@@ -18,6 +20,12 @@ public:
     bool initialize(QOpenGLFunctions_3_3_Core* gl);
     void setMesh(QOpenGLFunctions_3_3_Core* gl, const wb::RenderMesh& mesh);
     void draw(QOpenGLFunctions_3_3_Core* gl, const glm::mat4& viewProjection);
+
+    /// Screen-space decoration: tool previews and snap markers. Drawn without
+    /// depth testing so the rubber band never hides behind the model.
+    void setOverlay(QOpenGLFunctions_3_3_Core* gl, const std::vector<float>& interleaved);
+    void drawOverlay(QOpenGLFunctions_3_3_Core* gl, const glm::mat4& viewProjection);
+
     void destroy(QOpenGLFunctions_3_3_Core* gl);
 
     int triangleCount() const { return solidVertexCount_ / 3; }
@@ -33,4 +41,9 @@ private:
     unsigned int edgeVao_ = 0;
     unsigned int edgeVbo_ = 0;
     int edgeVertexCount_ = 0;
+
+    QOpenGLShaderProgram overlayProgram_;
+    unsigned int overlayVao_ = 0;
+    unsigned int overlayVbo_ = 0;
+    int overlayVertexCount_ = 0;
 };

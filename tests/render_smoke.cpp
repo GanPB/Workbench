@@ -21,9 +21,11 @@
 
 #include "kernel/shapes.h"
 #include "kernel/triangulate.h"
+#include "model/document.h"
 #include "render/Camera.h"
 #include "render/Grid.h"
 #include "render/MeshRenderer.h"
+#include "tools/tools.h"
 
 namespace {
 
@@ -113,7 +115,10 @@ void renderFrame(QOpenGLFunctions_3_3_Core& gl, Grid& grid, const Camera& camera
     gl.glLineWidth(1.0f);
 
     grid.draw(&gl, camera.viewProjection(), camera.target(), camera.distance());
-    if (mesh) mesh->draw(&gl, camera.viewProjection());
+    if (mesh) {
+        mesh->draw(&gl, camera.viewProjection());
+        mesh->drawOverlay(&gl, camera.viewProjection());
+    }
     gl.glFinish();
 }
 
@@ -315,6 +320,111 @@ int main(int argc, char** argv)
         }
         if (drawnPixels(boxFrame) < 100000) {
             std::printf("render_smoke: box did not fill the expected part of the view\n");
+            ok = false;
+        }
+    }
+
+    // --- Drawing: a rectangle cut by a line, with the tool preview -----------
+    // The M3 acceptance path, rendered the way the app renders it.
+    wb::Document document;
+    document.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(4.0, 0.0, 0.0),
+                      wb::Vec3(4.0, 3.0, 0.0), wb::Vec3(0.0, 3.0, 0.0)});
+
+    Camera drawCamera;
+    drawCamera.setViewport(kWidth, kHeight);
+    drawCamera.setTarget({2.0, 1.5, 0.0});
+    drawCamera.setDistance(14.0);
+
+    wb::InferQuery query;
+    query.mesh = &document.mesh();
+    query.camera = &drawCamera;
+    query.tolerancePixels = 6.0;
+
+    wb::LineTool lineTool(document);
+    lineTool.activate();
+
+    glm::dvec2 corner;
+    drawCamera.project({2.0, 0.0, 0.0}, corner);
+    query.screen = corner;
+    lineTool.click(query);
+    drawCamera.project({2.0, 3.0, 0.0}, corner);
+    query.screen = corner;
+    lineTool.click(query);
+
+    if (document.mesh().faceCount() != 2) {
+        std::printf("render_smoke: line tool did not cut the rectangle (%d faces)\n",
+                    document.mesh().faceCount());
+        ok = false;
+    }
+
+    // Leave a rubber band running to the midpoint of the right edge, so the
+    // overlay pass and the midpoint marker both get exercised.
+    drawCamera.project({4.0, 1.5, 0.0}, corner);
+    query.screen = corner;
+    lineTool.hover(query);
+
+    std::vector<float> overlay;
+    const auto append = [&overlay](const wb::Vec3& a, const wb::Vec3& b, float r, float g,
+                                   float bl) {
+        for (const wb::Vec3& p : {a, b}) {
+            overlay.push_back(static_cast<float>(p.x));
+            overlay.push_back(static_cast<float>(p.y));
+            overlay.push_back(static_cast<float>(p.z));
+            overlay.push_back(r);
+            overlay.push_back(g);
+            overlay.push_back(bl);
+        }
+    };
+    const std::vector<wb::Vec3>& preview = lineTool.previewLines();
+    for (std::size_t i = 0; i + 1 < preview.size(); i += 2)
+        append(preview[i], preview[i + 1], 0.13f, 0.14f, 0.17f);
+    if (lineTool.snap().valid) {
+        const wb::Vec3 p = lineTool.snap().point;
+        const double size = 4.0 * drawCamera.worldPerPixel();
+        append(p - wb::Vec3(size, 0.0, 0.0), p + wb::Vec3(size, 0.0, 0.0), 0.02f, 0.62f, 0.72f);
+        append(p - wb::Vec3(0.0, size, 0.0), p + wb::Vec3(0.0, size, 0.0), 0.02f, 0.62f, 0.72f);
+    }
+
+    meshRenderer.setMesh(&gl, wb::triangulate(document.mesh()));
+    meshRenderer.setOverlay(&gl, overlay);
+    renderFrame(gl, grid, drawCamera, &meshRenderer);
+
+    const QImage drawFrame = fbo.toImage().convertToFormat(QImage::Format_RGB32);
+    drawFrame.save(QStringLiteral("render_draw.png"));
+
+    const glm::mat4 drawViewProjection = drawCamera.viewProjection();
+    int cutX = 0;
+    int cutY = 0;
+    int faceX2 = 0;
+    int faceY2 = 0;
+    int markerX = 0;
+    int markerY = 0;
+    const bool cutOnScreen = projectToPixel(drawViewProjection, {2.0, 1.5, 0.0}, cutX, cutY);
+    const bool leftFaceOnScreen =
+        projectToPixel(drawViewProjection, {1.0, 1.5, 0.0}, faceX2, faceY2);
+    const bool markerOnScreen = projectToPixel(drawViewProjection, {4.0, 1.5, 0.0}, markerX,
+                                               markerY);
+
+    if (!cutOnScreen || !leftFaceOnScreen || !markerOnScreen) {
+        std::printf("render_smoke: drawing probes project off-screen\n");
+        ok = false;
+    } else {
+        const int cutLum = darkestLuminanceNear(drawFrame, cutX, cutY);
+        const int faceLum = luminance(drawFrame.pixel(faceX2, faceY2));
+        const int markerLum = darkestLuminanceNear(drawFrame, markerX, markerY);
+
+        std::printf("render_smoke: split edge luminance %d, face luminance %d, "
+                    "midpoint marker luminance %d\n",
+                    cutLum, faceLum, markerLum);
+
+        if (cutLum >= faceLum * 3 / 5) {
+            std::printf("render_smoke: the cut edge is not visible on the face\n");
+            ok = false;
+        }
+        // The marker is cyan rather than ink, so it only has to read as
+        // clearly darker than the face it sits on.
+        if (markerLum >= faceLum - 25) {
+            std::printf("render_smoke: the snap marker is not drawn over the face\n");
             ok = false;
         }
     }

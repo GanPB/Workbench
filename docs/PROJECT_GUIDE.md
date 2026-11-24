@@ -100,15 +100,18 @@ Everything else is decoration.
 ```
 src/
   main.cpp              entry point; GL surface format must be set before QApplication
-  kernel/               (M2+) half-edge mesh, ops, weld, planar booleans, triangulation
-  model/                (M2+) document: entity ids, groups, transforms, dirty tracking
-  infer/                (M3) inference: pure function, no Qt widgets
-  tools/                (M3) PointTool base + concrete tools
-  render/               Camera, Grid, Viewport, (M2) solid/edge passes
+  kernel/               half-edge mesh, weld, split, coplanar merge, triangulation
+  model/                document: owns the mesh, loose edges, revision counter
+  infer/                inference: pure function, no Qt widgets
+  tools/                LineTool, RectangleTool state machines (no Qt, no GL)
+  render/               Camera, Grid, Viewport, solid/edge/overlay passes
   ui/                   MainWindow and panels
   io/                   (M6) save/load
 tests/
   render_smoke.cpp      headless GL verification
+  camera_test.cpp       camera maths
+  kernel_test.cpp       mesh topology and operations
+  tools_test.cpp        inference, tools, face splitting, typed dimensions
 ```
 
 Naming: `PascalCase` types, `camelCase` methods and locals, trailing underscore on private
@@ -233,14 +236,24 @@ Requirements already established:
 SketchUp semantics to preserve: the measurement box is always live while a tool is mid-draw, and
 typed values are interpreted in the active tool's frame (length, dimensions, count, angle).
 
-## 10. Data model (planned, M2)
+## 10. Data model (M3 state)
 
-- `Entity` with a stable `id` (never reused), a `kind` (vertex/edge/face/group), and an owning
-  group.
-- `Group` holds an `f64` transform; `model → group → entity`. Sticky geometry does not cross a
-  group boundary.
-- Model edits produce a set of dirty entities; the render layer rebuilds only those buffers.
-- Undo stores command deltas, not whole-model snapshots.
+Implemented now:
+
+- `Document` owns one `Mesh`, a list of **loose edges** (drawn outside any face), and a
+  `revision()` counter. The viewport re-uploads buffers when the revision moves; that is the dirty
+  tracking, at whole-model granularity.
+- `Mesh` is the half-edge store. Splitting inserts a vertex into both loops that use the edge, so no
+  T-junction survives, and rebuilds the face structure through a scratch mesh so a failed edit
+  leaves the model untouched.
+- Tools never touch the mesh directly: they go through `Document::addFace` / `addEdge`.
+
+Not yet implemented (deliberately, with selection):
+
+- Stable `Entity` ids (never reused) and a `kind` (vertex/edge/face/group). `splitFace` keeps the
+  first half in the old face slot to make ids cheap to add later.
+- `Group` with an `f64` transform; sticky geometry does not cross a group boundary.
+- Undo as command deltas. Until it exists, `revision()` doubles as the snapshot boundary.
 
 ## 11. Verification strategy
 
@@ -262,7 +275,7 @@ GL code behind it, via the harness. See `docs/STATUS.md`.
 |---|---|---|
 | M1 | Shell **— done** | Window, viewport, camera (orbit/pan/zoom-to-cursor/persp⇄parallel), adaptive grid, axes, menus, measurements box, status bar |
 | M2 | Kernel v1 **— done except splitting** | Half-edge mesh; welded face creation, coplanar merge (heal), triangulation; solids render with depth-biased edges. `splitFaceByLine` deferred to M3, where drawing first needs it |
-| M3 | Draw | Inference engine + Line + Rectangle + selection + box select + VCB dimensions |
+| M3 | Draw **— core done** | Inference (endpoint/midpoint/on-edge/axis/on-face/ground), Line + Rectangle, face splitting on draw, typed dimensions. Still missing: selection, box select |
 | M4 | Push/Pull | Extrude a planar face with correct side walls; Erase; Circle; Polygon |
 | M5 | Move | Move/copy, Rotate, Scale, Tape Measure, Text, full undo/redo |
 | M6 | Document | Save/load, groups, flat colors, Zoom Extents on real bounds |

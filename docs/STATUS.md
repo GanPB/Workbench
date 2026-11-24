@@ -2,9 +2,9 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
-Last updated: 2026-11-24 (session 3: kernel and solid rendering)
-Current milestone: **M1 (Shell) — complete**, **M2 (Kernel v1) — core done**
-Next milestone: **M3 (Draw)**
+Last updated: 2026-11-24 (session 4: drawing tools, inference, face splitting)
+Current milestone: **M1 (Shell) — complete**, **M2 (Kernel v1) — complete**, **M3 (Draw) — core done**
+Next milestone: **M4 (Push/Pull)**
 
 ---
 
@@ -31,6 +31,80 @@ cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug
 cmake --build build
 (cd build && ctest --output-on-failure)
 ```
+
+## Session 4 — M3 (Draw)
+
+### What is now possible
+
+Open the app, press **L** or **R**, and draw. The rectangle tool makes a face; the line tool cuts
+it. Everything below is implemented and covered by `tests/tools_test.cpp`, which runs with no
+window and no GL.
+
+**`src/model/document.{h,cpp}`** — owns the mesh, a `revision()` counter that advances on every
+change, and the loose edges drawn outside any face. `addEdge()` is the interesting entry point: if
+both endpoints lie inside an existing face, it cuts that face with the new edge; otherwise the edge
+is kept as a loose edge until geometry encloses it.
+
+**`src/infer/infer.{h,cpp}`** — a pure function from (camera, mesh, cursor pixel, optional anchor)
+to a `SnapHit`, with this precedence: endpoint → midpoint → on edge → axis lock → on face, falling
+back to the ground plane when nothing is near. Tolerance is in **pixels**, so snap strength does not
+depend on zoom. Axis lock finds the point on the X/Y/Z line through the anchor closest to the
+cursor ray, which is what paints the preview red, green or blue.
+
+**`src/tools/tools.{h,cpp}`** — `LineTool` and `RectangleTool` state machines. Neither touches Qt
+or GL: they consume an `InferQuery`, mutate the `Document`, and expose `previewLines()` plus a
+`prompt()`. The line tool chains (after committing, the new point becomes the next anchor), keeps
+working on right-click/Escape reset, and accepts a typed length. The rectangle tool is
+ground-plane-only and accepts `width,depth`.
+
+**Kernel additions** — `Mesh::splitEdge(halfEdge, point)` and `Mesh::splitFace(face, a, b)`.
+Splitting inserts the new vertex into **both** adjacent loops (no T-junction), and the chord is
+added as a real shared edge with mutual twins. Both operations rebuild the face structure into a
+scratch mesh, so a failure cannot leave the mesh corrupt and vertex indices stay stable.
+
+**Rendering** — `MeshRenderer` gained an overlay pass (per-vertex colour, depth test off) for the
+rubber band and the snap marker. The viewport rebuilds buffers only when the document revision
+changes, appends loose edges to the line buffer, and draws the overlay last.
+
+**UI** — Line and Rectangle are enabled in the tool bar with **L**/**R** shortcuts and are
+mutually exclusive; every other tool stays visible but disabled with its milestone. The status bar
+shows the tool prompt and the current snap kind; the measurements box parses metres, or numbers
+with `m`/`cm`/`mm` suffixes.
+
+### Verification actually run
+
+```
+ctest --output-on-failure    → 4/4 passed, zero warnings
+  render_smoke    grid/axes at 6 zoom+pan cases, box shading, and a drawn frame:
+                  rectangle cut by the line tool + rubber band + midpoint marker
+  camera_test     camera maths invariants
+  kernel_test     topology, orientation, volume, stitching, merge
+  tools_test      typed rectangle, clicked rectangle, endpoint/midpoint/on-edge/axis
+                  inference, line splits a face, typed length makes a loose edge
+```
+
+`render_draw.png` was inspected: the rectangle is shaded, the cut runs between the two midpoints
+as a crisp dark edge, the rubber band continues from the cut point to the right edge midpoint, and
+the midpoint marker sits on that edge. Face count went 1 → 2, vertices 4 → 6, edges 4 → 7, total
+area unchanged at 12 m².
+
+### Not verified / known gaps
+
+- **Still no window here**, so the interactive feel is unproven: single-letter shortcuts, the
+  crosshair cursor, right-click cancelling a chain, and whether the snap marker reads well while
+the mouse moves. All of that needs one run on your desktop.
+- **No stable entity ids yet.** `Document` tracks a revision, not ids. Face indices change when a
+  face is split, which is fine while nothing references them; ids belong with selection (M3's
+  step 4), and they are the reason `splitFace` deliberately keeps the first half in the old slot.
+- **No undo.** Undo must land with the first destructive tool (M4), and it will want the revision
+  counter turned into stored snapshots.
+- **Rectangle is ground-plane only.** The plane of the clicked face comes with push/pull.
+- **A line ending inside a face** stays a loose edge instead of splitting it; a chord must run
+  boundary to boundary. A chord across two coplanar faces cuts only the first.
+- Loose edges are not used by inference (only mesh vertices and edges are), and duplicate/overlapping
+  loose edges are not merged.
+- Snap ranking is by category only; there is no "closest wins across categories" blend, and no
+  parallel/perpendicular inference yet.
 
 ## Session 3 — essentials pass, then M2
 
@@ -115,24 +189,29 @@ projected pixels. Frame inspected: correct occlusion, clean 1px edges, grid and 
 
 | Path | Role |
 |---|---|
-| `CMakeLists.txt` | Two targets: `workbench` (app) and `render_smoke` (headless GL check) |
+| `CMakeLists.txt` | `workbench` (app) plus `render_smoke`, `camera_test`, `kernel_test`, `tools_test` |
 | `src/main.cpp` | Entry point. Sets `QSurfaceFormat` **before** `QApplication` |
-| `src/ui/MainWindow.{h,cpp}` | Menus, tool bar (planned tools, disabled), measurements box, status bar |
-| `src/render/Viewport.{h,cpp}` | `QOpenGLWidget`: GL init, draw, orbit/pan/zoom input |
-| `src/render/Camera.{h,cpp}` | Turntable camera, `f64`, perspective/ortho, `rayThrough()` for future picking |
+| `src/ui/MainWindow.{h,cpp}` | Menus, tool bar (Line/Rectangle live, rest planned), measurements box, status bar |
+| `src/render/Viewport.{h,cpp}` | `QOpenGLWidget`: GL init, draw, camera input, tool input, overlay |
+| `src/render/Camera.{h,cpp}` | Turntable camera, `f64`, perspective/ortho, `rayThrough()`, `project()` |
 | `src/render/Grid.{h,cpp}` | Procedural antialiased ground grid + axis lines |
-| `src/render/MeshRenderer.{h,cpp}` | Flat-shaded solid pass + depth-biased edge pass |
+| `src/render/MeshRenderer.{h,cpp}` | Flat-shaded solid pass, depth-biased edges, coloured overlay pass |
+| `src/model/document.{h,cpp}` | Owns the mesh + loose edges, revision counter, `addFace`/`addEdge` |
+| `src/infer/infer.{h,cpp}` | Screen-space snapping: endpoint, midpoint, edge, axis, face, ground |
+| `src/tools/tools.{h,cpp}` | `LineTool`, `RectangleTool` state machines (no Qt, no GL) |
 | `src/kernel/types.h` | `Vec3`, tolerances |
 | `src/kernel/mesh.{h,cpp}` | Half-edge mesh, welding, face stitching, coplanar merge, validation |
 | `src/kernel/triangulate.{h,cpp}` | Planar ear clipping → flat render buffers |
 | `src/kernel/shapes.{h,cpp}` | `makeBox()` |
-| `tests/render_smoke.cpp` | Offscreen FBO render + pixel assertions |
+| `tests/render_smoke.cpp` | Offscreen FBO render + pixel assertions, including a drawn frame |
 | `tests/camera_test.cpp` | Camera maths invariants, no GL needed |
 | `tests/kernel_test.cpp` | Topology, orientation, volume, stitching, merge |
+| `tests/tools_test.cpp` | Inference, both tools, face splitting, typed dimensions |
 | `AGENTS.md` | Entry point for AI sessions; rules |
 | `docs/PROJECT_GUIDE.md` | Vision, stack, architecture, decisions |
 
-Not yet present (by design): `src/model/`, `src/infer/`, `src/tools/`, `src/io/`.
+Not yet present (by design): `src/io/` (M6). Selection and push/pull are the next milestones.
+`CMakeLists.txt` builds the app plus four test executables.
 
 ## What was done — session 2026-11-24
 
@@ -235,31 +314,31 @@ MSAA interaction with 1px lines — both need a machine with a display to confir
 - Tool bar entries are present but disabled (they document the scope).
 - `File ▸ New/Open/Save` are present but disabled until M6.
 
-## Next up — M3 (Draw)
+## Next up — M4 (Push/Pull)
 
 In order:
 
-1. `src/model/`: a `Document` owning entities with **stable ids** (never reused) plus dirty
-   tracking, so the renderer rebuilds only what changed. `Viewport` stops creating the cube itself.
-2. `src/infer/`: candidate generation and ranking — endpoint, midpoint, on-edge, on-face, axis
-   projection, parallel/perpendicular to the previous edge — with a **pixel-space** snap tolerance.
-   Pure functions, unit-testable without a window.
-3. `src/tools/`: `PointTool` state machine (idle → collecting → preview → commit → chain) plus the
-   shared Measurements-box input path.
-4. Line tool, then Rectangle (four corners via inference), then click and box selection with an
-   overlay pass for previews and highlighting.
-5. `Mesh::splitFaceByLine()` and `splitEdge()`, plus the T-junction handling they need: the line
-   tool is the first thing that writes into existing geometry.
-6. Extend `kernel_test` with split/heal identity cases, and `render_smoke` with an inference
-   overlay frame.
+1. **Selection**, which push/pull needs: click and box picking against faces and edges, a highlight
+   pass, and the frame the mouse started on for drag. This is also when `Document` gains stable
+   entity ids and the current-face index assumption goes away.
+2. **Undo/redo** before the first destructive tool: snapshot the document on each commit and make
+   Edit ▸ Undo live. Push/pull without undo is hostile.
+3. `Mesh::extrudeFace(face, distance)` — move a face along its normal, create side quads from its
+   boundary loop, keep the source face at the top. This is the operation the whole tool rests on;
+   test it headlessly like the split: volume, face count, and validation after every step.
+4. `PushPullTool`: hover a face → pick → drag along the normal with inference onto existing
+   geometry ("push/pull to here"), typed distance in the measurements box (negative = push).
+5. Circle and Polygon tools: circles as polylines (segments counted in the status bar), which then
+   feed the same face creation.
 
-Acceptance for M3: draw a rectangle on the ground, draw a line across it, see it split into two
-faces — snapping to existing endpoints and midpoints, with typed dimensions respected.
+Acceptance for M4: draw a rectangle, pull it up into a box, push a face back in — with undo
+covering every step and the measurements box accepting a typed distance.
 
 ## Open questions
 
-- Unit formatting in the measurements box: plain numbers, or `m`/`cm` suffixes parsed as SketchUp
-  does?
+- Unit formatting is settled for now: plain numbers are metres, `m`/`cm`/`mm` suffixes work.
+  Imperial units still need a decision.
 - Should the grid be toggleable (SketchUp shows no grid by default)?
-- Selection palette and hover highlight color.
-- Default new-document camera framing once the first tool exists.
+- Selection palette and hover highlight colour.
+- Whether pushing a face into itself should clamp at the opposite face or refuse.
+- Text tool scope: screen-facing labels only, or true 3D text geometry?

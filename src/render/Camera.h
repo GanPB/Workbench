@@ -45,6 +45,19 @@ public:
 
     Ray rayThrough(const glm::dvec2& cursorPixels) const;
 
+    /// Projects a world point to pixel coordinates (origin top-left). Returns
+    /// false when the point is behind a perspective camera.
+    bool project(const glm::dvec3& world, glm::dvec2& screenPixels) const;
+
+    /// World size of one pixel at the target depth. Used to size screen-
+    /// constant decoration such as snap markers.
+    double worldPerPixel() const;
+
+    glm::dvec2 viewportSize() const
+    {
+        return {static_cast<double>(width_), static_cast<double>(height_)};
+    }
+
 private:
     glm::dvec3 offsetDirection() const;  // unit vector from target to eye
     glm::dvec3 forward() const;
@@ -54,7 +67,6 @@ private:
     /// perpendicular to the view direction.
     glm::dvec3 viewPlanePoint(const glm::dvec2& cursorPixels) const;
     double halfHeightAtTarget() const;
-    double worldPerPixel() const;
     double aspect() const;
 
     glm::dvec3 target_{0.0};

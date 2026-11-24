@@ -317,6 +317,121 @@ int Mesh::mergeCoplanarFaces()
     return total - static_cast<int>(groups.size());
 }
 
+// ---------------------------------------------------------------------------
+// Splitting: writing into existing geometry
+// ---------------------------------------------------------------------------
+
+std::vector<std::vector<int>> Mesh::allLoops() const
+{
+    std::vector<std::vector<int>> loops;
+    loops.reserve(faces_.size());
+    for (int face = 0; face < faceCount(); ++face) loops.push_back(faceLoop(face));
+    return loops;
+}
+
+bool Mesh::rebuildFromLoops(const std::vector<std::vector<int>>& loops)
+{
+    Mesh rebuilt;
+    rebuilt.vertices_ = vertices_;
+    for (Vertex& vertex : rebuilt.vertices_) vertex.halfEdge = -1;
+    rebuilt.spatialHash_ = spatialHash_;
+
+    for (const std::vector<int>& loop : loops) {
+        if (rebuilt.addFace(loop) < 0) return false;
+    }
+
+    vertices_ = std::move(rebuilt.vertices_);
+    halfEdges_ = std::move(rebuilt.halfEdges_);
+    faces_ = std::move(rebuilt.faces_);
+    edgeSlots_ = std::move(rebuilt.edgeSlots_);
+    return true;
+}
+
+int Mesh::insertVertexOnEdge(int from, int to, const Vec3& position)
+{
+    if (from < 0 || to < 0 || from >= vertexCount() || to >= vertexCount()) return -1;
+
+    // Snap to an endpoint rather than inventing a zero-length edge.
+    if (glm::distance(vertices_[from].position, position) <= kWeldTolerance) return from;
+    if (glm::distance(vertices_[to].position, position) <= kWeldTolerance) return to;
+
+    std::vector<std::vector<int>> loops = allLoops();
+    const auto placeholder = [&loops](int a, int b) {
+        for (std::vector<int>& loop : loops) {
+            const std::size_t count = loop.size();
+            for (std::size_t i = 0; i < count; ++i) {
+                const int x = loop[i];
+                const int y = loop[(i + 1) % count];
+                if ((x == a && y == b) || (x == b && y == a)) {
+                    loop.insert(loop.begin() + static_cast<std::ptrdiff_t>(i) + 1, -1);
+                    return true;
+                }
+            }
+        }
+        return false;
+    };
+
+    if (!placeholder(from, to)) return -1;
+
+    const int vertex = addVertexWelded(position);
+    for (std::vector<int>& loop : loops) {
+        for (int& index : loop) {
+            if (index == -1) index = vertex;
+        }
+    }
+
+    if (!rebuildFromLoops(loops)) return -1;
+    return vertex;
+}
+
+int Mesh::splitEdge(int halfEdge, const Vec3& position)
+{
+    if (halfEdge < 0 || halfEdge >= halfEdgeCount()) return -1;
+
+    const HalfEdge& edge = halfEdges_[halfEdge];
+    if (edge.next < 0) return -1;
+
+    const int from = edge.origin;
+    const int to = halfEdges_[edge.next].origin;
+    const Vec3 a = vertices_[from].position;
+    const Vec3 b = vertices_[to].position;
+    const Vec3 ab = b - a;
+    const double lengthSquared = glm::dot(ab, ab);
+    if (lengthSquared < kGeometryEpsilon) return -1;
+
+    const double t = std::clamp(glm::dot(position - a, ab) / lengthSquared, 0.0, 1.0);
+    return insertVertexOnEdge(from, to, a + ab * t);
+}
+
+bool Mesh::splitFace(int face, int vertexA, int vertexB)
+{
+    std::vector<int> loop = faceLoop(face);
+    const int count = static_cast<int>(loop.size());
+    if (count < 3 || vertexA == vertexB) return false;
+
+    int indexA = -1;
+    int indexB = -1;
+    for (int i = 0; i < count; ++i) {
+        if (loop[i] == vertexA) indexA = i;
+        if (loop[i] == vertexB) indexB = i;
+    }
+    if (indexA < 0 || indexB < 0) return false;
+
+    std::rotate(loop.begin(), loop.begin() + indexA, loop.end());
+    indexB = (indexB - indexA + count) % count;
+    if (indexB == 0 || indexB == count - 1) return false;  // adjacent corners
+
+    std::vector<int> first(loop.begin(), loop.begin() + indexB + 1);
+    std::vector<int> second(loop.begin() + indexB, loop.end());
+    second.push_back(loop.front());
+    if (first.size() < 3 || second.size() < 3) return false;
+
+    std::vector<std::vector<int>> loops = allLoops();
+    loops[face] = std::move(first);
+    loops.push_back(std::move(second));
+    return rebuildFromLoops(loops);
+}
+
 void Mesh::clear()
 {
     vertices_.clear();

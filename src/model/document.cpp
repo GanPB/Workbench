@@ -1,0 +1,196 @@
+#include "document.h"
+
+#include <algorithm>
+#include <cmath>
+
+namespace wb {
+namespace {
+
+/// Points closer than this to an edge or boundary count as lying on it. The
+/// inference layer produces points exactly on edges, so this only has to absorb
+/// double-precision noise, not click slop.
+constexpr double kOnEdgeTolerance = 1e-7;
+
+glm::dvec2 dropAxis(const Vec3& point, int axis)
+{
+    if (axis == 0) return {point.y, point.z};
+    if (axis == 1) return {point.z, point.x};
+    return {point.x, point.y};
+}
+
+int dominantAxis(const Vec3& normal)
+{
+    const glm::dvec3 magnitude = glm::abs(normal);
+    if (magnitude.x >= magnitude.y && magnitude.x >= magnitude.z) return 0;
+    if (magnitude.y >= magnitude.z) return 1;
+    return 2;
+}
+
+/// Even-odd ray cast in the plane of the polygon.
+bool insidePolygon(const std::vector<glm::dvec2>& polygon, const glm::dvec2& point)
+{
+    bool inside = false;
+    const std::size_t count = polygon.size();
+    for (std::size_t i = 0, j = count - 1; i < count; j = i++) {
+        const glm::dvec2& a = polygon[i];
+        const glm::dvec2& b = polygon[j];
+        if ((a.y > point.y) != (b.y > point.y)) {
+            const double x = a.x + (point.y - a.y) / (b.y - a.y) * (b.x - a.x);
+            if (point.x < x) inside = !inside;
+        }
+    }
+    return inside;
+}
+
+/// Distance from `point` to the closest point on segment a-b.
+double distanceToSegment(const Vec3& a, const Vec3& b, const Vec3& point, Vec3* closest)
+{
+    const Vec3 ab = b - a;
+    const double lengthSquared = glm::dot(ab, ab);
+    const double t = lengthSquared > kGeometryEpsilon
+                         ? std::clamp(glm::dot(point - a, ab) / lengthSquared, 0.0, 1.0)
+                         : 0.0;
+    const Vec3 hit = a + ab * t;
+    if (closest) *closest = hit;
+    return glm::distance(hit, point);
+}
+
+}  // namespace
+
+Vec3 Document::snap(const Vec3& point) const
+{
+    for (const Vertex& vertex : mesh_.vertices()) {
+        if (glm::distance(vertex.position, point) <= kWeldTolerance) return vertex.position;
+    }
+    return point;
+}
+
+bool Document::pointInFace(int face, const Vec3& point) const
+{
+    const std::vector<int> loop = mesh_.faceLoop(face);
+    if (loop.size() < 3) return false;
+
+    const Vec3 normal = mesh_.faceNormal(face);
+    const int axis = dominantAxis(normal);
+    const Vec3 origin = mesh_.vertices()[loop.front()].position;
+    if (std::abs(glm::dot(point - origin, normal)) > kOnEdgeTolerance) return false;
+
+    std::vector<glm::dvec2> polygon;
+    polygon.reserve(loop.size());
+    for (int index : loop) polygon.push_back(dropAxis(mesh_.vertices()[index].position, axis));
+
+    if (insidePolygon(polygon, dropAxis(point, axis))) return true;
+
+    // A point on the boundary is inside: SketchUp lets you draw from an edge.
+    for (std::size_t i = 0; i < loop.size(); ++i) {
+        const Vec3& a = mesh_.vertices()[loop[i]].position;
+        const Vec3& b = mesh_.vertices()[loop[(i + 1) % loop.size()]].position;
+        if (distanceToSegment(a, b, point, nullptr) <= kOnEdgeTolerance) return true;
+    }
+    return false;
+}
+
+int Document::boundaryVertexAt(int face, const Vec3& point)
+{
+    if (face < 0 || face >= mesh_.faceCount()) return -1;
+
+    const int start = mesh_.faces()[face].halfEdge;
+    int halfEdge = start;
+    for (std::size_t guard = 0; guard <= mesh_.halfEdges().size(); ++guard) {
+        const HalfEdge& edge = mesh_.halfEdges()[halfEdge];
+        const Vec3 a = mesh_.vertices()[edge.origin].position;
+        const Vec3 b = mesh_.vertices()[mesh_.halfEdges()[edge.next].origin].position;
+
+        Vec3 closest;
+        if (distanceToSegment(a, b, point, &closest) <= kOnEdgeTolerance) {
+            return mesh_.splitEdge(halfEdge, closest);
+        }
+
+        halfEdge = edge.next;
+        if (halfEdge == start) break;
+    }
+    return -1;
+}
+
+bool Document::cutFace(int face, const Vec3& a, const Vec3& b)
+{
+    const int vertexA = boundaryVertexAt(face, a);
+    if (vertexA < 0) return false;
+    const int vertexB = boundaryVertexAt(face, b);
+    if (vertexB < 0 || vertexB == vertexA) return false;
+    return mesh_.splitFace(face, vertexA, vertexB);
+}
+
+bool Document::addFace(const std::vector<Vec3>& polygon)
+{
+    std::vector<Vec3> cleaned;
+    cleaned.reserve(polygon.size());
+    for (const Vec3& point : polygon) {
+        if (cleaned.empty() || glm::distance(cleaned.back(), point) > kWeldTolerance)
+            cleaned.push_back(point);
+    }
+    while (cleaned.size() > 1 && glm::distance(cleaned.front(), cleaned.back()) <= kWeldTolerance)
+        cleaned.pop_back();
+    if (cleaned.size() < 3) return false;
+
+    if (mesh_.addFaceWelded(cleaned) < 0) return false;
+    touch();
+    return true;
+}
+
+bool Document::addEdge(const Vec3& a, const Vec3& b)
+{
+    const Vec3 start = snap(a);
+    const Vec3 end = snap(b);
+    if (glm::distance(start, end) <= kWeldTolerance) return false;
+
+    for (int face = 0; face < mesh_.faceCount(); ++face) {
+        if (!pointInFace(face, start) || !pointInFace(face, end)) continue;
+
+        // Cutting an existing face is the SketchUp behaviour: the edge becomes
+        // real geometry shared by the two halves.
+        if (cutFace(face, start, end)) {
+            touch();
+            return true;
+        }
+    }
+
+    looseEdges_.push_back(Segment{start, end});
+    touch();
+    return true;
+}
+
+void Document::clear()
+{
+    mesh_.clear();
+    looseEdges_.clear();
+    touch();
+}
+
+void Document::bounds(Vec3& min, Vec3& max) const
+{
+    bool any = false;
+    for (const Vertex& vertex : mesh_.vertices()) {
+        if (!any) {
+            min = max = vertex.position;
+            any = true;
+        } else {
+            min = glm::min(min, vertex.position);
+            max = glm::max(max, vertex.position);
+        }
+    }
+    for (const Segment& segment : looseEdges_) {
+        for (const Vec3& point : {segment.a, segment.b}) {
+            if (!any) {
+                min = max = point;
+                any = true;
+            } else {
+                min = glm::min(min, point);
+                max = glm::max(max, point);
+            }
+        }
+    }
+    if (!any) min = max = Vec3(0.0);
+}
+
+}  // namespace wb

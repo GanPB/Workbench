@@ -61,6 +61,29 @@ void main()
 }
 )";
 
+// Preview lines and snap markers carry their own colour: the rubber band turns
+// red, green or blue while it is locked to an axis.
+const char* kOverlayVertexShader = R"(#version 330 core
+layout(location = 0) in vec3 aPos;
+layout(location = 1) in vec3 aColor;
+uniform mat4 uViewProj;
+out vec3 vColor;
+void main()
+{
+    vColor = aColor;
+    gl_Position = uViewProj * vec4(aPos, 1.0);
+}
+)";
+
+const char* kOverlayFragmentShader = R"(#version 330 core
+in vec3 vColor;
+out vec4 FragColor;
+void main()
+{
+    FragColor = vec4(vColor, 1.0);
+}
+)";
+
 bool buildProgram(QOpenGLShaderProgram& program, const char* vertex, const char* fragment,
                   const char* name)
 {
@@ -87,6 +110,8 @@ bool MeshRenderer::initialize(QOpenGLFunctions_3_3_Core* gl)
         return false;
     if (!buildProgram(edgeProgram_, kEdgeVertexShader, kEdgeFragmentShader, "Mesh edge"))
         return false;
+    if (!buildProgram(overlayProgram_, kOverlayVertexShader, kOverlayFragmentShader, "Overlay"))
+        return false;
 
     gl->glGenVertexArrays(1, &solidVao_);
     gl->glGenBuffers(1, &solidVbo_);
@@ -105,6 +130,17 @@ bool MeshRenderer::initialize(QOpenGLFunctions_3_3_Core* gl)
     gl->glBindBuffer(GL_ARRAY_BUFFER, edgeVbo_);
     gl->glEnableVertexAttribArray(0);
     gl->glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 3 * sizeof(float), nullptr);
+    gl->glBindVertexArray(0);
+
+    gl->glGenVertexArrays(1, &overlayVao_);
+    gl->glGenBuffers(1, &overlayVbo_);
+    gl->glBindVertexArray(overlayVao_);
+    gl->glBindBuffer(GL_ARRAY_BUFFER, overlayVbo_);
+    gl->glEnableVertexAttribArray(0);
+    gl->glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 6 * sizeof(float), nullptr);
+    gl->glEnableVertexAttribArray(1);
+    gl->glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, 6 * sizeof(float),
+                              reinterpret_cast<const void*>(3 * sizeof(float)));
     gl->glBindVertexArray(0);
 
     gl->glBindBuffer(GL_ARRAY_BUFFER, 0);
@@ -190,13 +226,49 @@ void MeshRenderer::draw(QOpenGLFunctions_3_3_Core* gl, const glm::mat4& viewProj
     }
 }
 
+void MeshRenderer::setOverlay(QOpenGLFunctions_3_3_Core* gl, const std::vector<float>& interleaved)
+{
+    overlayVertexCount_ = static_cast<int>(interleaved.size() / 6);
+    gl->glBindBuffer(GL_ARRAY_BUFFER, overlayVbo_);
+    gl->glBufferData(GL_ARRAY_BUFFER,
+                     static_cast<GLsizeiptr>(interleaved.size() * sizeof(float)),
+                     interleaved.empty() ? nullptr : interleaved.data(), GL_DYNAMIC_DRAW);
+    gl->glBindBuffer(GL_ARRAY_BUFFER, 0);
+}
+
+void MeshRenderer::drawOverlay(QOpenGLFunctions_3_3_Core* gl,
+                              const glm::mat4& viewProjection)
+{
+    if (overlayVertexCount_ == 0) return;
+
+    gl->glDisable(GL_DEPTH_TEST);
+    gl->glDepthMask(GL_FALSE);
+    gl->glEnable(GL_BLEND);
+    gl->glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+
+    overlayProgram_.bind();
+    gl->glUniformMatrix4fv(overlayProgram_.uniformLocation("uViewProj"), 1, GL_FALSE,
+                           glm::value_ptr(viewProjection));
+    gl->glBindVertexArray(overlayVao_);
+    gl->glDrawArrays(GL_LINES, 0, overlayVertexCount_);
+    gl->glBindVertexArray(0);
+    overlayProgram_.release();
+
+    gl->glDepthMask(GL_TRUE);
+    gl->glEnable(GL_DEPTH_TEST);
+}
+
 void MeshRenderer::destroy(QOpenGLFunctions_3_3_Core* gl)
 {
     if (solidVbo_ != 0) gl->glDeleteBuffers(1, &solidVbo_);
     if (solidVao_ != 0) gl->glDeleteVertexArrays(1, &solidVao_);
     if (edgeVbo_ != 0) gl->glDeleteBuffers(1, &edgeVbo_);
     if (edgeVao_ != 0) gl->glDeleteVertexArrays(1, &edgeVao_);
+    if (overlayVbo_ != 0) gl->glDeleteBuffers(1, &overlayVbo_);
+    if (overlayVao_ != 0) gl->glDeleteVertexArrays(1, &overlayVao_);
     solidVbo_ = solidVao_ = edgeVbo_ = edgeVao_ = 0;
+    overlayVbo_ = overlayVao_ = 0;
     solidVertexCount_ = 0;
     edgeVertexCount_ = 0;
+    overlayVertexCount_ = 0;
 }

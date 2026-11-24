@@ -30,6 +30,17 @@ set(WORKBENCH_KERNEL_SOURCES
     src/kernel/triangulate.cpp
 )
 
+# Document, inference and tools: no Qt, no GL. Linked into the app and tested
+# on their own.
+set(WORKBENCH_MODEL_SOURCES
+    src/model/document.h
+    src/model/document.cpp
+    src/infer/infer.h
+    src/infer/infer.cpp
+    src/tools/tools.h
+    src/tools/tools.cpp
+)
+
 set(WORKBENCH_SOURCES
     src/main.cpp
     src/ui/MainWindow.h
@@ -43,6 +54,7 @@ set(WORKBENCH_SOURCES
     src/render/Viewport.h
     src/render/Viewport.cpp
     ${WORKBENCH_KERNEL_SOURCES}
+    ${WORKBENCH_MODEL_SOURCES}
 )
 
 qt_add_executable(workbench ${WORKBENCH_SOURCES})
@@ -81,6 +93,7 @@ if (BUILD_TESTING)
         src/render/MeshRenderer.h
         src/render/MeshRenderer.cpp
         ${WORKBENCH_KERNEL_SOURCES}
+        ${WORKBENCH_MODEL_SOURCES}
     )
     target_include_directories(render_smoke PRIVATE src)
     target_link_libraries(render_smoke PRIVATE Qt6::Gui Qt6::OpenGL OpenGL::GL)
@@ -130,4 +143,23 @@ if (BUILD_TESTING)
     endif()
 
     add_test(NAME kernel_test COMMAND kernel_test)
+
+    # Drawing tools and inference: state machines and snapping, still no window.
+    add_executable(tools_test
+        tests/tools_test.cpp
+        src/render/Camera.h
+        src/render/Camera.cpp
+        ${WORKBENCH_KERNEL_SOURCES}
+        ${WORKBENCH_MODEL_SOURCES}
+    )
+    target_include_directories(tools_test PRIVATE src)
+    workbench_warnings(tools_test)
+
+    if (glm_FOUND)
+        target_link_libraries(tools_test PRIVATE glm::glm)
+    else()
+        target_include_directories(tools_test PRIVATE ${GLM_INCLUDE_DIR})
+    endif()
+
+    add_test(NAME tools_test COMMAND tools_test)
 endif()

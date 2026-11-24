@@ -58,6 +58,19 @@ public:
     /// heal step after an edit. Returns the number of merges performed.
     int mergeCoplanarFaces();
 
+    /// Inserts a vertex on the edge starting at `halfEdge`, at the point on that
+    /// segment closest to `position`. The vertex is inserted into both adjacent
+    /// face loops, so no T-junction is left behind. Returns the vertex index
+    /// (the existing endpoint when `position` snaps to one), or -1 on failure.
+    int splitEdge(int halfEdge, const Vec3& position);
+
+    /// Cuts `face` along the chord a-b, where both vertices are on that face's
+    /// loop and are not adjacent. The two resulting faces keep the original
+    /// winding, and the chord is shared between them. The first new face
+    /// reuses `face`'s slot; the second is appended. Returns false on failure
+    /// (the mesh is untouched).
+    bool splitFace(int face, int vertexA, int vertexB);
+
     void clear();
 
     int vertexCount() const { return static_cast<int>(vertices_.size()); }
@@ -103,6 +116,14 @@ private:
 
     CellKey cellOf(const Vec3& position) const;
     void indexVertex(int index);
+
+    std::vector<std::vector<int>> allLoops() const;
+    /// Rebuilds faces, half-edges and edge slots from `loops`, keeping vertex
+    /// indices stable. Builds into a scratch mesh, so a failure changes nothing.
+    bool rebuildFromLoops(const std::vector<std::vector<int>>& loops);
+    /// Inserts `position` between two connected vertices in every loop that uses
+    /// that edge, and returns the new vertex.
+    int insertVertexOnEdge(int from, int to, const Vec3& position);
 
     /// Slot 0 holds the half-edge running low -> high, slot 1 high -> low.
     std::array<int, 2>& slotFor(int from, int to);

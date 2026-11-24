@@ -4,7 +4,10 @@
 
 class Viewport;
 class QAction;
+class QLabel;
 class QLineEdit;
+
+enum class ToolKind;
 
 /// Application shell: menus, tool bar, measurements box, status bar, and the
 /// 3D viewport as the central widget.
@@ -29,9 +32,13 @@ private:
     void createToolBar();
     void createBottomBar();
     void setProjection(bool orthographic);
+    void activateTool(ToolKind tool);
 
     Viewport* viewport_ = nullptr;
     QLineEdit* measurements_ = nullptr;
+    QLabel* modeLabel_ = nullptr;
+    QAction* lineAct_ = nullptr;
+    QAction* rectangleAct_ = nullptr;
 
     QAction* newAct_ = nullptr;
     QAction* openAct_ = nullptr;

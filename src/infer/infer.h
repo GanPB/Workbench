@@ -1,0 +1,42 @@
+#pragma once
+
+#include <glm/glm.hpp>
+
+#include "kernel/mesh.h"
+#include "render/Camera.h"
+
+namespace wb {
+
+/// What the cursor snapped to. Order matters: it is the drawing-tool
+/// precedence, from most to least specific.
+enum class SnapKind { None, Endpoint, Midpoint, OnEdge, Axis, OnFace };
+
+struct SnapHit {
+    bool valid = false;
+    SnapKind kind = SnapKind::None;
+    Vec3 point{0.0};
+    int vertex = -1;
+    int edge = -1;
+    int face = -1;
+    Vec3 axis{0.0};
+    double pixelDistance = 0.0;
+};
+
+/// Human-readable name, used in the status bar.
+const char* snapLabel(SnapKind kind);
+
+struct InferQuery {
+    const Mesh* mesh = nullptr;
+    const Camera* camera = nullptr;
+    glm::dvec2 screen{0.0};  // cursor, pixels from the top-left corner
+    const Vec3* anchor = nullptr;
+    double tolerancePixels = 10.0;
+    bool allowAxis = true;
+};
+
+/// Finds the most specific piece of geometry under the cursor, falling back to
+/// the ground plane. Pure: no Qt, no GL, no document ownership, so snapping can
+/// be tested without a window.
+SnapHit infer(const InferQuery& query);
+
+}  // namespace wb
