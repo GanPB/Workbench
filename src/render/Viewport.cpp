@@ -72,7 +72,7 @@ void Viewport::paintGL()
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
     glLineWidth(1.0f);
 
-    grid_.draw(this, camera_.viewProjection(), camera_.distance());
+    grid_.draw(this, camera_.viewProjection(), camera_.target(), camera_.distance());
 
     // Future: solid pass, edge pass (depth-biased), overlay pass for
     // inference graphics and selection.

@@ -12,9 +12,9 @@ constexpr double kPi = std::numbers::pi;
 constexpr double kOrbitRadiansPerPixel = 0.006;
 constexpr double kZoomFactorPerNotch = 0.88;
 constexpr double kMaxPitch = 89.0 * kPi / 180.0;
-constexpr double kMinDistance = 0.05;
+constexpr double kMinDistance = 0.01;
 constexpr double kMaxDistance = 50000.0;
-constexpr double kMinOrthoHeight = 0.05;
+constexpr double kMinOrthoHeight = 0.01;
 constexpr double kMaxOrthoHeight = 100000.0;
 
 }  // namespace
@@ -79,6 +79,11 @@ void Camera::zoom(double steps, const glm::dvec2& cursorPixels)
         distance_ = std::clamp(distance_ * factor, kMinDistance, kMaxDistance);
 
     target_ += before - viewPlanePoint(cursorPixels);
+}
+
+void Camera::setDistance(double distance)
+{
+    distance_ = std::clamp(distance, kMinDistance, kMaxDistance);
 }
 
 void Camera::reset()
@@ -160,8 +165,11 @@ glm::mat4 Camera::projectionMatrix() const
         return glm::mat4(glm::ortho(-halfW, halfW, -halfH, halfH, -1.0e5, 1.0e5));
     }
 
-    const double nearPlane = std::max(0.02, distance_ * 0.002);
-    const double farPlane = distance_ * 200.0 + 1000.0;
+    // Depth range is scaled with the view so precision holds at every zoom
+    // level. A fixed far plane against a fixed near plane is what makes a
+    // zoomed-in view shimmer and z-fight.
+    const double nearPlane = std::max(5.0e-4, distance_ * 1.0e-3);
+    const double farPlane = nearPlane * 4.0e4;
     return glm::mat4(glm::perspective(fovY_, a, nearPlane, farPlane));
 }
 

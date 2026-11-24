@@ -36,6 +36,9 @@ public:
     glm::dvec3 target() const { return target_; }
     double distance() const { return distance_; }
 
+    void setTarget(const glm::dvec3& target) { target_ = target; }
+    void setDistance(double distance);
+
     glm::mat4 viewMatrix() const;
     glm::mat4 projectionMatrix() const;
     glm::mat4 viewProjection() const;

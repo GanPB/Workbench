@@ -2,7 +2,7 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
-Last updated: 2026-11-24
+Last updated: 2026-11-24 (session 2: zoom fixes)
 Current milestone: **M1 (Shell) — complete**
 Next milestone: **M2 (Kernel v1)**
 
@@ -93,6 +93,48 @@ PASS
 crash). The rendered frame was also inspected visually (`build/render_smoke.png`): clean
 antialiased grid, three axes crossing at the origin, correct colors.
 
+## Session 2 — zoom fixes (from user testing)
+
+**Reported:** on a real desktop the window opens, the viewport and camera work, but zooming in
+far makes the view "blurry/buggy" and the zoom range feels limited.
+
+**Diagnosis — two real defects in the M1 renderer:**
+
+1. **The grid was anchored to the world origin.** Its patch size and fade radius were derived from
+   `spacing ≃ 0.0315 × distance`, so the radius was only ~1.1–4.2 × distance around **(0,0)**.
+   Zoom in near the origin and the grid shrank to a small disc; pan away from the origin and it
+   vanished completely, leaving bare background while the axis lines kept crossing the screen.
+   That is almost certainly the "buggy" part.
+2. **Near/far planes were badly scaled.** `near = max(0.02, 0.002 × distance)` while
+   `far = 200 × distance + 1000`. As the view closed in, the near plane stopped shrinking but the
+   far plane stayed ~1000 units away, so the depth ratio grew without bound and precision
+   collapsed — the usual cause of shimmer and z-fighting in a close-up view. That is the likely
+   "blurry" part.
+
+**Fixes:**
+
+- The ground patch is now a unit quad expanded in the vertex shader to `±8 × distance` and centred
+  on `uFocus` (the camera target projected to z = 0), with the fade measured from the focus. The
+  pattern still uses absolute world coordinates, so lines never slide while panning. This also
+  keeps fragment coordinates small, which removes a latent f32 precision problem at deep zoom.
+- `near = max(5e-4, 1e-3 × distance)`, `far = 4 × 10^4 × near` — a ratio of 40 000 at *every* zoom
+  level instead of a ratio that explodes as you close in.
+- Zoom floor lowered from 0.05 to 0.01 world units (1 cm), so zooming no longer feels like it hits
+  a wall.
+- `Camera` gained `setTarget()` / `setDistance()` (used by the tests, and needed by Zoom Extents).
+
+**Verification:** `ctest` passes. `render_smoke` now renders five cases and asserts each has grid
+coverage: default view, distances 10 / 1 / 0.1 / 0.01, and a view panned to (500, 500). It also
+checks that the axis colours land on their projected pixels, and that `Grid::spacingFor()` keeps
+the visible cell count between 15 and 60 across distances from 0.05 to 20 000. Generated frames
+(`build/render_zoom_*.png`, `build/render_panned.png`) were inspected: the grid stays crisp and
+constant-width at every zoom level, and is present when panned off the origin.
+
+**Still open:** the "blurry" complaint was diagnosed by reading the code, not reproduced, because
+this machine has no display server. If close-up views still look soft after this change, the next
+suspects are HiDPI scaling (view would be rendered at logical rather than device resolution) and
+MSAA interaction with 1px lines — both need a machine with a display to confirm.
+
 ### Not verified / known gaps
 
 - **The application window has never been seen.** Rosetta: no display server here. The Qt widget
@@ -103,6 +145,9 @@ antialiased grid, three axes crossing at the origin, correct colors.
   hand-tested. `render_smoke` only exercises `viewProjection()` at the default pose.
 - `View ▸ Zoom Extents` currently just resets the view — there is no model to frame yet
   (`Camera::frame(center, radius)` already exists for when there is).
+- Zoom behaviour at the *floor* (0.01) and the *ceiling* has only been checked by rendering stills,
+  not by hand while orbiting.
+- Uncommitted as of this session: the zoom fixes are in the working tree, not in a commit.
 - The measurements box accepts text and only prints a status hint; it is wired to the tool system
   in M3.
 - Tool bar entries are present but disabled (they document the scope).

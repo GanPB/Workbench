@@ -12,8 +12,12 @@ class QOpenGLFunctions_3_3_Core;
 class Grid {
 public:
     bool initialize(QOpenGLFunctions_3_3_Core* gl);
+
+    /// `focus` is the ground point the camera is looking at; the grid is built
+    /// around it so it is always present under the view, at any zoom level.
     void draw(QOpenGLFunctions_3_3_Core* gl, const glm::mat4& viewProjection,
-              double cameraDistance);
+              const glm::dvec3& focus, double cameraDistance);
+
     void destroy(QOpenGLFunctions_3_3_Core* gl);
 
     /// Grid cell size in world units for a given camera distance. Exposed for

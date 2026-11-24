@@ -1,9 +1,9 @@
 // Headless render check. Creates a real GL context on an offscreen surface,
-// draws the grid and axes into an FBO with the same Camera used by the app,
-// and asserts that the expected geometry shows up with the expected colours.
+// draws the grid and axes into an FBO with the same Camera and Grid used by the
+// app, and asserts that the expected geometry shows up with the expected
+// colours — at several zoom levels, and with the view panned off the origin.
 //
-// Run with QT_QPA_PLATFORM=offscreen (ctest sets this). Writes
-// render_smoke.png for eyeballing.
+// Run with QT_QPA_PLATFORM=offscreen (ctest sets this). Writes one PNG per case.
 
 #include <QGuiApplication>
 #include <QImage>
@@ -26,6 +26,7 @@ namespace {
 
 constexpr int kWidth = 1280;
 constexpr int kHeight = 800;
+constexpr QRgb kClear = qRgb(236, 241, 245);
 
 int fail(const char* message)
 {
@@ -37,15 +38,15 @@ int fail(const char* message)
 enum class Axis { X, Y, Z };
 
 /// Project a world point through the camera; false when it lands off-screen.
-bool projectToPixel(const glm::mat4& viewProjection, const glm::dvec3& world, int width,
-                    int height, int& outX, int& outY)
+bool projectToPixel(const glm::mat4& viewProjection, const glm::dvec3& world, int& outX,
+                    int& outY)
 {
     const glm::vec4 clip = viewProjection * glm::vec4(world, 1.0);
     if (clip.w <= 0.0) return false;
     const glm::vec3 ndc = glm::vec3(clip) / clip.w;
     if (ndc.x < -1.0f || ndc.x > 1.0f || ndc.y < -1.0f || ndc.y > 1.0f) return false;
-    outX = static_cast<int>((ndc.x * 0.5f + 0.5f) * static_cast<float>(width));
-    outY = static_cast<int>((1.0f - (ndc.y * 0.5f + 0.5f)) * static_cast<float>(height));
+    outX = static_cast<int>((ndc.x * 0.5f + 0.5f) * static_cast<float>(kWidth));
+    outY = static_cast<int>((1.0f - (ndc.y * 0.5f + 0.5f)) * static_cast<float>(kHeight));
     return true;
 }
 
@@ -58,25 +59,69 @@ bool axisColourNear(const QImage& image, int px, int py, Axis axis)
             const int y = py + dy;
             if (x < 0 || y < 0 || x >= image.width() || y >= image.height()) continue;
             const QRgb pixel = image.pixel(x, y);
-            const int r = qRed(pixel);
-            const int g = qGreen(pixel);
-            const int b = qBlue(pixel);
-            int dominant = b;
-            int other1 = r;
-            int other2 = g;
+            int dominant = qBlue(pixel);
+            int other1 = qRed(pixel);
+            int other2 = qGreen(pixel);
             if (axis == Axis::X) {
-                dominant = r;
-                other1 = g;
-                other2 = b;
+                dominant = qRed(pixel);
+                other1 = qGreen(pixel);
+                other2 = qBlue(pixel);
             } else if (axis == Axis::Y) {
-                dominant = g;
-                other1 = r;
-                other2 = b;
+                dominant = qGreen(pixel);
+                other1 = qRed(pixel);
+                other2 = qBlue(pixel);
             }
             if (dominant > 70 && dominant - other1 > 40 && dominant - other2 > 40) return true;
         }
     }
     return false;
+}
+
+void renderFrame(QOpenGLFunctions_3_3_Core& gl, Grid& grid, const Camera& camera)
+{
+    gl.glViewport(0, 0, kWidth, kHeight);
+    gl.glClearColor(0.925f, 0.945f, 0.960f, 1.0f);
+    gl.glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    gl.glEnable(GL_DEPTH_TEST);
+    gl.glDepthFunc(GL_LEQUAL);
+    gl.glEnable(GL_BLEND);
+    gl.glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    gl.glLineWidth(1.0f);
+
+    grid.draw(&gl, camera.viewProjection(), camera.target(), camera.distance());
+    gl.glFinish();
+}
+
+/// Pixels that differ from the clear colour, i.e. everything actually drawn.
+long drawnPixels(const QImage& rgb)
+{
+    long drawn = 0;
+    for (int y = 0; y < rgb.height(); ++y) {
+        const auto* line = reinterpret_cast<const QRgb*>(rgb.constScanLine(y));
+        for (int x = 0; x < rgb.width(); ++x) {
+            const int delta = std::abs(qRed(line[x]) - qRed(kClear)) +
+                              std::abs(qGreen(line[x]) - qGreen(kClear)) +
+                              std::abs(qBlue(line[x]) - qBlue(kClear));
+            if (delta > 6) ++drawn;
+        }
+    }
+    return drawn;
+}
+
+/// The grid should always show a sane number of cells across the view.
+bool spacingStaysUsable()
+{
+    constexpr double kTanHalfFov = 0.3153;  // tan(35 degrees / 2)
+    for (double distance = 0.05; distance < 20000.0; distance *= 1.7) {
+        const double visibleHeight = 2.0 * distance * kTanHalfFov;
+        const double cells = visibleHeight / Grid::spacingFor(distance);
+        if (cells < 15.0 || cells > 60.0) {
+            std::printf("render_smoke: spacing %g at distance %g gives %g cells\n",
+                        Grid::spacingFor(distance), distance, cells);
+            return false;
+        }
+    }
+    return true;
 }
 
 }  // namespace
@@ -91,6 +136,8 @@ int main(int argc, char** argv)
     QSurfaceFormat::setDefaultFormat(format);
 
     QGuiApplication app(argc, argv);
+
+    if (!spacingStaysUsable()) return fail("grid spacing left the usable range");
 
     QOffscreenSurface surface;
     surface.setFormat(format);
@@ -115,46 +162,17 @@ int main(int argc, char** argv)
     if (!fbo.isValid()) return fail("could not create the framebuffer object");
     if (!fbo.bind()) return fail("could not bind the framebuffer object");
 
-    gl.glViewport(0, 0, kWidth, kHeight);
-    gl.glClearColor(0.925f, 0.945f, 0.960f, 1.0f);
-    gl.glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-    gl.glEnable(GL_DEPTH_TEST);
-    gl.glDepthFunc(GL_LEQUAL);
-    gl.glEnable(GL_BLEND);
-    gl.glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-    gl.glLineWidth(1.0f);
-
     Grid grid;
     if (!grid.initialize(&gl)) return fail("grid shaders failed to build");
 
+    // --- Axis colours at the default view ------------------------------------
     Camera camera;
     camera.setViewport(kWidth, kHeight);
+    renderFrame(gl, grid, camera);
 
-    grid.draw(&gl, camera.viewProjection(), camera.distance());
-    gl.glFinish();
+    const QImage defaultFrame = fbo.toImage().convertToFormat(QImage::Format_RGB32);
+    defaultFrame.save(QStringLiteral("render_smoke.png"));
 
-    const QImage image = fbo.toImage().convertToFormat(QImage::Format_RGB32);
-    if (image.width() != kWidth || image.height() != kHeight)
-        return fail("framebuffer readback had the wrong size");
-
-    // The ground plane covers the whole frame, so compare against the known
-    // clear colour rather than sampling a "background" pixel.
-    const QRgb clear = qRgb(236, 241, 245);
-    long drawn = 0;
-    for (int y = 0; y < image.height(); ++y) {
-        const auto* line = reinterpret_cast<const QRgb*>(image.constScanLine(y));
-        for (int x = 0; x < image.width(); ++x) {
-            const int delta = std::abs(qRed(line[x]) - qRed(clear)) +
-                              std::abs(qGreen(line[x]) - qGreen(clear)) +
-                              std::abs(qBlue(line[x]) - qBlue(clear));
-            if (delta > 6) ++drawn;
-        }
-    }
-
-    image.save(QStringLiteral("render_smoke.png"));
-
-    // Sample each axis at a point that should be comfortably on screen and
-    // check that the projected pixel really carries that axis's colour.
     const glm::mat4 viewProjection = camera.viewProjection();
     struct Probe {
         Axis axis;
@@ -167,26 +185,62 @@ int main(int argc, char** argv)
         {Axis::Z, {0.0, 0.0, 8.0}, "Z axis at (0,0,8)"},
     };
 
-    bool allAxes = true;
+    bool ok = true;
     for (const Probe& probe : probes) {
         int px = 0;
         int py = 0;
-        if (!projectToPixel(viewProjection, probe.world, kWidth, kHeight, px, py)) {
+        if (!projectToPixel(viewProjection, probe.world, px, py)) {
             std::printf("render_smoke: %s projects off-screen\n", probe.label);
-            allAxes = false;
+            ok = false;
             continue;
         }
-        const bool found = axisColourNear(image, px, py, probe.axis);
+        const bool found = axisColourNear(defaultFrame, px, py, probe.axis);
         std::printf("render_smoke: %-22s -> pixel (%d,%d): %s\n", probe.label, px, py,
                     found ? "ok" : "MISSING");
-        allAxes = allAxes && found;
+        ok = ok && found;
     }
 
-    const bool enoughPixels = drawn > 20000;
-    std::printf("render_smoke: %ld non-background pixels\n", drawn);
-    if (!enoughPixels) std::printf("render_smoke: grid appears not to have been drawn\n");
+    const long defaultDrawn = drawnPixels(defaultFrame);
+    std::printf("render_smoke: default view, %ld drawn pixels\n", defaultDrawn);
+    if (defaultDrawn < 20000) {
+        std::printf("render_smoke: grid appears not to have been drawn\n");
+        ok = false;
+    }
 
-    const bool ok = allAxes && enoughPixels;
+    // --- The grid must survive zooming in and panning -------------------------
+    // Regression test: the grid used to be built around the world origin with a
+    // radius proportional to the camera distance, so zooming in shrank it to
+    // nothing and panning away removed it entirely.
+    struct Case {
+        const char* label;
+        glm::dvec3 target;
+        double distance;
+        long minPixels;
+        const char* file;
+    };
+    const Case cases[] = {
+        {"zoomed to distance 10", {0.0, 0.0, 0.0}, 10.0, 20000, "render_zoom_10.png"},
+        {"zoomed to distance 1", {0.0, 0.0, 0.0}, 1.0, 20000, "render_zoom_1.png"},
+        {"zoomed to distance 0.1", {0.0, 0.0, 0.0}, 0.1, 20000, "render_zoom_0.1.png"},
+        {"zoomed to distance 0.01", {0.0, 0.0, 0.0}, 0.01, 20000, "render_zoom_0.01.png"},
+        {"panned to (500,500)", {500.0, 500.0, 0.0}, 2.0, 20000, "render_panned.png"},
+    };
+
+    for (const Case& testCase : cases) {
+        camera.setTarget(testCase.target);
+        camera.setDistance(testCase.distance);
+        renderFrame(gl, grid, camera);
+
+        const QImage frame = fbo.toImage().convertToFormat(QImage::Format_RGB32);
+        frame.save(QString::fromLatin1(testCase.file));
+
+        const long drawn = drawnPixels(frame);
+        const bool enough = drawn >= testCase.minPixels;
+        std::printf("render_smoke: %-24s %ld drawn pixels: %s\n", testCase.label, drawn,
+                    enough ? "ok" : "TOO EMPTY");
+        ok = ok && enough;
+    }
+
     std::printf("render_smoke: %s\n", ok ? "PASS" : "FAIL");
     std::fflush(stdout);
     return ok ? 0 : 1;

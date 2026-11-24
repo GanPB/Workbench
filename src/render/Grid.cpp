@@ -6,6 +6,7 @@
 
 #include <QDebug>
 #include <QOpenGLFunctions_3_3_Core>
+#include <QVector2D>
 #include <QVector3D>
 #include <glm/gtc/type_ptr.hpp>
 
@@ -18,13 +19,17 @@ namespace {
 // ---------------------------------------------------------------------------
 
 const char* kPlaneVertexShader = R"(#version 330 core
-layout(location = 0) in vec2 aPos;
-uniform mat4 uViewProj;
+layout(location = 0) in vec2 aPos;   // unit quad, -1..1
+uniform mat4  uViewProj;
+uniform vec2  uFocus;                // ground point under the view
+uniform float uExtent;               // half-size of the grid patch
 out vec2 vGround;
 void main()
 {
-    vGround = aPos;
-    gl_Position = uViewProj * vec4(aPos, 0.0, 1.0);
+    // The patch follows the view, but positions stay in world space so the
+    // lines never slide: the pattern is locked to the world grid.
+    vGround = aPos * uExtent + uFocus;
+    gl_Position = uViewProj * vec4(vGround, 0.0, 1.0);
 }
 )";
 
@@ -34,7 +39,8 @@ out vec4 FragColor;
 
 uniform float uSpacing;      // world units between minor lines
 uniform float uMajorEvery;   // minor lines per major line
-uniform float uFadeStart;    // distance from origin where fading begins
+uniform vec2  uFocus;
+uniform float uFadeStart;    // distance from focus where fading begins
 uniform float uFadeEnd;      // distance at which the grid is fully gone
 uniform vec3  uMinorColor;
 uniform vec3  uMajorColor;
@@ -53,7 +59,7 @@ void main()
     float minor = lineCoverage(vGround, uSpacing);
     float major = lineCoverage(vGround, uSpacing * uMajorEvery);
 
-    float fade = 1.0 - smoothstep(uFadeStart, uFadeEnd, length(vGround));
+    float fade = 1.0 - smoothstep(uFadeStart, uFadeEnd, length(vGround - uFocus));
 
     float alpha = max(minor * 0.22, major * 0.55) * fade;
     if (alpha < 0.004) discard;
@@ -89,8 +95,14 @@ void main()
 )";
 
 constexpr int kAxisFloatsPerVertex = 7;  // vec3 position + vec4 color
-constexpr float kPlaneExtent = 50000.0f;
 constexpr float kMajorEvery = 5.0f;
+
+/// Grid patch half-size and fade radius, as multiples of the camera distance.
+/// Tying both to the distance keeps the patch filling the view at every zoom
+/// level, and keeping the patch finite keeps fragment coordinates precise.
+constexpr double kExtentFactor = 8.0;
+constexpr double kFadeStartFactor = 0.45;
+constexpr double kFadeEndFactor = 1.0;
 
 struct AxisLine {
     glm::dvec3 from;
@@ -131,10 +143,9 @@ bool Grid::buildPlane(QOpenGLFunctions_3_3_Core* gl)
         return false;
     }
 
-    const float e = kPlaneExtent;
     const float quad[] = {
-        -e, -e,  e, -e,  e, e,
-        -e, -e,  e,  e, -e, e,
+        -1.0f, -1.0f,  1.0f, -1.0f,  1.0f, 1.0f,
+        -1.0f, -1.0f,  1.0f,  1.0f, -1.0f, 1.0f,
     };
 
     gl->glGenVertexArrays(1, &planeVao_);
@@ -202,11 +213,12 @@ bool Grid::buildAxes(QOpenGLFunctions_3_3_Core* gl)
 }
 
 void Grid::draw(QOpenGLFunctions_3_3_Core* gl, const glm::mat4& viewProjection,
-                double cameraDistance)
+                const glm::dvec3& focus, double cameraDistance)
 {
-    const double spacing = spacingFor(cameraDistance);
-    const float fadeStart = static_cast<float>(1.2 * spacing * 30.0);
-    const float fadeEnd = static_cast<float>(1.2 * spacing * 110.0);
+    const float spacing = static_cast<float>(spacingFor(cameraDistance));
+    const float extent = static_cast<float>(kExtentFactor * cameraDistance);
+    const float fadeStart = static_cast<float>(kFadeStartFactor * extent);
+    const float fadeEnd = static_cast<float>(kFadeEndFactor * extent);
 
     // Ground plane. It never writes depth: it is a reference surface, not
     // geometry, and must not occlude or z-fight with the model.
@@ -216,8 +228,11 @@ void Grid::draw(QOpenGLFunctions_3_3_Core* gl, const glm::mat4& viewProjection,
     planeProgram_.bind();
     gl->glUniformMatrix4fv(planeProgram_.uniformLocation("uViewProj"), 1, GL_FALSE,
                            glm::value_ptr(viewProjection));
-    planeProgram_.setUniformValue("uSpacing", static_cast<float>(spacing));
+    planeProgram_.setUniformValue("uSpacing", spacing);
     planeProgram_.setUniformValue("uMajorEvery", kMajorEvery);
+    planeProgram_.setUniformValue("uFocus",
+                                  QVector2D(static_cast<float>(focus.x), static_cast<float>(focus.y)));
+    planeProgram_.setUniformValue("uExtent", extent);
     planeProgram_.setUniformValue("uFadeStart", fadeStart);
     planeProgram_.setUniformValue("uFadeEnd", fadeEnd);
     planeProgram_.setUniformValue("uMinorColor", QVector3D(0.62f, 0.68f, 0.74f));
