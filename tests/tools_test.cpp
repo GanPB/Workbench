@@ -336,6 +336,52 @@ void pushPullExtrudesFace()
     check(document.revision() == revision, "nothing was modified");
 }
 
+void undoAndRedo()
+{
+    wb::Document document;
+    check(!document.canUndo(), "a fresh document has no history");
+    check(!document.undo(), "undo on an empty history is a no-op");
+
+    const std::vector<wb::Vec3> quad = {wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(4.0, 0.0, 0.0),
+                                        wb::Vec3(4.0, 3.0, 0.0), wb::Vec3(0.0, 3.0, 0.0)};
+    check(document.addFace(quad), "the rectangle is added");
+    check(document.mesh().faceCount() == 1, "one face exists");
+    check(document.canUndo(), "adding a face is undoable");
+    check(!document.canRedo(), "there is nothing to redo yet");
+
+    check(document.undo(), "undo removes the rectangle");
+    check(document.empty(), "the document is empty again");
+    check(!document.canUndo(), "the history is exhausted");
+    check(document.canRedo(), "the removal can be redone");
+
+    check(document.redo(), "redo restores the rectangle");
+    check(document.mesh().faceCount() == 1, "the rectangle is back");
+    check(!document.canRedo(), "redo is consumed");
+
+    // A push is one step, and undoing it must restore the flat face.
+    check(document.extrudeFace(0, 2.0) >= 0, "the face is pushed");
+    check(document.mesh().faceCount() == 5, "the push created walls");
+    check(document.undo(), "undo reverses the push");
+    check(document.mesh().faceCount() == 1, "back to the flat face");
+    check(document.undo(), "undo reverses the creation too");
+    check(document.empty(), "nothing is left");
+    check(!document.undo(), "history is exhausted again");
+
+    // A new edit drops the redo branch rather than branching history.
+    check(document.redo(), "redo still replays the creation");
+    check(document.undo(), "and can be undone again");
+    check(document.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(1.0, 0.0, 0.0),
+                            wb::Vec3(0.0, 1.0, 0.0)}),
+          "a new triangle is added");
+    check(!document.canRedo(), "a new edit clears the redo branch");
+
+    // A refused edit must not leave a phantom undo step.
+    document.clearHistory();
+    check(!document.addEdge(wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(0.0, 0.0, 0.0)),
+          "a zero-length edge is refused");
+    check(!document.canUndo(), "a refused edit records nothing");
+}
+
 void typedLengthDrawsLooseEdge()
 {
     wb::Document document;
@@ -372,6 +418,7 @@ int main()
     lineSplitsFace();
     triangleClosesIntoFace();
     pushPullExtrudesFace();
+    undoAndRedo();
     typedLengthDrawsLooseEdge();
 
     if (g_failures == 0) {

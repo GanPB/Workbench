@@ -43,6 +43,11 @@ public:
     /// Abandons the current tool action (the tool stays selected).
     void cancelTool();
 
+    /// Document history. Both abandon any half-finished tool action first, so
+    /// no tool is left holding an index into geometry that just changed.
+    bool undo();
+    bool redo();
+
     /// Applies typed input from the measurements box. Returns true when the
     /// active tool consumed it; `error` explains a refusal otherwise.
     bool submitMeasurement(const QString& text, QString* error);

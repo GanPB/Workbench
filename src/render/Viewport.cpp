@@ -266,6 +266,36 @@ void Viewport::cancelTool()
     update();
 }
 
+bool Viewport::undo()
+{
+    if (!document_.undo()) return false;
+
+    lineTool_.activate();
+    rectangleTool_.activate();
+    pushPullTool_.activate();
+    highlightedFace_ = -1;
+
+    rebuildModel();
+    updateOverlay();
+    emitToolStatus();
+    return true;
+}
+
+bool Viewport::redo()
+{
+    if (!document_.redo()) return false;
+
+    lineTool_.activate();
+    rectangleTool_.activate();
+    pushPullTool_.activate();
+    highlightedFace_ = -1;
+
+    rebuildModel();
+    updateOverlay();
+    emitToolStatus();
+    return true;
+}
+
 wb::InferQuery Viewport::inferQueryAt(const QPointF& position) const
 {
     wb::InferQuery query;

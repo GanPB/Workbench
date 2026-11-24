@@ -34,8 +34,29 @@ public:
     bool empty() const { return mesh_.faceCount() == 0 && looseEdges_.empty(); }
     void bounds(Vec3& min, Vec3& max) const;
 
+    /// Undo/redo. Every mutation records the state before it, so a delete or a
+    /// push is one step; the stack is bounded (see `kMaxUndo`).
+    bool canUndo() const { return !undo_.empty(); }
+    bool canRedo() const { return !redo_.empty(); }
+    bool undo();
+    bool redo();
+    void clearHistory();
+
 private:
+    /// The whole model. Snapshots are cheap enough at sketch scale, and they are
+    /// the one representation that cannot drift out of sync with the mesh.
+    struct Snapshot {
+        Mesh mesh;
+        std::vector<Segment> looseEdges;
+    };
+
+    static constexpr std::size_t kMaxUndo = 100;
+
     void touch() { ++revision_; }
+    Snapshot snapshot() const { return Snapshot{mesh_, looseEdges_}; }
+    /// Records the state before an edit. Call only once the edit is committed,
+    /// so a refused operation never leaves an undo step behind.
+    void record(const Snapshot& before);
 
     /// The point snapped onto the nearest existing vertex, or `point` itself.
     Vec3 snap(const Vec3& point) const;
@@ -58,6 +79,8 @@ private:
     Mesh mesh_;
     std::vector<Segment> looseEdges_;
     std::uint64_t revision_ = 1;
+    std::vector<Snapshot> undo_;
+    std::vector<Snapshot> redo_;
 };
 
 }  // namespace wb

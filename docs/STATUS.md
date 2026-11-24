@@ -2,9 +2,9 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
-Last updated: 2026-11-24 (session 6: push/pull, face picking and highlighting)
-Current milestone: **M1 — complete**, **M2 — complete**, **M3 — done**, **M4 (Push/Pull) — core done**
-Next milestone: **M5 (Move)**, with undo still missing and owed before it
+Last updated: 2026-11-24 (session 7: undo/redo)
+Current milestone: **M1 — complete**, **M2 — complete**, **M3 — done**, **M4 — push/pull and undo done**
+Next milestone: **M4 remainder** (mixed-boundary faces, Circle, Polygon, Erase), then M5 (Move)
 
 ---
 
@@ -31,6 +31,39 @@ cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug
 cmake --build build
 (cd build && ctest --output-on-failure)
 ```
+
+## Session 7 — undo / redo
+
+`Document` now records the state **before** every successful mutation and keeps a bounded stack
+(100 steps); Edit ▸ Undo/Redo (Ctrl+Z, Ctrl+Shift+Z) are live and enabled only when there is
+something to do.
+
+Design notes:
+
+- **Whole-model snapshots, not command deltas.** At sketch scale a snapshot is a few kB, and it is
+the one representation that cannot drift out of sync with the mesh. Command deltas need an inverse
+- for every operation, including splits and coplanar merges; snapshots need none.
+- **Recorded only after the edit succeeds**, so a refused push, a duplicate edge or a degenerate
+  face never leaves a phantom undo step.
+- **Every mutation is one step**: a face, an edge, a push. Redo is cleared by a new edit (no
+  branching history).
+- **Undo resets the tool state first.** Tools hold face indices and anchors, and after undo those
+  may point at geometry that no longer exists — `Viewport::undo()` cancels every tool action before
+  rebuilding the buffers.
+
+### Verification
+
+```
+ctest --output-on-failure   → 4/4 passed, zero warnings
+tools_test  add → undo → redo; push → undo restores the flat face; undo the creation;
+            exhausted history returns false; a new edit clears redo; a refused edit
+            records nothing
+```
+
+### Still open
+
+- Undo does not restore a selection (there is no selection state yet — only the hover cue).
+- 100 snapshots of a huge model would be heavy; revisit when performance matters.
 
 ## Session 6 — M4 (Push/Pull)
 
@@ -450,19 +483,18 @@ MSAA interaction with 1px lines — both need a machine with a display to confir
 - Tool bar entries are present but disabled (they document the scope).
 - `File ▸ New/Open/Save` are present but disabled until M6.
 
-## Next up — undo, then the rest of M4
+## Next up — the rest of M4
 
 In order:
 
-1. **Undo/redo.** `Document` already has a revision counter; store a snapshot per mutation (mesh +
-   loose edges) and make Edit ▸ Undo/Redo live. Push/pull and splitting are both destructive now.
-2. **Extruding a stitched face** (pushing a box wall): needs the adjacent faces to be adjusted, not
-   refused. The half-edge structure cannot hold three faces per edge, so this is a real algorithm
-   (rebuild the neighbours' loops from the offset edge), not a flag.
-3. **Selection tool**: click and box select, edge as well as face, with the same highlight pass.
+1. **Circle and Polygon** tools: a centre, a radius (clicked or typed), N segments, one face. Reuses
+   the rectangle tool's ground-plane hover and the same commit path.
+2. **Eraser**: remove faces and edges, with undo already in place to make it safe.
+3. **Mixed-boundary faces** (pushing the wall of an open box): the stitched edges need their
+   neighbours' loops rebuilt rather than stretched. This is the last gap in push/pull.
+4. **Selection tool**: click and box select, edge as well as face, with the same highlight pass.
    This is when `Document` gains stable entity ids.
-4. **Circle and Polygon** tools: circles as polylines, feeding the same face creation.
-5. **Eraser**, then Move (M5).
+5. Then Move (M5).
 
 Acceptance for finishing M4: draw a rectangle, pull it into a box, push one of the *box's* side
 faces in, erase an edge, all with undo.

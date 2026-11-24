@@ -44,6 +44,8 @@ private:
     QAction* newAct_ = nullptr;
     QAction* openAct_ = nullptr;
     QAction* saveAct_ = nullptr;
+    QAction* undoAct_ = nullptr;
+    QAction* redoAct_ = nullptr;
     QAction* exitAct_ = nullptr;
     QAction* perspectiveAct_ = nullptr;
     QAction* parallelAct_ = nullptr;

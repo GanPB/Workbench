@@ -137,12 +137,15 @@ void MainWindow::createMenus()
     fileMenu->addAction(exitAct_);
 
     QMenu* editMenu = menuBar()->addMenu(tr("&Edit"));
-    auto* undoAct = editMenu->addAction(tr("&Undo"));
-    undoAct->setShortcut(QKeySequence::Undo);
-    undoAct->setEnabled(false);
-    auto* redoAct = editMenu->addAction(tr("&Redo"));
-    redoAct->setShortcut(QKeySequence::Redo);
-    redoAct->setEnabled(false);
+    undoAct_ = editMenu->addAction(tr("&Undo"));
+    undoAct_->setShortcut(QKeySequence::Undo);
+    undoAct_->setEnabled(false);
+    connect(undoAct_, &QAction::triggered, this, [this] { viewport_->undo(); });
+
+    redoAct_ = editMenu->addAction(tr("&Redo"));
+    redoAct_->setShortcut(QKeySequence::Redo);
+    redoAct_->setEnabled(false);
+    connect(redoAct_, &QAction::triggered, this, [this] { viewport_->redo(); });
 
     QMenu* viewMenu = menuBar()->addMenu(tr("&View"));
     viewMenu->addAction(perspectiveAct_);
@@ -271,6 +274,9 @@ void MainWindow::refreshStatus()
     modeLabel_->setText(tr("%1  ·  distance %2  ·  %n face(s)", nullptr, faces)
                             .arg(mode)
                             .arg(camera.distance(), 0, 'f', 1));
+
+    if (undoAct_) undoAct_->setEnabled(viewport_->document().canUndo());
+    if (redoAct_) redoAct_->setEnabled(viewport_->document().canRedo());
 }
 
 void MainWindow::about()

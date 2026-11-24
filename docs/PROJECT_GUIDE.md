@@ -273,7 +273,9 @@ Not yet implemented (deliberately, with selection):
 - Stable `Entity` ids (never reused) and a `kind` (vertex/edge/face/group). `splitFace` keeps the
   first half in the old face slot to make ids cheap to add later.
 - `Group` with an `f64` transform; sticky geometry does not cross a group boundary.
-- Undo as command deltas. Until it exists, `revision()` doubles as the snapshot boundary.
+- Undo as command deltas is **not** what was built: `Document` keeps bounded whole-model
+  snapshots, recorded after each successful mutation. Deltas would need an inverse per operation
+  (including splits and merges); snapshots need none, and sketch-scale models are small.
 
 ## 11. Verification strategy
 
@@ -296,7 +298,7 @@ GL code behind it, via the harness. See `docs/STATUS.md`.
 | M1 | Shell **— done** | Window, viewport, camera (orbit/pan/zoom-to-cursor/persp⇄parallel), adaptive grid, axes, menus, measurements box, status bar |
 | M2 | Kernel v1 **— done except splitting** | Half-edge mesh; welded face creation, coplanar merge (heal), triangulation; solids render with depth-biased edges. `splitFaceByLine` deferred to M3, where drawing first needs it |
 | M3 | Draw **— done** | Inference (endpoint/midpoint/on-edge/axis/on-face/ground, mesh and loose edges), Line + Rectangle, face splitting on draw, loop closing into faces, typed dimensions. Still missing: selection, box select |
-| M4 | Push/Pull **— core done** | Face picking + highlight, `extrudeFace` (loose faces get walls, stitched faces move), drag or typed distance (negative pushes). Still missing: mixed-boundary faces, Erase, Circle, Polygon, undo |
+| M4 | Push/Pull **— core done** | Face picking + highlight, `extrudeFace` (loose faces get walls, stitched faces move), drag or typed distance (negative pushes), undo/redo. Still missing: mixed-boundary faces, Erase, Circle, Polygon |
 | M5 | Move | Move/copy, Rotate, Scale, Tape Measure, Text, full undo/redo |
 | M6 | Document | Save/load, groups, flat colors, Zoom Extents on real bounds |
 

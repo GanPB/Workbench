@@ -134,15 +134,21 @@ bool Document::addFace(const std::vector<Vec3>& polygon)
         cleaned.pop_back();
     if (cleaned.size() < 3) return false;
 
+    const Snapshot before = snapshot();
     if (mesh_.addFaceWelded(cleaned) < 0) return false;
+    record(before);
     touch();
     return true;
 }
 
 int Document::extrudeFace(int face, double distance)
 {
+    const Snapshot before = snapshot();
     const int top = mesh_.extrudeFace(face, distance);
-    if (top >= 0) touch();
+    if (top < 0) return -1;
+
+    record(before);
+    touch();
     return top;
 }
 
@@ -152,12 +158,15 @@ bool Document::addEdge(const Vec3& a, const Vec3& b)
     const Vec3 end = snap(b);
     if (glm::distance(start, end) <= kWeldTolerance) return false;
 
+    const Snapshot before = snapshot();
+
     for (int face = 0; face < mesh_.faceCount(); ++face) {
         if (!pointInFace(face, start) || !pointInFace(face, end)) continue;
 
         // Cutting an existing face is the SketchUp behaviour: the edge becomes
         // real geometry shared by the two halves.
         if (cutFace(face, start, end)) {
+            record(before);
             touch();
             return true;
         }
@@ -173,6 +182,7 @@ bool Document::addEdge(const Vec3& a, const Vec3& b)
 
     looseEdges_.push_back(Segment{start, end});
     closeLoops();
+    record(before);
     touch();
     return true;
 }
@@ -307,9 +317,56 @@ int Document::closeLoops()
 
 void Document::clear()
 {
+    const Snapshot before = snapshot();
     mesh_.clear();
     looseEdges_.clear();
+    record(before);
     touch();
+}
+
+// ---------------------------------------------------------------------------
+// Undo / redo
+// ---------------------------------------------------------------------------
+
+void Document::record(const Snapshot& before)
+{
+    undo_.push_back(before);
+    if (undo_.size() > kMaxUndo) undo_.erase(undo_.begin());
+    redo_.clear();
+}
+
+bool Document::undo()
+{
+    if (undo_.empty()) return false;
+
+    redo_.push_back(snapshot());
+    Snapshot state = std::move(undo_.back());
+    undo_.pop_back();
+
+    mesh_ = std::move(state.mesh);
+    looseEdges_ = std::move(state.looseEdges);
+    touch();
+    return true;
+}
+
+bool Document::redo()
+{
+    if (redo_.empty()) return false;
+
+    undo_.push_back(snapshot());
+    Snapshot state = std::move(redo_.back());
+    redo_.pop_back();
+
+    mesh_ = std::move(state.mesh);
+    looseEdges_ = std::move(state.looseEdges);
+    touch();
+    return true;
+}
+
+void Document::clearHistory()
+{
+    undo_.clear();
+    redo_.clear();
 }
 
 void Document::bounds(Vec3& min, Vec3& max) const
