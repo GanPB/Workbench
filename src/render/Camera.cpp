@@ -1,0 +1,168 @@
+#include "Camera.h"
+
+#include <algorithm>
+#include <cmath>
+#include <numbers>
+
+#include <glm/gtc/matrix_transform.hpp>
+
+namespace {
+
+constexpr double kPi = std::numbers::pi;
+constexpr double kOrbitRadiansPerPixel = 0.006;
+constexpr double kZoomFactorPerNotch = 0.88;
+constexpr double kMaxPitch = 89.0 * kPi / 180.0;
+constexpr double kMinDistance = 0.05;
+constexpr double kMaxDistance = 50000.0;
+constexpr double kMinOrthoHeight = 0.05;
+constexpr double kMaxOrthoHeight = 100000.0;
+
+}  // namespace
+
+Camera::Camera() = default;
+
+void Camera::setViewport(int width, int height)
+{
+    width_ = std::max(1, width);
+    height_ = std::max(1, height);
+}
+
+void Camera::setOrthographic(bool on) { ortho_ = on; }
+
+glm::dvec3 Camera::offsetDirection() const
+{
+    const double cp = std::cos(pitch_);
+    return {cp * std::cos(yaw_), cp * std::sin(yaw_), std::sin(pitch_)};
+}
+
+glm::dvec3 Camera::eye() const { return target_ + offsetDirection() * distance_; }
+
+glm::dvec3 Camera::forward() const { return -offsetDirection(); }
+
+glm::dvec3 Camera::right() const
+{
+    const glm::dvec3 r = glm::cross(forward(), glm::dvec3(0.0, 0.0, 1.0));
+    const double len = glm::length(r);
+    // Degenerate when looking straight down; fall back to world +X.
+    return len > 1e-9 ? r / len : glm::dvec3(1.0, 0.0, 0.0);
+}
+
+glm::dvec3 Camera::up() const { return glm::cross(right(), forward()); }
+
+void Camera::orbit(double dxPixels, double dyPixels)
+{
+    yaw_ -= dxPixels * kOrbitRadiansPerPixel;
+    pitch_ = std::clamp(pitch_ + dyPixels * kOrbitRadiansPerPixel, -kMaxPitch, kMaxPitch);
+
+    while (yaw_ > kPi) yaw_ -= 2.0 * kPi;
+    while (yaw_ < -kPi) yaw_ += 2.0 * kPi;
+}
+
+void Camera::pan(double dxPixels, double dyPixels)
+{
+    const double scale = worldPerPixel();
+    target_ += (-right() * dxPixels + up() * dyPixels) * scale;
+}
+
+void Camera::zoom(double steps, const glm::dvec2& cursorPixels)
+{
+    if (steps == 0.0) return;
+
+    // Keep the world point under the cursor fixed: measure it, zoom, measure
+    // again, then translate the target by the difference.
+    const glm::dvec3 before = viewPlanePoint(cursorPixels);
+    const double factor = std::pow(kZoomFactorPerNotch, steps);
+
+    if (ortho_)
+        orthoHeight_ = std::clamp(orthoHeight_ * factor, kMinOrthoHeight, kMaxOrthoHeight);
+    else
+        distance_ = std::clamp(distance_ * factor, kMinDistance, kMaxDistance);
+
+    target_ += before - viewPlanePoint(cursorPixels);
+}
+
+void Camera::reset()
+{
+    target_ = glm::dvec3(0.0);
+    distance_ = 110.0;
+    orthoHeight_ = 70.0;
+    yaw_ = -0.7853981633974483;
+    pitch_ = 0.5235987755982988;
+}
+
+void Camera::frame(const glm::dvec3& center, double radius)
+{
+    target_ = center;
+    radius = std::max(radius, 0.5);
+    distance_ = std::clamp(radius / std::tan(fovY_ * 0.5) * 1.3, kMinDistance, kMaxDistance);
+    orthoHeight_ = std::clamp(radius * 2.6, kMinOrthoHeight, kMaxOrthoHeight);
+}
+
+double Camera::halfHeightAtTarget() const
+{
+    return ortho_ ? orthoHeight_ * 0.5 : distance_ * std::tan(fovY_ * 0.5);
+}
+
+double Camera::worldPerPixel() const
+{
+    return 2.0 * halfHeightAtTarget() / static_cast<double>(std::max(1, height_));
+}
+
+double Camera::aspect() const
+{
+    return static_cast<double>(width_) / static_cast<double>(std::max(1, height_));
+}
+
+Ray Camera::rayThrough(const glm::dvec2& cursorPixels) const
+{
+    const double ndcX = 2.0 * cursorPixels.x / static_cast<double>(width_) - 1.0;
+    const double ndcY = 1.0 - 2.0 * cursorPixels.y / static_cast<double>(height_);
+
+    const double halfH = halfHeightAtTarget();
+    const double halfW = halfH * aspect();
+
+    Ray ray;
+    if (ortho_) {
+        ray.origin = target_ - forward() * distance_ + right() * (ndcX * halfW) + up() * (ndcY * halfH);
+        ray.dir = forward();
+    } else {
+        ray.origin = eye();
+        const double t = std::tan(fovY_ * 0.5);
+        ray.dir = glm::normalize(forward() + right() * (ndcX * t * aspect()) + up() * (ndcY * t));
+    }
+    return ray;
+}
+
+glm::dvec3 Camera::viewPlanePoint(const glm::dvec2& cursorPixels) const
+{
+    const Ray ray = rayThrough(cursorPixels);
+    const glm::dvec3 n = forward();
+    const double denom = glm::dot(ray.dir, n);
+    if (std::abs(denom) < 1e-9) return target_;
+    const double t = glm::dot(target_ - ray.origin, n) / denom;
+    return ray.origin + ray.dir * t;
+}
+
+glm::mat4 Camera::viewMatrix() const
+{
+    return glm::mat4(glm::lookAt(eye(), target_, glm::dvec3(0.0, 0.0, 1.0)));
+}
+
+glm::mat4 Camera::projectionMatrix() const
+{
+    const double a = aspect();
+
+    if (ortho_) {
+        const double halfH = orthoHeight_ * 0.5;
+        const double halfW = halfH * a;
+        // A generous depth range: parallel projection should not clip the
+        // model when the eye vector is short.
+        return glm::mat4(glm::ortho(-halfW, halfW, -halfH, halfH, -1.0e5, 1.0e5));
+    }
+
+    const double nearPlane = std::max(0.02, distance_ * 0.002);
+    const double farPlane = distance_ * 200.0 + 1000.0;
+    return glm::mat4(glm::perspective(fovY_, a, nearPlane, farPlane));
+}
+
+glm::mat4 Camera::viewProjection() const { return projectionMatrix() * viewMatrix(); }

@@ -1,0 +1,66 @@
+#pragma once
+
+#include <glm/glm.hpp>
+
+/// A ray in world space, used later for picking and inference.
+struct Ray {
+    glm::dvec3 origin{0.0};
+    glm::dvec3 dir{0.0, 1.0, 0.0};
+};
+
+/// Turntable camera with a pivot (orbit target), Z-up world, matching the
+/// SketchUp convention. All math is double precision; matrices are cast to
+/// float only when handed to the GPU.
+class Camera {
+public:
+    Camera();
+
+    void setViewport(int width, int height);
+
+    void setOrthographic(bool on);
+    bool orthographic() const { return ortho_; }
+
+    /// Rotate about the target. Deltas are in pixels.
+    void orbit(double dxPixels, double dyPixels);
+    /// Slide the target in the view plane. Deltas are in pixels.
+    void pan(double dxPixels, double dyPixels);
+    /// Zoom by `steps` wheel notches while keeping the world point under
+    /// `cursorPixels` stationary on screen.
+    void zoom(double steps, const glm::dvec2& cursorPixels);
+
+    void reset();
+    /// Point the camera at `center` so a sphere of `radius` comfortably fits.
+    void frame(const glm::dvec3& center, double radius);
+
+    glm::dvec3 eye() const;
+    glm::dvec3 target() const { return target_; }
+    double distance() const { return distance_; }
+
+    glm::mat4 viewMatrix() const;
+    glm::mat4 projectionMatrix() const;
+    glm::mat4 viewProjection() const;
+
+    Ray rayThrough(const glm::dvec2& cursorPixels) const;
+
+private:
+    glm::dvec3 offsetDirection() const;  // unit vector from target to eye
+    glm::dvec3 forward() const;
+    glm::dvec3 right() const;
+    glm::dvec3 up() const;
+    /// Intersection of the cursor ray with the plane through the target,
+    /// perpendicular to the view direction.
+    glm::dvec3 viewPlanePoint(const glm::dvec2& cursorPixels) const;
+    double halfHeightAtTarget() const;
+    double worldPerPixel() const;
+    double aspect() const;
+
+    glm::dvec3 target_{0.0};
+    double distance_ = 110.0;
+    double yaw_ = -0.7853981633974483;    // -45 degrees
+    double pitch_ = 0.5235987755982988;   // +30 degrees
+    double fovY_ = 0.6108652381980153;    // 35 degrees
+    double orthoHeight_ = 70.0;           // world units visible vertically
+    bool ortho_ = false;
+    int width_ = 1;
+    int height_ = 1;
+};

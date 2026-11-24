@@ -1,0 +1,71 @@
+# Workbench — agent notes
+
+Read this first. It is the entry point for any AI session working on this repo.
+
+**Workbench** is a native desktop 3D sketching tool in the spirit of SketchUp's core: draw
+lines/rectangles/circles/polygons, push-pull faces into solids, measure, move. It is *not* a
+SketchUp clone (no styles, scenes, plugins, 3D Warehouse) and *not* a parametric CAD system.
+
+## Required reading
+
+| File | What it is |
+|---|---|
+| `docs/PROJECT_GUIDE.md` | Vision, scope, stack, architecture, and the design decisions that must not be casually reversed |
+| `docs/STATUS.md` | What exists right now, what was just done, what is next |
+
+**Update `docs/STATUS.md` at the end of every work session**, before your final message. It is how
+the next session picks up context. Keep it factual: what changed, what you verified, what is broken.
+
+## Build, run, verify
+
+```bash
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug
+cmake --build build
+./build/workbench                       # needs a display server
+cd build && ctest --output-on-failure   # headless render check
+```
+
+`ctest` runs `render_smoke`, which creates a real GL context on an offscreen surface and draws the
+grid and axes into an FBO, then asserts each axis landed on the projected pixel. It works with no
+display server. Extend it whenever you add rendering.
+
+## Rules that keep this project coherent
+
+1. **The geometry kernel is UI-free and GPU-free.** `src/kernel/` must not include Qt or GL
+   headers. Everything in it must be testable without a window.
+2. **Kernel math is `f64`; convert to `f32` only when packing vertex buffers.**
+3. **Coplanar operations happen in 2D.** Project into the face's plane, do the boolean, project
+   back. Never do 3D coplanar booleans.
+4. **No CSG in the modeler's main path.** Push/pull is loop extrusion + stitch + heal. A CSG
+   library is only for the later "extrude through other solids" case.
+5. **Circles and arcs are polylines** (24 segments by default). Curves never enter the kernel.
+6. **Every mutation is a command** with `do`/`undo`. Camera is not undoable; selection is.
+7. **All tools share one point-acquisition path** (inference engine → VCB → command). Do not
+   hand-roll mouse handling per tool.
+8. **Do not add a web stack.** No Electron, no Tauri, no QML. Qt Widgets only.
+9. Keep `src/render` a dumb consumer: it renders whatever the kernel/model gives it.
+
+## Committing — required procedure
+
+The user's standing rule: when they say "commit", do exactly this.
+
+1. **Only commit the work from the current session.** Stage nothing else, never unrelated or
+   pre-existing edits, never build output.
+2. **Only commit when explicitly asked.** Never commit proactively, never push unless asked.
+3. **Commit only if it builds and the tests pass.**
+4. **Write the message as plain prose — no AI text of any kind.** No "Generated with ..." line, no
+   `Co-Authored-By` trailer, no emoji, no "🤖", no tool/model names, no meta commentary about the
+   session. The message stands on its own as ordinary human commit history.
+5. **Format:** imperative subject line, ≤ 72 characters, no trailing period, no "update" or "fix"
+   without context. Add a body only when the *why* is not obvious from the subject, and keep it to
+   one or two sentences of plain text.
+
+Example of an acceptable message for the M1 shell:
+
+```
+Add the application shell: Qt viewport, camera, and ground grid
+
+Sets up the CMake build, an OpenGL 3.3 viewport with an adaptive procedural grid,
+a double-precision turntable camera with cursor-anchored zoom, and a headless
+render check.
+```

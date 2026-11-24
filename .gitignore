@@ -1,0 +1,10 @@
+build/
+build-*/
+cmake-build-*/
+compile_commands.json
+*.user
+*.o
+*.so
+*.png
+!docs/**/*.png
+.cache/

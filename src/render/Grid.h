@@ -1,0 +1,36 @@
+#pragma once
+
+#include <glm/glm.hpp>
+
+#include <QOpenGLShaderProgram>
+
+class QOpenGLFunctions_3_3_Core;
+
+/// The ground reference: an antialiased procedural grid on the XY plane whose
+/// spacing adapts to the camera distance (so it never turns into moire at any
+/// zoom level), plus the three colored world axes. Z is up.
+class Grid {
+public:
+    bool initialize(QOpenGLFunctions_3_3_Core* gl);
+    void draw(QOpenGLFunctions_3_3_Core* gl, const glm::mat4& viewProjection,
+              double cameraDistance);
+    void destroy(QOpenGLFunctions_3_3_Core* gl);
+
+    /// Grid cell size in world units for a given camera distance. Exposed for
+    /// testing: it should follow a 1-2-5 ladder and stay in a sane screen range.
+    static double spacingFor(double cameraDistance);
+
+private:
+    bool buildPlane(QOpenGLFunctions_3_3_Core* gl);
+    bool buildAxes(QOpenGLFunctions_3_3_Core* gl);
+
+    QOpenGLShaderProgram planeProgram_;
+    QOpenGLShaderProgram lineProgram_;
+
+    unsigned int planeVao_ = 0;
+    unsigned int planeVbo_ = 0;
+
+    unsigned int axisVao_ = 0;
+    unsigned int axisVbo_ = 0;
+    int axisVertexCount_ = 0;
+};
