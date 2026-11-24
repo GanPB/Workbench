@@ -129,6 +129,7 @@ RenderMesh triangulate(const Mesh& mesh)
         }
 
         for (const std::array<int, 3>& triangle : earClip(flat)) {
+            out.triangleFaces.push_back(face);
             for (int corner : triangle) {
                 const Vec3& position = mesh.vertices()[loop[corner]].position;
                 out.trianglePositions.push_back(static_cast<float>(position.x));

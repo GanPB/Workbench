@@ -2,9 +2,9 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
-Last updated: 2026-11-24 (session 5: loop closing, loose-edge snapping, grid scale)
-Current milestone: **M1 (Shell) — complete**, **M2 (Kernel v1) — complete**, **M3 (Draw) — done**
-Next milestone: **M4 (Push/Pull)**
+Last updated: 2026-11-24 (session 6: push/pull, face picking and highlighting)
+Current milestone: **M1 — complete**, **M2 — complete**, **M3 — done**, **M4 (Push/Pull) — core done**
+Next milestone: **M5 (Move)**, with undo still missing and owed before it
 
 ---
 
@@ -31,6 +31,80 @@ cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug
 cmake --build build
 (cd build && ctest --output-on-failure)
 ```
+
+## Session 6 — M4 (Push/Pull)
+
+### What is now possible
+
+Draw a rectangle, press **P**, click the face, move the mouse up and click again — or type
+`2.5` and press Enter. The face moves along its normal and gets a wall on every boundary edge.
+Negative distances push the other way. The face under the cursor is tinted blue while the tool is
+active, so it is obvious what a click will grab.
+
+**`Mesh::extrudeFace(face, distance)`** — the operation everything rests on, with two paths:
+
+- **No stitched edges** (a loose rectangle): offset-copy the loop, replace the original face with
+  side quads, append the moved face. The face keeps its normal, so the result is a consistently
+  oriented open surface — a moved SketchUp face plus its walls, not a "solid with a cap".
+- **Every edge stitched** (the top of a box): move the face's vertices along the normal. Neighbouring
+  faces share those vertices and stretch with it, which is exactly what SketchUp does when a box
+  gets taller. The move is rolled back if any face would stop being planar.
+- **Mixed boundary** (the wall of an open box) is refused: walls would put a third face on the
+  stitched edges. That needs the neighbours' loops rebuilt (see next up).
+
+### Fix after user testing — "the second time it didn't work"
+
+First pull worked; the second did nothing. Cause: after the first pull the new top face is stitched
+to the walls it just gained, and `extrudeFace` refused every face with a neighbour — so the tool
+died for that body after one use.
+
+The "every edge stitched" path above is the fix: pushing that face now moves it and stretches the
+walls. `kernel_test` pushes a box's top face twice and then a side face, checking volume 1 → 2 → 3 →
+6 with six faces throughout; `tools_test` repeats the reported sequence through `PushPullTool`
+(rectangle → pull 2 m → pick the top → push another 1 m, five faces, top at 3 m, mesh valid).
+
+**`pickFace(mesh, camera, screen)`** in `src/infer` — nearest face whose plane the ray meets inside
+its boundary. Shared by push/pull and, later, selection.
+
+**`PushPullTool`** — hover → select → move → commit. The drag distance comes from the **screen
+length of the normal at the face centre**: projecting the cursor offset onto it works in both
+projections and does not collapse when the camera looks straight down the normal (which is the
+common case for a ground face, and where a ray/line closest-point solution is singular).
+
+The preview draws the offset outline plus vertical connectors, so the drag reads before the commit.
+
+**Rendering** — `RenderMesh` carries a face index per triangle; `MeshRenderer::setMesh` takes a
+`highlightedFace` and the solid shader tints it. `Viewport::updateHighlight()` re-uploads only when
+the hovered/selected face changes.
+
+### Verification
+
+```
+ctest --output-on-failure   → 4/4 passed, zero warnings
+kernel_test  extrude a 1x1 quad by 2 → 5 faces, 8 verts, 12 edges, area 9, valid;
+             walls face outward; a box face with neighbours is refused and nothing changes
+tools_test   pick the face under the cursor, typed distance extrudes to 5 faces / 8 verts /
+             12 edges, top 2 m up, area 40, valid; clicking empty space selects nothing
+             and leaves the revision untouched
+render_smoke extruded box with the top face highlighted: blue bias 96 vs 6 on a wall
+```
+
+`render_pushpull.png` was inspected: open-bottomed box with correct shading, crisp edges, blue top
+face, grid and axes behind.
+
+### Deliberate limits
+
+- **No undo yet.** Push/pull is the first destructive tool, so undo is now the most valuable next
+  piece of work, not a nicety.
+- **Faces with a mixed boundary are refused** (the walls of an open box). Pushing those needs the
+  adjacent faces rebuilt rather than stretched; that is the next kernel job after undo.
+- Pushing a face through the opposite side of a body is allowed and leaves inverted walls; there is
+  no intersection test yet.
+- An extrusion is an **open surface** (the moved face plus walls, no bottom), which matches moving
+  a face in SketchUp. Rendering is two-sided, so it looks closed from any angle.
+- The drag distance uses the projected normal, so it is approximate in strong perspective; typed
+  distances are exact.
+- There is no "push/pull to here" inference onto other geometry yet.
 
 ## Session 5 — fixes from user testing
 
@@ -260,7 +334,7 @@ projected pixels. Frame inspected: correct occlusion, clean 1px edges, grid and 
 | `src/render/MeshRenderer.{h,cpp}` | Flat-shaded solid pass, depth-biased edges, coloured overlay pass |
 | `src/model/document.{h,cpp}` | Owns the mesh + loose edges, revision counter, `addFace`/`addEdge`/`closeLoops` |
 | `src/infer/infer.{h,cpp}` | Screen-space snapping: endpoint, midpoint, edge, axis, face, ground |
-| `src/tools/tools.{h,cpp}` | `LineTool`, `RectangleTool` state machines (no Qt, no GL) |
+| `src/tools/tools.{h,cpp}` | `LineTool`, `RectangleTool`, `PushPullTool` state machines (no Qt, no GL) |
 | `src/kernel/types.h` | `Vec3`, tolerances |
 | `src/kernel/mesh.{h,cpp}` | Half-edge mesh, welding, face stitching, coplanar merge, validation |
 | `src/kernel/triangulate.{h,cpp}` | Planar ear clipping → flat render buffers |
@@ -376,25 +450,22 @@ MSAA interaction with 1px lines — both need a machine with a display to confir
 - Tool bar entries are present but disabled (they document the scope).
 - `File ▸ New/Open/Save` are present but disabled until M6.
 
-## Next up — M4 (Push/Pull)
+## Next up — undo, then the rest of M4
 
 In order:
 
-1. **Selection**, which push/pull needs: click and box picking against faces and edges, a highlight
-   pass, and the frame the mouse started on for drag. This is also when `Document` gains stable
-   entity ids and the current-face index assumption goes away.
-2. **Undo/redo** before the first destructive tool: snapshot the document on each commit and make
-   Edit ▸ Undo live. Push/pull without undo is hostile.
-3. `Mesh::extrudeFace(face, distance)` — move a face along its normal, create side quads from its
-   boundary loop, keep the source face at the top. This is the operation the whole tool rests on;
-   test it headlessly like the split: volume, face count, and validation after every step.
-4. `PushPullTool`: hover a face → pick → drag along the normal with inference onto existing
-   geometry ("push/pull to here"), typed distance in the measurements box (negative = push).
-5. Circle and Polygon tools: circles as polylines (segments counted in the status bar), which then
-   feed the same face creation.
+1. **Undo/redo.** `Document` already has a revision counter; store a snapshot per mutation (mesh +
+   loose edges) and make Edit ▸ Undo/Redo live. Push/pull and splitting are both destructive now.
+2. **Extruding a stitched face** (pushing a box wall): needs the adjacent faces to be adjusted, not
+   refused. The half-edge structure cannot hold three faces per edge, so this is a real algorithm
+   (rebuild the neighbours' loops from the offset edge), not a flag.
+3. **Selection tool**: click and box select, edge as well as face, with the same highlight pass.
+   This is when `Document` gains stable entity ids.
+4. **Circle and Polygon** tools: circles as polylines, feeding the same face creation.
+5. **Eraser**, then Move (M5).
 
-Acceptance for M4: draw a rectangle, pull it up into a box, push a face back in — with undo
-covering every step and the measurements box accepting a typed distance.
+Acceptance for finishing M4: draw a rectangle, pull it into a box, push one of the *box's* side
+faces in, erase an edge, all with undo.
 
 ## Open questions
 

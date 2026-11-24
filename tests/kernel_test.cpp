@@ -195,6 +195,93 @@ void testDegenerateInput()
     checkValid(tri, "after rejecting a duplicate face");
 }
 
+void testExtrusion()
+{
+    wb::Mesh mesh;
+    const int quad = mesh.addFaceWelded({{0.0, 0.0, 0.0}, {1.0, 0.0, 0.0}, {1.0, 1.0, 0.0}, {0.0, 1.0, 0.0}});
+    check(quad >= 0, "the rectangle is accepted");
+
+    const int top = mesh.extrudeFace(quad, 2.0);
+    check(top >= 0, "a standalone face can be extruded");
+    check(mesh.faceCount() == 5, "four walls and the moved face, got " + topology(mesh));
+    check(mesh.vertexCount() == 8, "eight corners, got " + topology(mesh));
+    check(mesh.edgeCount() == 12, "twelve edges, got " + topology(mesh));
+    checkValid(mesh, "after extruding");
+
+    if (top >= 0) {
+        check(near(mesh.faceCenter(top).z, 2.0), "the face moved 2 m up");
+        check(mesh.faceNormal(top).z > 0.99, "the moved face keeps its normal");
+        check(near(areaOf(wb::triangulate(mesh)), 9.0, 1e-6),
+              "surface area is top 1 + walls 8");
+    }
+
+    // Every wall must be outward-facing for a consistent surface.
+    for (int face = 0; face < mesh.faceCount(); ++face) {
+        const wb::Vec3 centre = mesh.faceCenter(face);
+        if (face == top) continue;
+        const wb::Vec3 outOfBox = centre - wb::Vec3(0.5, 0.5, 1.0);
+        check(glm::dot(mesh.faceNormal(face), outOfBox) > 0.0,
+              "wall " + std::to_string(face) + " faces outward");
+    }
+
+    // A wall of this open box has two boundary edges and two stitched ones:
+    // walls would put a third face on the stitched edges, so it is refused.
+    int wall = -1;
+    for (int face = 0; face < mesh.faceCount(); ++face) {
+        if (face != top) {
+            wall = face;
+            break;
+        }
+    }
+    const std::string before = topology(mesh);
+    check(wall >= 0 && mesh.extrudeFace(wall, 1.0) < 0, "a mixed-boundary face is refused");
+    check(topology(mesh) == before, "the refusal changes nothing");
+    checkValid(mesh, "after a refused extrusion");
+}
+
+void testPushingAStitchedFace()
+{
+    // SketchUp's common case: pushing the top of a box makes it taller. The face
+    // is stitched on every edge, so its vertices move and the walls stretch —
+    // no new geometry.
+    wb::Mesh box = wb::makeBox(wb::Vec3(-0.5, -0.5, 0.0), wb::Vec3(0.5, 0.5, 1.0));
+
+    int top = -1;
+    int side = -1;
+    for (int face = 0; face < box.faceCount(); ++face) {
+        if (box.faceNormal(face).z > 0.99) top = face;
+        if (box.faceNormal(face).x > 0.99) side = face;
+    }
+    check(top >= 0 && side >= 0, "the box has top and side faces");
+
+    const double unit = volumeOf(wb::triangulate(box));
+
+    check(box.extrudeFace(top, 1.0) >= 0, "a stitched face can be pushed");
+    check(box.faceCount() == 6, "pushing a stitched face adds no walls, got " + topology(box));
+    check(near(volumeOf(wb::triangulate(box)), unit * 2.0, 1e-6), "the box got taller");
+    checkValid(box, "after pushing the top face");
+
+    // The second push is what failed in the app: the face is now the top of an
+    // extruded body, and it still has to move.
+    check(box.extrudeFace(top, 1.0) >= 0, "the same face can be pushed again");
+    check(near(volumeOf(wb::triangulate(box)), unit * 3.0, 1e-6), "volume follows both pushes");
+    checkValid(box, "after the second push");
+
+    check(box.extrudeFace(side, 1.0) >= 0, "a side face can be pushed too");
+    check(near(volumeOf(wb::triangulate(box)), unit * 6.0, 1e-6), "the box got wider");
+    checkValid(box, "after pushing a side face");
+
+    for (int face = 0; face < box.faceCount(); ++face) {
+        for (int h = 0; h < box.halfEdgeCount(); ++h) {
+            if (box.halfEdges()[h].face != face) continue;
+            const wb::Vec3 a = box.vertices()[box.halfEdges()[h].origin].position;
+            const wb::Vec3 b =
+                box.vertices()[box.halfEdges()[box.halfEdges()[h].next].origin].position;
+            check(glm::distance(a, b) > 1e-9, "no edge collapsed to a point");
+        }
+    }
+}
+
 }  // namespace
 
 int main()
@@ -205,6 +292,8 @@ int main()
     testCoplanarMerge();
     testMergeLeavesCornersAlone();
     testDegenerateInput();
+    testExtrusion();
+    testPushingAStitchedFace();
 
     if (g_failures == 0) {
         std::printf("kernel_test: PASS\n");

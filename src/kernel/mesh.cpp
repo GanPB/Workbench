@@ -432,6 +432,112 @@ bool Mesh::splitFace(int face, int vertexA, int vertexB)
     return rebuildFromLoops(loops);
 }
 
+int Mesh::extrudeFace(int face, double distance)
+{
+    if (face < 0 || face >= faceCount()) return -1;
+    if (std::abs(distance) <= kGeometryEpsilon) return -1;
+
+    const std::vector<int> loop = faceLoop(face);
+    const int count = static_cast<int>(loop.size());
+    if (count < 3) return -1;
+
+    int stitched = 0;
+    for (int i = 0; i < count; ++i) {
+        const int a = loop[i];
+        const int b = loop[(i + 1) % count];
+        const auto it = edgeSlots_.find(std::minmax(a, b));
+        if (it == edgeSlots_.end()) continue;
+        const int halfEdge = it->second[a < b ? 0 : 1];
+        if (halfEdge >= 0 && halfEdges_[halfEdge].twin >= 0) ++stitched;
+    }
+
+    // A face inside a surface is moved, not extruded: pushing the top of a box
+    // has to stretch the walls, not build a second set of them.
+    if (stitched == count) return moveFaceAlongNormal(face, distance) ? face : -1;
+    // Mixed boundary: walls would carry three faces on the stitched edges.
+    if (stitched > 0) return -1;
+
+    const Vec3 normal = faces_[face].normal;
+    const int originalFaces = faceCount();
+
+    std::vector<int> top(static_cast<std::size_t>(count));
+    for (int i = 0; i < count; ++i)
+        top[i] = addVertexWelded(vertices_[loop[i]].position + normal * distance);
+
+    std::vector<std::vector<int>> walls;
+    walls.reserve(static_cast<std::size_t>(count));
+    for (int i = 0; i < count; ++i) {
+        const int a = loop[i];
+        const int b = loop[(i + 1) % count];
+        walls.push_back({a, b, top[(i + 1) % count], top[i]});
+    }
+
+    std::vector<std::vector<int>> loops = allLoops();
+    loops[face] = walls.front();
+    for (std::size_t i = 1; i < walls.size(); ++i) loops.push_back(walls[i]);
+    loops.push_back(top);
+
+    if (!rebuildFromLoops(loops)) return -1;
+    return originalFaces + count - 1;  // the moved face is the last one added
+}
+
+bool Mesh::moveFaceAlongNormal(int face, double distance)
+{
+    const std::vector<int> loop = faceLoop(face);
+    if (loop.size() < 3) return false;
+
+    std::vector<int> moved;
+    moved.reserve(loop.size());
+    for (int index : loop) {
+        if (std::find(moved.begin(), moved.end(), index) == moved.end()) moved.push_back(index);
+    }
+
+    std::vector<Vec3> before;
+    before.reserve(moved.size());
+    for (int index : moved) before.push_back(vertices_[index].position);
+
+    const Vec3 offset = faces_[face].normal * distance;
+    for (int index : moved) vertices_[index].position += offset;
+
+    const auto recomputeNormals = [this] {
+        for (int f = 0; f < faceCount(); ++f) faces_[f].normal = loopNormal(vertices_, faceLoop(f));
+    };
+    recomputeNormals();
+
+    // Neighbours are dragged along by the shared vertices, and a face that is no
+    // longer planar means this push would have to create new geometry instead.
+    const auto rollback = [this, &moved, &before, &recomputeNormals] {
+        for (std::size_t i = 0; i < moved.size(); ++i) vertices_[moved[i]].position = before[i];
+        recomputeNormals();
+        rebuildSpatialHash();
+    };
+
+    for (int f = 0; f < faceCount(); ++f) {
+        const std::vector<int> other = faceLoop(f);
+        if (other.size() < 3) {
+            rollback();
+            return false;
+        }
+        const Vec3 normal = faces_[f].normal;
+        const Vec3 origin = vertices_[other.front()].position;
+        for (int index : other) {
+            if (std::abs(glm::dot(vertices_[index].position - origin, normal)) > 1e-6) {
+                rollback();
+                return false;
+            }
+        }
+    }
+
+    rebuildSpatialHash();
+    return true;
+}
+
+void Mesh::rebuildSpatialHash()
+{
+    spatialHash_.clear();
+    for (int index = 0; index < vertexCount(); ++index) indexVertex(index);
+}
+
 void Mesh::clear()
 {
     vertices_.clear();

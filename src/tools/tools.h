@@ -75,4 +75,42 @@ private:
     std::vector<Vec3> preview_;
 };
 
+/// Push/pull: click a face, move along its normal, then click again or type a
+/// distance. The face keeps its outward normal, so the result is an open box:
+/// the moved face plus a side wall on every boundary edge.
+class PushPullTool {
+public:
+    explicit PushPullTool(Document& document) : document_(document) {}
+
+    void activate();
+    void cancel();
+
+    bool hasFace() const { return activeFace_ >= 0; }
+    /// Face to tint: the one being pulled, or the one under the cursor.
+    int highlightFace() const { return activeFace_ >= 0 ? activeFace_ : hoveredFace_; }
+    int hoveredFace() const { return hoveredFace_; }
+
+    void hover(const InferQuery& query);
+    bool click(const InferQuery& query);
+    bool applyDistance(double distance);
+
+    double offset() const { return offset_; }
+    const std::vector<Vec3>& previewLines() const { return preview_; }
+    std::string prompt() const;
+
+private:
+    void selectFace(const InferQuery& query);
+    void measure(const InferQuery& query);
+    void updatePreview();
+
+    Document& document_;
+    int hoveredFace_ = -1;
+    int activeFace_ = -1;
+    std::vector<Vec3> boundary_;
+    Vec3 origin_{0.0};
+    Vec3 normal_{0.0, 0.0, 1.0};
+    double offset_ = 0.0;
+    std::vector<Vec3> preview_;
+};
+
 }  // namespace wb

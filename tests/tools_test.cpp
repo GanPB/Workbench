@@ -9,6 +9,7 @@
 //   * a line drawn across a face cuts it in two, sharing the new edge;
 //   * a typed length commits a segment that is not on any face (a loose edge).
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <string>
@@ -259,6 +260,82 @@ void triangleClosesIntoFace()
     checkValid(document, "after closing a triangle");
 }
 
+void pushPullExtrudesFace()
+{
+    wb::Document document;
+    Camera camera;
+    camera.setViewport(800, 600);
+
+    document.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(4.0, 0.0, 0.0),
+                      wb::Vec3(4.0, 3.0, 0.0), wb::Vec3(0.0, 3.0, 0.0)});
+
+    wb::PushPullTool tool(document);
+    tool.activate();
+
+    // Hovering the middle of the face highlights it; the click selects it.
+    check(tool.highlightFace() == -1, "nothing is highlighted before hovering");
+    tool.hover(queryAt(camera, document, wb::Vec3(1.0, 1.0, 0.0)));
+    check(tool.hoveredFace() == 0, "the face under the cursor is picked, got " +
+                                       std::to_string(tool.hoveredFace()));
+    check(!tool.click(queryAt(camera, document, wb::Vec3(1.0, 1.0, 0.0))),
+          "the first click only selects");
+    check(tool.hasFace(), "a face is selected for pulling");
+
+    check(tool.applyDistance(2.0), "a typed distance extrudes the face");
+    check(!tool.hasFace(), "the tool resets after committing");
+
+    const wb::Mesh& mesh = document.mesh();
+    check(mesh.faceCount() == 5, "a rectangle becomes a four-walled box, got " +
+                                     std::to_string(mesh.faceCount()));
+    check(mesh.vertexCount() == 8, "eight corners, got " + std::to_string(mesh.vertexCount()));
+    check(mesh.edgeCount() == 12, "twelve edges, got " + std::to_string(mesh.edgeCount()));
+    checkValid(document, "after push/pull");
+
+    double highest = -1e9;
+    int top = -1;
+    for (int face = 0; face < mesh.faceCount(); ++face) {
+        const double z = mesh.faceCenter(face).z;
+        if (z > highest) {
+            highest = z;
+            top = face;
+        }
+    }
+    check(near(highest, 2.0), "the face ended up 2 m above the ground, at " +
+                                 std::to_string(highest));
+    check(top >= 0 && mesh.faces()[top].normal.z > 0.99, "the moved face keeps its normal");
+    check(near(area(document), 12.0 + 2.0 * (4.0 + 3.0) * 2.0, 1e-6),
+          "surface area is the top plus the walls, got " +
+              std::to_string(area(document)));
+
+    // The reported bug: the second push did nothing. The top face is now
+    // stitched to its walls, so it moves instead of extruding again.
+    wb::PushPullTool again(document);
+    again.activate();
+    const wb::Vec3 topCentre(2.0, 1.5, 2.0);
+    again.hover(queryAt(camera, document, topCentre));
+    check(again.hoveredFace() == top, "the top face is picked for a second push, got " +
+                                          std::to_string(again.hoveredFace()));
+    check(!again.click(queryAt(camera, document, topCentre)), "the second click selects it");
+    check(again.applyDistance(1.0), "the same face can be pushed again");
+    check(document.mesh().faceCount() == 5, "the second push adds no walls, got " +
+                                                std::to_string(document.mesh().faceCount()));
+
+    highest = -1e9;
+    for (int face = 0; face < mesh.faceCount(); ++face)
+        highest = std::max(highest, mesh.faceCenter(face).z);
+    check(near(highest, 3.0), "the box is now 3 m tall, got " + std::to_string(highest));
+    checkValid(document, "after the second push");
+
+    // Clicking empty space selects nothing, and changes nothing.
+    const std::uint64_t revision = document.revision();
+    wb::PushPullTool idle(document);
+    idle.activate();
+    check(!idle.click(queryAt(camera, document, wb::Vec3(50.0, 50.0, 0.0))),
+          "clicking empty space does nothing");
+    check(!idle.hasFace(), "no face is selected");
+    check(document.revision() == revision, "nothing was modified");
+}
+
 void typedLengthDrawsLooseEdge()
 {
     wb::Document document;
@@ -294,6 +371,7 @@ int main()
     inferenceHits();
     lineSplitsFace();
     triangleClosesIntoFace();
+    pushPullExtrudesFace();
     typedLengthDrawsLooseEdge();
 
     if (g_failures == 0) {

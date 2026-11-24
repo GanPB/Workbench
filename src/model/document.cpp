@@ -139,6 +139,13 @@ bool Document::addFace(const std::vector<Vec3>& polygon)
     return true;
 }
 
+int Document::extrudeFace(int face, double distance)
+{
+    const int top = mesh_.extrudeFace(face, distance);
+    if (top >= 0) touch();
+    return top;
+}
+
 bool Document::addEdge(const Vec3& a, const Vec3& b)
 {
     const Vec3 start = snap(a);

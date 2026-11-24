@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 
 namespace wb {
 
@@ -198,6 +199,128 @@ std::string RectangleTool::prompt() const
 {
     return hasCorner_ ? "Rectangle: click the opposite corner, or type width,depth"
                       : "Rectangle: click the first corner";
+}
+
+// ---------------------------------------------------------------------------
+// Push/pull
+// ---------------------------------------------------------------------------
+
+void PushPullTool::activate()
+{
+    hoveredFace_ = -1;
+    activeFace_ = -1;
+    boundary_.clear();
+    offset_ = 0.0;
+    preview_.clear();
+}
+
+void PushPullTool::cancel() { activate(); }
+
+void PushPullTool::hover(const InferQuery& query)
+{
+    if (!query.camera || !query.mesh) return;
+
+    if (activeFace_ < 0) {
+        hoveredFace_ = pickFace(*query.mesh, *query.camera, query.screen);
+        preview_.clear();
+        return;
+    }
+
+    measure(query);
+    updatePreview();
+}
+
+void PushPullTool::selectFace(const InferQuery& query)
+{
+    if (!query.mesh || hoveredFace_ < 0) return;
+
+    activeFace_ = hoveredFace_;
+    normal_ = query.mesh->faceNormal(activeFace_);
+    boundary_.clear();
+
+    Vec3 sum(0.0);
+    for (int index : query.mesh->faceLoop(activeFace_)) {
+        const Vec3& position = query.mesh->vertices()[index].position;
+        boundary_.push_back(position);
+        sum += position;
+    }
+    if (!boundary_.empty()) origin_ = sum / static_cast<double>(boundary_.size());
+    offset_ = 0.0;
+    updatePreview();
+}
+
+void PushPullTool::measure(const InferQuery& query)
+{
+    // The normal's screen length is the scale: projecting the cursor offset onto
+    // it gives a distance that tracks the mouse in both projections, and stays
+    // stable when the view is looking straight down the normal.
+    glm::dvec2 centre;
+    glm::dvec2 lifted;
+    if (!query.camera->project(origin_, centre) ||
+        !query.camera->project(origin_ + normal_, lifted)) {
+        return;
+    }
+
+    const glm::dvec2 axis = lifted - centre;
+    const double lengthSquared = glm::dot(axis, axis);
+    if (lengthSquared < 1e-12) return;
+    offset_ = glm::dot(query.screen - centre, axis) / lengthSquared;
+}
+
+void PushPullTool::updatePreview()
+{
+    preview_.clear();
+    if (activeFace_ < 0 || boundary_.size() < 3) return;
+
+    const Vec3 shift = normal_ * offset_;
+    const std::size_t count = boundary_.size();
+    for (std::size_t i = 0; i < count; ++i) {
+        preview_.push_back(boundary_[i] + shift);
+        preview_.push_back(boundary_[(i + 1) % count] + shift);
+    }
+
+    if (std::abs(offset_) > kGeometryEpsilon) {
+        for (const Vec3& corner : boundary_) {
+            preview_.push_back(corner);
+            preview_.push_back(corner + shift);
+        }
+    }
+}
+
+bool PushPullTool::click(const InferQuery& query)
+{
+    hover(query);
+
+    if (activeFace_ < 0) {
+        if (hoveredFace_ < 0) return false;
+        selectFace(query);
+        return false;
+    }
+
+    if (std::abs(offset_) <= kWeldTolerance) return false;
+
+    const bool changed = document_.extrudeFace(activeFace_, offset_) >= 0;
+    activate();
+    return changed;
+}
+
+bool PushPullTool::applyDistance(double distance)
+{
+    if (activeFace_ < 0 || std::abs(distance) <= kWeldTolerance) return false;
+
+    const bool changed = document_.extrudeFace(activeFace_, distance) >= 0;
+    activate();
+    return changed;
+}
+
+std::string PushPullTool::prompt() const
+{
+    if (activeFace_ < 0) return "Push/Pull: click a face to move it";
+
+    char buffer[96];
+    std::snprintf(buffer, sizeof(buffer), "Push/Pull: %.3f m - click to finish, or type a distance",
+                  offset_);
+    return buffer;
 }
 
 }  // namespace wb

@@ -467,6 +467,62 @@ int main(int argc, char** argv)
         }
     }
 
+    // --- Push/pull: an extruded face with the selection highlight -----------
+    {
+        wb::Document extruded;
+        extruded.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(4.0, 0.0, 0.0),
+                          wb::Vec3(4.0, 3.0, 0.0), wb::Vec3(0.0, 3.0, 0.0)});
+        extruded.extrudeFace(0, 2.0);
+
+        int topFace = -1;
+        double highest = -1e9;
+        for (int face = 0; face < extruded.mesh().faceCount(); ++face) {
+            const double z = extruded.mesh().faceCenter(face).z;
+            if (z > highest) {
+                highest = z;
+                topFace = face;
+            }
+        }
+
+        Camera extrudeCamera;
+        extrudeCamera.setViewport(kWidth, kHeight);
+        extrudeCamera.setTarget({2.0, 1.5, 1.0});
+        extrudeCamera.setDistance(14.0);
+
+        meshRenderer.setMesh(&gl, wb::triangulate(extruded.mesh()), topFace);
+        meshRenderer.setOverlay(&gl, {});
+        renderFrame(gl, grid, extrudeCamera, &meshRenderer);
+
+        const QImage frame = fbo.toImage().convertToFormat(QImage::Format_RGB32);
+        frame.save(QStringLiteral("render_pushpull.png"));
+
+        const glm::mat4 viewProjection2 = extrudeCamera.viewProjection();
+        int topX = 0;
+        int topY = 0;
+        int sideX = 0;
+        int sideY = 0;
+        const bool topOnScreen = projectToPixel(viewProjection2, {2.0, 1.5, 2.0}, topX, topY);
+        const bool sideOnScreen = projectToPixel(viewProjection2, {2.0, 0.0, 1.0}, sideX, sideY);
+
+        if (extruded.mesh().faceCount() != 5 || !topOnScreen || !sideOnScreen) {
+            std::printf("render_smoke: extrusion or its probes failed\n");
+            ok = false;
+        } else {
+            const QRgb topPixel = frame.pixel(topX, topY);
+            const QRgb sidePixel = frame.pixel(sideX, sideY);
+            const int topBias = qBlue(topPixel) - qRed(topPixel);
+            const int sideBias = qBlue(sidePixel) - qRed(sidePixel);
+
+            std::printf("render_smoke: highlighted face blue bias %d, unhighlighted %d\n",
+                        topBias, sideBias);
+
+            if (topBias < 30 || topBias < sideBias + 15) {
+                std::printf("render_smoke: the selected face is not highlighted\n");
+                ok = false;
+            }
+        }
+    }
+
     std::printf("render_smoke: %s\n", ok ? "PASS" : "FAIL");
     std::fflush(stdout);
     return ok ? 0 : 1;

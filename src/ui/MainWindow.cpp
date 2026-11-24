@@ -34,9 +34,9 @@ const ToolEntry kTools[] = {
     {"Eraser", "M4", false, ToolKind::None},
     {"Line", "", true, ToolKind::Line},
     {"Rectangle", "", true, ToolKind::Rectangle},
-    {"Circle", "M4", false, ToolKind::None},
-    {"Polygon", "M4", false, ToolKind::None},
-    {"Push/Pull", "M4", false, ToolKind::None},
+    {"Circle", "pushing the circle tool", false, ToolKind::None},
+    {"Polygon", "pushing the polygon tool", false, ToolKind::None},
+    {"Push/Pull", "", true, ToolKind::PushPull},
     {"Move", "M5", false, ToolKind::None},
     {"Rotate", "M5", false, ToolKind::None},
     {"Scale", "M5", false, ToolKind::None},
@@ -178,6 +178,9 @@ void MainWindow::createToolBar()
             } else if (kind == ToolKind::Rectangle) {
                 rectangleAct_ = action;
                 action->setShortcut(QKeySequence(Qt::Key_R));
+            } else if (kind == ToolKind::PushPull) {
+                pushPullAct_ = action;
+                action->setShortcut(QKeySequence(Qt::Key_P));
             }
         } else {
             action->setEnabled(false);

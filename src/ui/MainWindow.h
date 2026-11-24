@@ -39,6 +39,7 @@ private:
     QLabel* modeLabel_ = nullptr;
     QAction* lineAct_ = nullptr;
     QAction* rectangleAct_ = nullptr;
+    QAction* pushPullAct_ = nullptr;
 
     QAction* newAct_ = nullptr;
     QAction* openAct_ = nullptr;

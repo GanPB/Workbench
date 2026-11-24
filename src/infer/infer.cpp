@@ -266,4 +266,32 @@ SnapHit infer(const InferQuery& query)
     return result;
 }
 
+int pickFace(const Mesh& mesh, const Camera& camera, const glm::dvec2& screen)
+{
+    const Ray ray = camera.rayThrough(screen);
+    int picked = -1;
+    double closest = std::numeric_limits<double>::max();
+
+    for (int face = 0; face < mesh.faceCount(); ++face) {
+        const Vec3 normal = mesh.faceNormal(face);
+        const std::vector<int> loop = mesh.faceLoop(face);
+        if (loop.size() < 3) continue;
+
+        const double denom = glm::dot(ray.dir, normal);
+        if (std::abs(denom) < 1e-12) continue;
+
+        const Vec3 origin = mesh.vertices()[loop.front()].position;
+        const double t = glm::dot(origin - ray.origin, normal) / denom;
+        if (!(t > 0.0) || t >= closest) continue;
+
+        const Vec3 point = ray.origin + ray.dir * t;
+        if (!insidePolygon(mesh, loop, normal, point)) continue;
+
+        picked = face;
+        closest = t;
+    }
+
+    return picked;
+}
+
 }  // namespace wb

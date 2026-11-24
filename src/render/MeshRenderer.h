@@ -18,7 +18,9 @@ class QOpenGLFunctions_3_3_Core;
 class MeshRenderer {
 public:
     bool initialize(QOpenGLFunctions_3_3_Core* gl);
-    void setMesh(QOpenGLFunctions_3_3_Core* gl, const wb::RenderMesh& mesh);
+    /// `highlightedFace` is tinted as the selection/hover cue; -1 for none.
+    void setMesh(QOpenGLFunctions_3_3_Core* gl, const wb::RenderMesh& mesh,
+                 int highlightedFace = -1);
     void draw(QOpenGLFunctions_3_3_Core* gl, const glm::mat4& viewProjection);
 
     /// Screen-space decoration: tool previews and snap markers. Drawn without

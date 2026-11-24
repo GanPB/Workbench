@@ -15,7 +15,7 @@
 
 /// Which drawing tool the viewport is running. Selection arrives with its own
 /// milestone.
-enum class ToolKind { None, Line, Rectangle };
+enum class ToolKind { None, Line, Rectangle, PushPull };
 
 /// The 3D viewport: owns the GL context, the camera, the document and the tool
 /// state machines, and turns mouse input into geometry.
@@ -85,7 +85,10 @@ private:
     void updateOverlay();
     /// Re-uploads the document to the GPU. Requires a current context.
     void rebuildModel();
+    /// Re-uploads only when the highlighted face changed.
+    void updateHighlight();
     void emitToolStatus();
+    int highlightFace() const;
 
     const wb::SnapHit& activeSnap() const;
     const std::vector<wb::Vec3>& activePreview() const;
@@ -96,7 +99,9 @@ private:
     wb::Document document_;
     wb::LineTool lineTool_;
     wb::RectangleTool rectangleTool_;
+    wb::PushPullTool pushPullTool_;
     ToolKind tool_ = ToolKind::None;
+    int highlightedFace_ = -1;
 
     bool ready_ = false;
     QString glVersion_;

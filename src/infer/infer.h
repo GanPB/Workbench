@@ -45,4 +45,8 @@ struct InferQuery {
 /// be tested without a window.
 SnapHit infer(const InferQuery& query);
 
+/// Nearest face under the cursor, or -1. Used by selection and push/pull: the
+/// face you see is the one whose plane the ray meets first inside its boundary.
+int pickFace(const Mesh& mesh, const Camera& camera, const glm::dvec2& screen);
+
 }  // namespace wb

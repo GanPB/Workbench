@@ -19,6 +19,10 @@ public:
     /// Adds a closed planar polygon as one face. Returns false when degenerate.
     bool addFace(const std::vector<Vec3>& polygon);
 
+    /// Push/pull: extrudes `face` along its normal. Returns the new face index,
+    /// or -1 when the face is stitched to neighbours (see `Mesh::extrudeFace`).
+    int extrudeFace(int face, double distance);
+
     /// Draws an edge. When it lies inside a face it cuts that face in two;
     /// otherwise it stays a loose edge, and a loop that closes becomes a face.
     /// Returns true when the model changed.

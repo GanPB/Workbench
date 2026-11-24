@@ -71,6 +71,22 @@ public:
     /// (the mesh is untouched).
     bool splitFace(int face, int vertexA, int vertexB);
 
+    /// Push/pull: moves `face` along its normal by `distance` (negative pushes
+    /// in). Two cases, because they are different operations:
+    ///
+    /// - no stitched edges: the loop is offset, a wall is built on every boundary
+    ///   edge, and the moved face is appended. The face keeps its normal, so the
+    ///   result is a consistently oriented open surface (a moved face plus walls).
+    /// - every edge stitched: the face's vertices move, so the neighbouring faces
+    ///   stretch with it — pushing the top of a box makes the box taller. If that
+    ///   would leave a neighbour non-planar (a split face, for example), the move
+    ///   is refused and nothing changes.
+    ///
+    /// A face with a *mix* of stitched and boundary edges (the wall of an open
+    /// box) is refused: the stitched sides need their neighbours rebuilt, which
+    /// is a separate algorithm. Returns the moved face index, or -1.
+    int extrudeFace(int face, double distance);
+
     void clear();
 
     int vertexCount() const { return static_cast<int>(vertices_.size()); }
@@ -124,6 +140,11 @@ private:
     /// Inserts `position` between two connected vertices in every loop that uses
     /// that edge, and returns the new vertex.
     int insertVertexOnEdge(int from, int to, const Vec3& position);
+
+    /// Moves a fully stitched face's vertices along its normal, dragging the
+    /// neighbours with it. Rolls back if any face would stop being planar.
+    bool moveFaceAlongNormal(int face, double distance);
+    void rebuildSpatialHash();
 
     /// Slot 0 holds the half-edge running low -> high, slot 1 high -> low.
     std::array<int, 2>& slotFor(int from, int to);

@@ -54,7 +54,7 @@ void appendLine(std::vector<float>& data, const wb::Vec3& a, const wb::Vec3& b,
 /// Waits for `commit` and returns the parsed value, or -1 when the text is not
 /// a positive number. Plain numbers are metres; m, cm and mm suffixes are
 /// accepted because typing "250cm" is what people expect.
-double parseLength(const QString& text, bool* ok)
+double parseLength(const QString& text, bool* ok, bool allowNegative = false)
 {
     QString trimmed = text.trimmed().toLower();
     double scale = 1.0;
@@ -72,14 +72,18 @@ double parseLength(const QString& text, bool* ok)
 
     bool numeric = false;
     const double value = trimmed.trimmed().toDouble(&numeric);
-    *ok = numeric && std::isfinite(value) && value > 0.0;
+    const bool usable = allowNegative ? (value != 0.0) : (value > 0.0);
+    *ok = numeric && std::isfinite(value) && usable;
     return value * scale;
 }
 
 }  // namespace
 
 Viewport::Viewport(QWidget* parent)
-    : QOpenGLWidget(parent), lineTool_(document_), rectangleTool_(document_)
+    : QOpenGLWidget(parent),
+      lineTool_(document_),
+      rectangleTool_(document_),
+      pushPullTool_(document_)
 {
     // Repaint the whole widget every frame: no partial-update bookkeeping
     // while the renderer is still simple.
@@ -182,7 +186,7 @@ void Viewport::rebuildModel()
         }
     }
 
-    meshRenderer_.setMesh(this, render);
+    meshRenderer_.setMesh(this, render, highlightedFace_);
     if (borrowed) doneCurrent();
 
     emit documentChanged();
@@ -209,20 +213,43 @@ void Viewport::zoomExtents()
 
 const wb::SnapHit& Viewport::activeSnap() const
 {
-    return tool_ == ToolKind::Line ? lineTool_.snap() : rectangleTool_.snap();
+    static const wb::SnapHit kNone;
+    if (tool_ == ToolKind::Line) return lineTool_.snap();
+    if (tool_ == ToolKind::Rectangle) return rectangleTool_.snap();
+    return kNone;  // push/pull has no snap marker
 }
 
 const std::vector<wb::Vec3>& Viewport::activePreview() const
 {
-    return tool_ == ToolKind::Line ? lineTool_.previewLines() : rectangleTool_.previewLines();
+    static const std::vector<wb::Vec3> kNone;
+    if (tool_ == ToolKind::Line) return lineTool_.previewLines();
+    if (tool_ == ToolKind::Rectangle) return rectangleTool_.previewLines();
+    if (tool_ == ToolKind::PushPull) return pushPullTool_.previewLines();
+    return kNone;
+}
+
+int Viewport::highlightFace() const
+{
+    return tool_ == ToolKind::PushPull ? pushPullTool_.highlightFace() : -1;
+}
+
+void Viewport::updateHighlight()
+{
+    const int face = highlightFace();
+    if (face == highlightedFace_) return;
+    highlightedFace_ = face;
+    if (ready_) rebuildModel();
 }
 
 void Viewport::setTool(ToolKind tool)
 {
     lineTool_.activate();
     rectangleTool_.activate();
+    pushPullTool_.activate();
     tool_ = tool;
+    highlightedFace_ = -1;
     setCursor(tool_ == ToolKind::None ? Qt::ArrowCursor : Qt::CrossCursor);
+    rebuildModel();
     updateOverlay();
     emitToolStatus();
     update();
@@ -232,6 +259,8 @@ void Viewport::cancelTool()
 {
     lineTool_.cancel();
     rectangleTool_.cancel();
+    pushPullTool_.cancel();
+    updateHighlight();
     updateOverlay();
     emitToolStatus();
     update();
@@ -260,9 +289,12 @@ void Viewport::hoverTool(const QPointF& position)
     const wb::InferQuery query = inferQueryAt(position);
     if (tool_ == ToolKind::Line)
         lineTool_.hover(query);
-    else
+    else if (tool_ == ToolKind::Rectangle)
         rectangleTool_.hover(query);
+    else
+        pushPullTool_.hover(query);
 
+    updateHighlight();
     updateOverlay();
     emitToolStatus();
     update();
@@ -311,8 +343,9 @@ void Viewport::emitToolStatus()
         return;
     }
 
-    const std::string prompt =
-        tool_ == ToolKind::Line ? lineTool_.prompt() : rectangleTool_.prompt();
+    const std::string prompt = tool_ == ToolKind::Line       ? lineTool_.prompt()
+                               : tool_ == ToolKind::Rectangle ? rectangleTool_.prompt()
+                                                             : pushPullTool_.prompt();
     QString status = QString::fromStdString(prompt);
 
     const wb::SnapHit& snap = activeSnap();
@@ -336,11 +369,12 @@ bool Viewport::submitMeasurement(const QString& text, QString* error)
         text.split(QRegularExpression(QStringLiteral("[\\s,;xX]+")), Qt::SkipEmptyParts);
     if (parts.isEmpty()) return fail(tr("Type a number first."));
 
+    const bool signedInput = tool_ == ToolKind::PushPull;
     std::vector<double> values;
     for (const QString& part : parts) {
         bool ok = false;
-        const double value = parseLength(part, &ok);
-        if (!ok) return fail(tr("\"%1\" is not a positive length.").arg(part));
+        const double value = parseLength(part, &ok, signedInput);
+        if (!ok) return fail(tr("\"%1\" is not a usable length.").arg(part));
         values.push_back(value);
     }
 
@@ -349,15 +383,21 @@ bool Viewport::submitMeasurement(const QString& text, QString* error)
         if (values.size() != 1) return fail(tr("The line tool takes a single length."));
         if (!lineTool_.hasAnchor()) return fail(tr("Click a start point first."));
         changed = lineTool_.applyLength(values.front());
-    } else {
+    } else if (tool_ == ToolKind::Rectangle) {
         if (values.size() != 2) return fail(tr("Type width,depth — for example 2.5,1.2"));
         if (!rectangleTool_.hasCorner()) return fail(tr("Click the first corner first."));
         changed = rectangleTool_.applySize(values[0], values[1]);
+    } else {
+        if (values.size() != 1)
+            return fail(tr("Push/Pull takes a single distance — negative pushes in."));
+        if (!pushPullTool_.hasFace()) return fail(tr("Click a face first."));
+        changed = pushPullTool_.applyDistance(values.front());
     }
 
     if (!changed) return fail(tr("Those dimensions were not usable."));
 
     rebuildModel();
+    updateHighlight();
     updateOverlay();
     emitToolStatus();
     return true;
@@ -379,12 +419,11 @@ void Viewport::mousePressEvent(QMouseEvent* event)
     }
 
     if (event->button() == Qt::LeftButton && tool_ != ToolKind::None) {
-        const wb::InferQuery query = inferQueryAt(event->position());
-        const bool changed = tool_ == ToolKind::Line ? lineTool_.click(query)
-                                                     : rectangleTool_.click(query);
-        if (changed) {
-            rebuildModel();
-        }
+        const wb::InferQuery query = inferQueryAt(event->position());        const bool changed = tool_ == ToolKind::Line        ? lineTool_.click(query)
+                             : tool_ == ToolKind::Rectangle ? rectangleTool_.click(query)
+                                                            : pushPullTool_.click(query);
+        if (changed) rebuildModel();
+        updateHighlight();
         updateOverlay();
         emitToolStatus();
         update();

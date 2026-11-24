@@ -162,6 +162,18 @@ Extruding a planar face is: offset the boundary loop along its normal, emit side
 adjacent faces, heal. No boolean library, no CSG, no manifold reconstruction. CSG only becomes
 necessary when an extrusion must cut through *other* solids, which is out of scope for v1.
 
+Implemented in M4 (`Mesh::extrudeFace`) with the two cases that matter:
+
+- **Loose face:** the loop is offset, the original face is replaced by side quads, and the moved
+  face is appended, keeping its normal — an open surface, exactly what SketchUp shows when a face
+  moves.
+- **Fully stitched face:** the face's vertices move instead, so neighbours stretch with it. This is
+  why pushing a box's top makes it taller and adds no geometry, and why a second push works.
+
+The one gap is a **mixed** boundary (two boundary edges, two stitched — the wall of an open box):
+walls there would be a third face on a shared edge, so it is refused until the neighbours' loops
+can be rebuilt.
+
 ### 7.3 Coplanar work happens in 2D
 
 Face splitting, offsetting, and overlapping-face resolution are 2D problems in the face's plane.
@@ -284,7 +296,7 @@ GL code behind it, via the harness. See `docs/STATUS.md`.
 | M1 | Shell **— done** | Window, viewport, camera (orbit/pan/zoom-to-cursor/persp⇄parallel), adaptive grid, axes, menus, measurements box, status bar |
 | M2 | Kernel v1 **— done except splitting** | Half-edge mesh; welded face creation, coplanar merge (heal), triangulation; solids render with depth-biased edges. `splitFaceByLine` deferred to M3, where drawing first needs it |
 | M3 | Draw **— done** | Inference (endpoint/midpoint/on-edge/axis/on-face/ground, mesh and loose edges), Line + Rectangle, face splitting on draw, loop closing into faces, typed dimensions. Still missing: selection, box select |
-| M4 | Push/Pull | Extrude a planar face with correct side walls; Erase; Circle; Polygon |
+| M4 | Push/Pull **— core done** | Face picking + highlight, `extrudeFace` (loose faces get walls, stitched faces move), drag or typed distance (negative pushes). Still missing: mixed-boundary faces, Erase, Circle, Polygon, undo |
 | M5 | Move | Move/copy, Rotate, Scale, Tape Measure, Text, full undo/redo |
 | M6 | Document | Save/load, groups, flat colors, Zoom Extents on real bounds |
 
