@@ -4,6 +4,7 @@
 
 class Viewport;
 class QAction;
+class QComboBox;
 class QLabel;
 class QLineEdit;
 
@@ -23,6 +24,10 @@ private slots:
     void resetView();
     void zoomExtents();
     void onMeasurementsEntered();
+    void onMeasurementTyped(const QString& text);
+    void onMeasurementBackspace();
+    void onMeasurementsEdited(const QString& text);
+    void onUnitsChanged(int index);
     void refreshStatus();
     void about();
 
@@ -33,9 +38,11 @@ private:
     void createBottomBar();
     void setProjection(bool orthographic);
     void activateTool(ToolKind tool);
+    void updateMeasurementPreview();
 
     Viewport* viewport_ = nullptr;
     QLineEdit* measurements_ = nullptr;
+    QComboBox* units_ = nullptr;
     QLabel* modeLabel_ = nullptr;
     QAction* lineAct_ = nullptr;
     QAction* rectangleAct_ = nullptr;

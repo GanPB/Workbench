@@ -152,6 +152,27 @@ int Document::extrudeFace(int face, double distance)
     return top;
 }
 
+bool Document::eraseFace(int face)
+{
+    const Snapshot before = snapshot();
+    if (!mesh_.removeFace(face)) return false;
+
+    record(before);
+    touch();
+    return true;
+}
+
+bool Document::eraseLooseEdge(int index)
+{
+    if (index < 0 || index >= static_cast<int>(looseEdges_.size())) return false;
+
+    const Snapshot before = snapshot();
+    looseEdges_.erase(looseEdges_.begin() + index);
+    record(before);
+    touch();
+    return true;
+}
+
 bool Document::addEdge(const Vec3& a, const Vec3& b)
 {
     const Vec3 start = snap(a);

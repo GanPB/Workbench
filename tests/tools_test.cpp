@@ -56,6 +56,17 @@ double area(const wb::Document& document)
     return total;
 }
 
+/// A camera framed for the metre-scale geometry these tests draw. The app now
+/// opens at a millimetre-scale view, which would leave 3-4 m shapes (and their
+/// far corners) behind the camera, so each test states its own framing.
+Camera testCamera()
+{
+    Camera camera;
+    camera.setViewport(800, 600);
+    camera.setDistance(20.0);
+    return camera;
+}
+
 /// A cursor query aimed at a world point, the way the viewport builds it.
 wb::InferQuery queryAt(const Camera& camera, const wb::Document& document, const wb::Vec3& world,
                        double tolerance = 4.0)
@@ -76,8 +87,7 @@ wb::InferQuery queryAt(const Camera& camera, const wb::Document& document, const
 void rectangleWithTypedSize()
 {
     wb::Document document;
-    Camera camera;
-    camera.setViewport(800, 600);
+    Camera camera = testCamera();
 
     wb::RectangleTool tool(document);
     tool.activate();
@@ -104,8 +114,7 @@ void rectangleWithTypedSize()
 void rectangleByClicks()
 {
     wb::Document document;
-    Camera camera;
-    camera.setViewport(800, 600);
+    Camera camera = testCamera();
 
     wb::RectangleTool tool(document);
     tool.activate();
@@ -117,7 +126,9 @@ void rectangleByClicks()
 
     const wb::Mesh& mesh = document.mesh();
     check(mesh.faceCount() == 1, "clicked rectangle is one face");
-    check(near(area(document), 6.0, 1e-6),
+    // Clicked corners come back through a float projection matrix, so a click
+    // lands within a fraction of a millimetre of the aimed point.
+    check(near(area(document), 6.0, 1e-3),
           "clicked rectangle area is 6, got " + std::to_string(area(document)));
     checkValid(document, "after a clicked rectangle");
 }
@@ -125,8 +136,7 @@ void rectangleByClicks()
 void inferenceHits()
 {
     wb::Document document;
-    Camera camera;
-    camera.setViewport(800, 600);
+    Camera camera = testCamera();
 
     // A 4 x 3 rectangle at the origin: corners (0,0) (4,0) (4,3) (0,3).
     document.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(4.0, 0.0, 0.0),
@@ -167,8 +177,7 @@ void inferenceHits()
 void lineSplitsFace()
 {
     wb::Document document;
-    Camera camera;
-    camera.setViewport(800, 600);
+    Camera camera = testCamera();
 
     document.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(4.0, 0.0, 0.0),
                       wb::Vec3(4.0, 3.0, 0.0), wb::Vec3(0.0, 3.0, 0.0)});
@@ -215,8 +224,7 @@ void lineSplitsFace()
 void triangleClosesIntoFace()
 {
     wb::Document document;
-    Camera camera;
-    camera.setViewport(800, 600);
+    Camera camera = testCamera();
     // Off the symmetric default view: in the isometric default, a point that
     // moves (+x, -y) projects onto the same screen column as its anchor, and the
     // Z-axis inference legitimately captures the cursor there.
@@ -263,8 +271,7 @@ void triangleClosesIntoFace()
 void pushPullExtrudesFace()
 {
     wb::Document document;
-    Camera camera;
-    camera.setViewport(800, 600);
+    Camera camera = testCamera();
 
     document.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(4.0, 0.0, 0.0),
                       wb::Vec3(4.0, 3.0, 0.0), wb::Vec3(0.0, 3.0, 0.0)});
@@ -285,7 +292,7 @@ void pushPullExtrudesFace()
     check(!tool.hasFace(), "the tool resets after committing");
 
     const wb::Mesh& mesh = document.mesh();
-    check(mesh.faceCount() == 5, "a rectangle becomes a four-walled box, got " +
+    check(mesh.faceCount() == 6, "a rectangle becomes a closed box, got " +
                                      std::to_string(mesh.faceCount()));
     check(mesh.vertexCount() == 8, "eight corners, got " + std::to_string(mesh.vertexCount()));
     check(mesh.edgeCount() == 12, "twelve edges, got " + std::to_string(mesh.edgeCount()));
@@ -303,9 +310,16 @@ void pushPullExtrudesFace()
     check(near(highest, 2.0), "the face ended up 2 m above the ground, at " +
                                  std::to_string(highest));
     check(top >= 0 && mesh.faces()[top].normal.z > 0.99, "the moved face keeps its normal");
-    check(near(area(document), 12.0 + 2.0 * (4.0 + 3.0) * 2.0, 1e-6),
-          "surface area is the top plus the walls, got " +
+    check(near(area(document), 2.0 * 12.0 + 2.0 * (4.0 + 3.0) * 2.0, 1e-6),
+          "surface area is both caps plus the walls, got " +
               std::to_string(area(document)));
+
+    // The base must still be there: a pulled rectangle is a solid, not a shell.
+    int base = -1;
+    for (int face = 0; face < mesh.faceCount(); ++face) {
+        if (mesh.faceNormal(face).z < -0.99) base = face;
+    }
+    check(base >= 0, "the bottom face exists and faces down");
 
     // The reported bug: the second push did nothing. The top face is now
     // stitched to its walls, so it moves instead of extruding again.
@@ -317,7 +331,7 @@ void pushPullExtrudesFace()
                                           std::to_string(again.hoveredFace()));
     check(!again.click(queryAt(camera, document, topCentre)), "the second click selects it");
     check(again.applyDistance(1.0), "the same face can be pushed again");
-    check(document.mesh().faceCount() == 5, "the second push adds no walls, got " +
+    check(document.mesh().faceCount() == 6, "the second push adds no geometry, got " +
                                                 std::to_string(document.mesh().faceCount()));
 
     highest = -1e9;
@@ -325,6 +339,25 @@ void pushPullExtrudesFace()
         highest = std::max(highest, mesh.faceCenter(face).z);
     check(near(highest, 3.0), "the box is now 3 m tall, got " + std::to_string(highest));
     checkValid(document, "after the second push");
+
+    // The reported follow-up: the side faces did not move. The y = 0 wall is
+    // part of the surface, so pushing it slides it and stretches its neighbours.
+    wb::PushPullTool wallTool(document);
+    wallTool.activate();
+    const wb::Vec3 wallCentre(2.0, 0.0, 1.5);
+    wallTool.hover(queryAt(camera, document, wallCentre));
+    check(wallTool.hoveredFace() >= 0, "a side face is picked, got " +
+                                           std::to_string(wallTool.hoveredFace()));
+    check(!wallTool.click(queryAt(camera, document, wallCentre)), "the click selects the wall");
+    check(wallTool.applyDistance(1.0), "the side face moves when pushed");
+    check(mesh.faceCount() == 6, "pushing a wall adds no faces, got " +
+                                     std::to_string(mesh.faceCount()));
+
+    double lowestY = 1e9;
+    for (const wb::Vertex& vertex : mesh.vertices()) lowestY = std::min(lowestY, vertex.position.y);
+    check(near(lowestY, -1.0, 1e-9), "the wall slid 1 m outward, lowest y " +
+                                         std::to_string(lowestY));
+    checkValid(document, "after pushing a side face");
 
     // Clicking empty space selects nothing, and changes nothing.
     const std::uint64_t revision = document.revision();
@@ -334,6 +367,87 @@ void pushPullExtrudesFace()
           "clicking empty space does nothing");
     check(!idle.hasFace(), "no face is selected");
     check(document.revision() == revision, "nothing was modified");
+}
+
+void eraserRemovesGeometry()
+{
+    wb::Document document;
+    Camera camera = testCamera();
+
+    document.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(4.0, 0.0, 0.0),
+                      wb::Vec3(4.0, 3.0, 0.0), wb::Vec3(0.0, 3.0, 0.0)});
+
+    wb::EraserTool eraser(document);
+    eraser.activate();
+
+    eraser.hover(queryAt(camera, document, wb::Vec3(2.0, 1.5, 0.0)));
+    check(eraser.highlightFace() == 0, "the face under the cursor is highlighted");
+    check(eraser.click(queryAt(camera, document, wb::Vec3(2.0, 1.5, 0.0))),
+          "clicking erases the face");
+    check(document.empty(), "the document is empty");
+
+    check(document.undo(), "the erase is undoable");
+    check(document.mesh().faceCount() == 1, "undo brings the face back");
+
+    // A line drawn in empty space can be erased too.
+    document.addEdge(wb::Vec3(9.0, 0.0, 0.0), wb::Vec3(11.0, 0.0, 0.0));
+    check(document.looseEdges().size() == 1, "a loose edge exists");
+
+    eraser.activate();
+    eraser.hover(queryAt(camera, document, wb::Vec3(10.0, 0.0, 0.0)));
+    check(eraser.click(queryAt(camera, document, wb::Vec3(10.0, 0.0, 0.0))),
+          "clicking a drawn line erases it");
+    check(document.looseEdges().empty(), "the loose edge is gone");
+    check(document.undo(), "the edge erase is undoable");
+    check(document.looseEdges().size() == 1, "undo brings the line back");
+
+    // Clicking empty space erases nothing.
+    const std::uint64_t revision = document.revision();
+    eraser.activate();
+    check(!eraser.click(queryAt(camera, document, wb::Vec3(-30.0, -30.0, 0.0))),
+          "clicking empty space does nothing");
+    check(document.revision() == revision, "and changes nothing");
+}
+
+void circleAndPolygon()
+{
+    wb::Document document;
+    Camera camera = testCamera();
+
+    wb::CircleTool circle(document, 24, "Circle");
+    circle.activate();
+    check(!circle.click(queryAt(camera, document, wb::Vec3(1.0, 1.0, 0.0))),
+          "the first circle click only sets the centre");
+    check(circle.hasCentre(), "the circle has a centre");
+    check(circle.applyRadius(1.0), "a typed radius commits the circle");
+
+    check(document.mesh().faceCount() == 1, "a circle is one face");
+    check(document.mesh().vertexCount() == 24, "24 segments give 24 vertices, got " +
+                                                   std::to_string(document.mesh().vertexCount()));
+    check(std::abs(area(document) - 3.1068) < 0.02, "24-gon area is close to pi, got " +
+                                                       std::to_string(area(document)));
+    check(document.mesh().faces()[0].normal.z > 0.99, "the circle faces up");
+    checkValid(document, "after a circle");
+
+    wb::CircleTool polygon(document, 6, "Polygon");
+    polygon.activate();
+    check(!polygon.click(queryAt(camera, document, wb::Vec3(5.0, 5.0, 0.0))),
+          "the first polygon click sets the centre");
+    check(polygon.click(queryAt(camera, document, wb::Vec3(7.0, 5.0, 0.0))),
+          "the second click commits the polygon");
+
+    check(document.mesh().faceCount() == 2, "two faces now, got " +
+                                                std::to_string(document.mesh().faceCount()));
+    check(document.mesh().vertexCount() == 30, "24 + 6 vertices, got " +
+                                                  std::to_string(document.mesh().vertexCount()));
+    check(near(area(document) - 3.1068, 10.3923, 0.02), "hexagon area is 3*sqrt(3)/2 * r^2");
+    checkValid(document, "after a polygon");
+
+    // Both are single undo steps.
+    check(document.undo(), "the polygon can be undone");
+    check(document.mesh().faceCount() == 1, "the circle is the only face again");
+    check(document.undo(), "the circle can be undone too");
+    check(document.empty(), "nothing is left");
 }
 
 void undoAndRedo()
@@ -360,7 +474,7 @@ void undoAndRedo()
 
     // A push is one step, and undoing it must restore the flat face.
     check(document.extrudeFace(0, 2.0) >= 0, "the face is pushed");
-    check(document.mesh().faceCount() == 5, "the push created walls");
+    check(document.mesh().faceCount() == 6, "the push created a closed box");
     check(document.undo(), "undo reverses the push");
     check(document.mesh().faceCount() == 1, "back to the flat face");
     check(document.undo(), "undo reverses the creation too");
@@ -385,8 +499,7 @@ void undoAndRedo()
 void typedLengthDrawsLooseEdge()
 {
     wb::Document document;
-    Camera camera;
-    camera.setViewport(800, 600);
+    Camera camera = testCamera();
 
     wb::LineTool tool(document);
     tool.activate();
@@ -408,6 +521,89 @@ void typedLengthDrawsLooseEdge()
     check(document.mesh().faceCount() == 0, "a loose edge alone is not a face");
 }
 
+/// Typed dimensions update the preview before they are committed — the shape
+/// follows the numbers as they are entered, as in SketchUp's value box.
+void typedValuesPreviewFirst()
+{
+    // --- Rectangle: type 20,30, the preview is 20 x 30 towards the cursor ----
+    {
+        wb::Document document;
+        Camera camera = testCamera();
+
+        wb::RectangleTool tool(document);
+        tool.activate();
+
+        tool.click(queryAt(camera, document, wb::Vec3(0.0, 0.0, 0.0)));
+        // Drag into the -X / -Y quadrant, so the typed rectangle must go there.
+        tool.hover(queryAt(camera, document, wb::Vec3(-0.4, -0.3, 0.0)));
+
+        check(tool.previewSize(0.02, 0.03), "a typed size previews a rectangle");
+        check(document.mesh().faceCount() == 0, "previewing does not add geometry");
+        check(tool.previewLines().size() == 8, "the preview is a closed rectangle outline");
+
+        wb::Vec3 low(1e9);
+        wb::Vec3 high(-1e9);
+        for (const wb::Vec3& point : tool.previewLines()) {
+            low = glm::min(low, point);
+            high = glm::max(high, point);
+        }
+        check(near(low.x, -0.02) && near(low.y, -0.03) && near(high.x, 0.0) &&
+                  near(high.y, 0.0),
+              "the preview is 20 x 30 mm in the cursor quadrant");
+
+        check(tool.applySize(0.02, 0.03), "the typed size commits the rectangle");
+        check(document.mesh().faceCount() == 1, "one face after the typed rectangle");
+        check(near(area(document), 0.02 * 0.03, 1e-9), "the face is 20 x 30 mm, got " +
+                                                          std::to_string(area(document)));
+        check(document.mesh().faces()[0].normal.z > 0.99,
+              "a rectangle dragged towards -X/-Y still faces up");
+        checkValid(document, "after a typed 20 x 30 mm rectangle");
+    }
+
+    // --- Line: a typed length is previewed, then committed -------------------
+    {
+        wb::Document document;
+        Camera camera = testCamera();
+
+        wb::LineTool tool(document);
+        tool.activate();
+        tool.click(queryAt(camera, document, wb::Vec3(0.0, 0.0, 0.0)));
+        tool.hover(queryAt(camera, document, wb::Vec3(0.5, 0.0, 0.0)));
+
+        check(tool.previewLength(0.25), "a typed length previews a segment");
+        check(document.looseEdges().empty(), "previewing adds no edge");
+        check(tool.previewLines().size() == 2, "the segment preview is one line");
+        check(glm::distance(tool.previewLines()[1], wb::Vec3(0.25, 0.0, 0.0)) < 1e-9,
+              "the preview ends exactly 250 mm out");
+
+        check(tool.applyLength(0.25), "the typed length commits the segment");
+        check(document.looseEdges().size() == 1, "the segment is committed once");
+    }
+
+    // --- Push/pull: a typed distance moves the preview, not the model --------
+    {
+        wb::Document document;
+        Camera camera = testCamera();
+
+        document.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(1.0, 0.0, 0.0),
+                          wb::Vec3(1.0, 1.0, 0.0), wb::Vec3(0.0, 1.0, 0.0)});
+
+        wb::PushPullTool tool(document);
+        tool.activate();
+        tool.hover(queryAt(camera, document, wb::Vec3(0.5, 0.5, 0.0)));
+        tool.click(queryAt(camera, document, wb::Vec3(0.5, 0.5, 0.0)));
+        check(tool.hasFace(), "a face is selected before typing");
+
+        check(tool.previewDistance(0.5), "a typed distance previews the pull");
+        check(document.mesh().faceCount() == 1, "previewing does not extrude");
+        check(near(tool.offset(), 0.5), "the preview offset follows the typed distance");
+        check(!tool.previewLines().empty(), "the pull preview has geometry to draw");
+
+        check(tool.applyDistance(0.5), "the typed distance commits the pull");
+        check(document.mesh().faceCount() == 6, "a 500 mm pull makes a closed box");
+    }
+}
+
 }  // namespace
 
 int main()
@@ -418,8 +614,11 @@ int main()
     lineSplitsFace();
     triangleClosesIntoFace();
     pushPullExtrudesFace();
+    circleAndPolygon();
+    eraserRemovesGeometry();
     undoAndRedo();
     typedLengthDrawsLooseEdge();
+    typedValuesPreviewFirst();
 
     if (g_failures == 0) {
         std::printf("tools_test: all checks passed\n");

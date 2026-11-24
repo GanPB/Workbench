@@ -2,9 +2,9 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
-Last updated: 2026-11-24 (session 7: undo/redo)
-Current milestone: **M1 — complete**, **M2 — complete**, **M3 — done**, **M4 — push/pull and undo done**
-Next milestone: **M4 remainder** (mixed-boundary faces, Circle, Polygon, Erase), then M5 (Move)
+Last updated: 2026-11-24 (session 9: millimetre input, unit selector, mm-scale default view)
+Current milestone: **M1–M4 — done** (push/pull, undo, drawing tools, erase, units)
+Next milestone: **M5 (Move)**; selection is still missing and is the next step
 
 ---
 
@@ -30,6 +30,167 @@ verification goes through `tests/render_smoke.cpp` rather than running the app.
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug
 cmake --build build
 (cd build && ctest --output-on-failure)
+```
+
+## Session 9 — millimetres, units, typed rectangle
+
+### What the user asked for
+
+1. A unit option: metres, millimetres, inches — with **millimetres as the working unit** for now.
+2. After clicking the first corner of a rectangle, typing `20,20` should build a 20 x 20 rectangle.
+
+### Typed dimensions already worked; they just meant metres
+
+`RectangleTool::applySize(width, depth)` and the measurements box were already wired. What was
+missing was the unit: a bare `20` was 20 **metres**, so `20,20` produced a 400 m slab. The entry
+splitting that used to live inside `Viewport` moved to `units/` as `splitMeasurement` /
+`splitLengths`, so the exact "20,20" path is covered by `units_test` instead of being untestable Qt
+code.
+
+New module `src/units/{units.h,units.cpp}` (Qt-free, tested by `tests/units_test.cpp`):
+
+- `enum class Unit { Millimeter, Meter, Inch }` with `unitInMeters`, `unitSuffix` (`mm`/`m`/`in`),
+  `unitName`.
+- `formatNumber` / `formatLength` turn metres into a trimmed, readable value in a unit.
+- `parseLength(text, current, allowNegative, &metres)` — bare numbers are read in the **current**
+  unit; an explicit suffix always wins: `mm`, `cm`, `m`, `in`, `"` (inch), `ft`, `'` (foot). Zero and
+  (unless allowed) negative values are refused, as are trailing junk and overflow.
+- **Geometry stays in metres.** The unit is a display/input setting only; switching it never moves
+  anything, and no kernel code knows about units.
+
+So with the default unit, `20,20` is 20 mm x 20 mm, `2m` is two metres, `50` is 50 mm.
+
+### The unit is visible and switchable
+
+- `Viewport::unit()` / `setUnit()`; the viewport feeds it to every tool prompt and to typed input.
+- A **Units** combo box in the bottom bar (Millimeters / Meters / Inches), default Millimeters. It
+  hands focus back to the viewport so typing keeps working.
+- The status bar distance and the live tool readouts use the active unit: rectangle shows
+  `Rectangle: 20 mm x 30 mm - click the opposite corner, or type width,depth`; line, circle and
+  push/pull show their live length/radius/offset the same way.
+
+### Typing over the canvas (reported)
+
+The measurements box only worked if you clicked it first. SketchUp's value control box is live while
+you draw, and that is what the user asked for: start a rectangle, type `20,20`, watch it become 20
+by 20 mm.
+
+- `Viewport` now forwards printable keystrokes, Backspace and Enter to the shell
+  (`measurementKeyPressed` / `measurementBackspacePressed` / `measurementEnterPressed`). The
+  measurements box receives the text and takes focus, so the rest of the entry lands there.
+- **The shape follows the numbers before Enter.** `Viewport::previewMeasurement(text)` parses what is
+  in the box and asks the active tool to update only its preview: `RectangleTool::previewSize`,
+  `LineTool::previewLength`, `CircleTool::previewRadius`, `PushPullTool::previewDistance`. Partial or
+  invalid text is ignored silently, because half-typed values are normal.
+- Enter commits through the existing `submitMeasurement` path, which still reports a reason when a
+  value is refused.
+- Typed sizes are **axis-aligned towards the cursor**, exactly like clicking two corners: the
+  quadrant comes from the mouse, the dimensions from the text, and the winding is always
+  counter-clockwise so the normal faces up. A single number for a rectangle is a square.
+- `measurementReset` fires on any tool action boundary (click, cancel, tool change, undo/redo) so a
+  stale value never gets appended to the next one.
+
+Tool shortcuts still win over typing (Qt actions run first), so `L`, `R`, `C`, `G`, `E`, `P` switch
+tools rather than entering letters; every character a dimension needs (`0-9 . , - / m c i n f t " x`)
+reaches the box.
+
+### The default view is now millimetre-scale
+
+The camera used to open with ~69 m of ground visible, so a 20 mm rectangle was a speck and clicking
+its first corner at that scale was guesswork. `Camera` now defaults to a **1.5 m visible height**
+(distance 2.4 m perspective, `orthoHeight_` 1.5 m parallel), which is where millimetre sketching
+lives. `Reset View` uses the same framing.
+
+`tools_test` draws 3-4 m test shapes, so it now frames its own cameras (`testCamera()`, 20 m) rather
+than relying on the app default. That is a test-fixture change, not a weakened assertion.
+
+### The grid already fits millimetres
+
+The 1-2-5 ladder in metres yields 1 / 2 / 5 / 10 / 20 / 50 / 100 mm cells at millimetre zoom, so no
+grid change was needed. It is **not** imperial-aligned yet: in inches the cells read as awkward
+millimetre values.
+
+### Verification
+
+```
+ctest --output-on-failure   -> 5/5 passed, zero warnings (new: units_test)
+units_test  20 (mm) -> 0.02 m; 20 (m) -> 20 m; 2 (in) -> 0.0508 m; 20mm -> 0.02 m;
+            2.5cm -> 0.025; 3in / 3" -> 0.0762; 1ft -> 0.3048; rejects "", "abc",
+            "20mmx", "0", "-5", "1e999"; "-5" accepted for push/pull; display
+            round-trips ("20 mm", "0.02 m", "1 in") through the parser
+render_smoke  axis probes moved to 500/500/300 mm for the new default view: all ok
+tools_test    all previous behaviour unchanged (framing set explicitly); typed values preview
+              without committing: 20x30 mm rectangle previews in the -X/-Y quadrant, area
+              0.0006 with an up normal; a 250 mm line preview draws one 250 mm segment and
+              no edge until committed; a 500 mm push/pull preview shows offset 0.5 and
+              extrudes to 6 faces only on applyDistance
+```
+
+### Known limits
+
+- Imperial input accepts decimals (`3.5in`) but **not fractions** (`3 1/2"`).
+- The unit applies to typing and readouts only: the grid, snap tolerances and Z-up world are
+  unchanged, and there is no inch-aligned grid yet.
+- Typed dimensions still need the first click (SketchUp is the same); there is no floating VCB that
+  follows the cursor.
+
+## Session 8 — side faces, Circle, Polygon, Eraser
+
+### Pushing a side face (reported)
+
+Pushing the top of a pulled box worked; the side walls did not move. Same root cause as the previous
+session's bug, one case further on: a wall of an open box has a **mixture** of stitched and free
+edges, and the kernel still refused anything that was not fully stitched.
+
+The rule is now simply: **if the face touches any neighbour, it is part of a surface and moves**
+(vertices translate, neighbours stretch, free edges travel with it). Only a completely free face
+extrudes new walls — otherwise a rectangle could not become a box. The planarity check still rolls
+the move back if a neighbour would be left bent.
+
+`kernel_test` pushes the front wall of an open box outward: no new faces, the wall's plane moves
+1 m, every face stays planar. `tools_test` does it through `PushPullTool` after two top pushes.
+
+### The pulled rectangle was open at the bottom (reported)
+
+Pulling a rectangle up left a shell: no base. In SketchUp a free face is **copied** to the offset,
+not moved — the source face stays where it was and the walls connect the two caps, so the result is
+a closed box. Our extrusion reused the source face as the first wall.
+
+`Mesh::extrudeFace` now emits **two caps plus walls**:
+
+- the source face stays as the cap at the low end, **reversed** so it faces away from the new volume;
+- a new cap is added at the offset with the original winding;
+- each wall runs from the low cap to the high cap, outward-facing.
+
+For a negative distance the two caps swap roles, so a downward pull is closed at the top instead.
+
+Consequences: a pulled rectangle is 1 + 4 + 1 = 6 faces with `volume = area x height` (kernel test:
+volume 2 for a 1x1 pulled 2 m), and pushing its base moves the whole base like any other connected
+face.
+
+### Circle and Polygon
+
+`CircleTool(document, segments, label)` — centre, then a radius (clicked or typed), committed as one
+N-sided face on the ground plane. A circle is a polygon with 24 segments; the polygon tool uses 6.
+The hover snaps to the ground plane through the same helper the rectangle uses, and the radius is
+projected onto the plane so the preview tracks the cursor. **C** and **G** select them.
+
+### Eraser
+
+`EraserTool` + `Mesh::removeFace` + `Document::eraseFace` / `eraseLooseEdge`. A face takes the edges
+only it used; edges shared with neighbours stay, leaving the surface open. Loose lines erase
+independently. **E** selects it. Undo covers both.
+
+### Verification
+
+```
+ctest --output-on-failure   → 4/4 passed, zero warnings
+kernel_test pulled 1x1 quad 2 m → 6 faces (two caps, four walls), 8 verts, 12 edges,
+            area 10, signed volume 2, all faces outward, valid
+tools_test  the bottom face exists (normal -Z); side face of the box moves 1 m outward,
+            faces stay 6; circle r=1 with 24 segments → one face, 24 vertices, area
+            3.1068 (~pi); hexagon r=2 → area 10.3923; both undo in one step; eraser
+            removes a face and a loose edge, undo restores each
 ```
 
 ## Session 7 — undo / redo
@@ -133,8 +294,8 @@ face, grid and axes behind.
   adjacent faces rebuilt rather than stretched; that is the next kernel job after undo.
 - Pushing a face through the opposite side of a body is allowed and leaves inverted walls; there is
   no intersection test yet.
-- An extrusion is an **open surface** (the moved face plus walls, no bottom), which matches moving
-  a face in SketchUp. Rendering is two-sided, so it looks closed from any angle.
+- An extrusion was an open surface until session 8; it is now a closed box (two caps plus walls).
+  The old text is kept here because it explains why the base went missing when you tested it.
 - The drag distance uses the projected normal, so it is approximate in strong perspective; typed
   distances are exact.
 - There is no "push/pull to here" inference onto other geometry yet.
@@ -367,7 +528,7 @@ projected pixels. Frame inspected: correct occlusion, clean 1px edges, grid and 
 | `src/render/MeshRenderer.{h,cpp}` | Flat-shaded solid pass, depth-biased edges, coloured overlay pass |
 | `src/model/document.{h,cpp}` | Owns the mesh + loose edges, revision counter, `addFace`/`addEdge`/`closeLoops` |
 | `src/infer/infer.{h,cpp}` | Screen-space snapping: endpoint, midpoint, edge, axis, face, ground |
-| `src/tools/tools.{h,cpp}` | `LineTool`, `RectangleTool`, `PushPullTool` state machines (no Qt, no GL) |
+| `src/tools/tools.{h,cpp}` | `LineTool`, `RectangleTool`, `CircleTool`, `EraserTool`, `PushPullTool` (no Qt, no GL) |
 | `src/kernel/types.h` | `Vec3`, tolerances |
 | `src/kernel/mesh.{h,cpp}` | Half-edge mesh, welding, face stitching, coplanar merge, validation |
 | `src/kernel/triangulate.{h,cpp}` | Planar ear clipping → flat render buffers |
@@ -483,26 +644,30 @@ MSAA interaction with 1px lines — both need a machine with a display to confir
 - Tool bar entries are present but disabled (they document the scope).
 - `File ▸ New/Open/Save` are present but disabled until M6.
 
-## Next up — the rest of M4
+## Next up — selection, then M5
 
 In order:
 
-1. **Circle and Polygon** tools: a centre, a radius (clicked or typed), N segments, one face. Reuses
-   the rectangle tool's ground-plane hover and the same commit path.
-2. **Eraser**: remove faces and edges, with undo already in place to make it safe.
-3. **Mixed-boundary faces** (pushing the wall of an open box): the stitched edges need their
-   neighbours' loops rebuilt rather than stretched. This is the last gap in push/pull.
-4. **Selection tool**: click and box select, edge as well as face, with the same highlight pass.
-   This is when `Document` gains stable entity ids.
-5. Then Move (M5).
+1. **Selection tool**: click and box select, edge as well as face, reusing `pickFace` and the
+   highlight pass. This is when `Document` gains stable entity ids, because selection and undo of a
+   selection need them.
+2. **Move**: move selected geometry along an inference direction, typed distance or clicked target.
+3. **Rotate / Scale** on the same selection machinery.
+4. Circle segment count: let the user type `24s` (SketchUp's side count) before the radius.
+5. Groups and file I/O (M6).
+
+Known gaps worth remembering: no parallel/perpendicular inference, no push/pull onto another face
+("push/pull to here"), and erasing one face of a closed body leaves the rest open (correct for the
+model, but SketchUp would also clear the orphan edges' faces).
 
 Acceptance for finishing M4: draw a rectangle, pull it into a box, push one of the *box's* side
 faces in, erase an edge, all with undo.
 
 ## Open questions
 
-- Unit formatting is settled for now: plain numbers are metres, `m`/`cm`/`mm` suffixes work.
-  Imperial units still need a decision.
+- Units are settled for now (session 9): the project unit is **millimetres** by default, selectable
+  from the bottom bar (mm / m / in); bare typed numbers use the active unit and explicit suffixes
+  always win. Still open: fractional inches (`3 1/2"`) and an inch-aligned grid.
 - Should the grid be toggleable (SketchUp shows no grid by default)?
 - Selection palette and hover highlight colour.
 - Whether pushing a face into itself should clamp at the opposite face or refuse.

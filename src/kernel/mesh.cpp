@@ -432,6 +432,15 @@ bool Mesh::splitFace(int face, int vertexA, int vertexB)
     return rebuildFromLoops(loops);
 }
 
+bool Mesh::removeFace(int face)
+{
+    if (face < 0 || face >= faceCount()) return false;
+
+    std::vector<std::vector<int>> loops = allLoops();
+    loops.erase(loops.begin() + face);
+    return rebuildFromLoops(loops);
+}
+
 int Mesh::extrudeFace(int face, double distance)
 {
     if (face < 0 || face >= faceCount()) return -1;
@@ -451,34 +460,43 @@ int Mesh::extrudeFace(int face, double distance)
         if (halfEdge >= 0 && halfEdges_[halfEdge].twin >= 0) ++stitched;
     }
 
-    // A face inside a surface is moved, not extruded: pushing the top of a box
-    // has to stretch the walls, not build a second set of them.
-    if (stitched == count) return moveFaceAlongNormal(face, distance) ? face : -1;
-    // Mixed boundary: walls would carry three faces on the stitched edges.
-    if (stitched > 0) return -1;
+    // A face that already touches another one is part of a surface: push/pull
+    // moves it and lets the neighbours stretch. Building a second set of walls
+    // would put three faces on the stitched edges — and would leave the old
+    // walls behind as a shell inside the new one.
+    if (stitched > 0) return moveFaceAlongNormal(face, distance) ? face : -1;
 
     const Vec3 normal = faces_[face].normal;
     const int originalFaces = faceCount();
+    const bool forward = distance > 0.0;
 
-    std::vector<int> top(static_cast<std::size_t>(count));
+    std::vector<int> offset(static_cast<std::size_t>(count));
     for (int i = 0; i < count; ++i)
-        top[i] = addVertexWelded(vertices_[loop[i]].position + normal * distance);
+        offset[i] = addVertexWelded(vertices_[loop[i]].position + normal * distance);
+
+    // Two caps: the low one faces against the normal, the high one along it. The
+    // source face stays in place as the low cap, so pulling a rectangle off the
+    // ground leaves a closed box behind instead of an open-bottomed shell.
+    const std::vector<int>& lowOriginal = forward ? loop : offset;
+    const std::vector<int>& highOriginal = forward ? offset : loop;
+
+    std::vector<int> lowFace(lowOriginal);
+    std::reverse(lowFace.begin(), lowFace.end());
 
     std::vector<std::vector<int>> walls;
     walls.reserve(static_cast<std::size_t>(count));
     for (int i = 0; i < count; ++i) {
-        const int a = loop[i];
-        const int b = loop[(i + 1) % count];
-        walls.push_back({a, b, top[(i + 1) % count], top[i]});
+        const int j = (i + 1) % count;
+        walls.push_back({lowOriginal[i], lowOriginal[j], highOriginal[j], highOriginal[i]});
     }
 
     std::vector<std::vector<int>> loops = allLoops();
-    loops[face] = walls.front();
-    for (std::size_t i = 1; i < walls.size(); ++i) loops.push_back(walls[i]);
-    loops.push_back(top);
+    loops[face] = lowFace;
+    for (const std::vector<int>& wall : walls) loops.push_back(wall);
+    loops.push_back(highOriginal);
 
     if (!rebuildFromLoops(loops)) return -1;
-    return originalFaces + count - 1;  // the moved face is the last one added
+    return originalFaces + count;  // the cap at the far end
 }
 
 bool Mesh::moveFaceAlongNormal(int face, double distance)

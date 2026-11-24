@@ -33,6 +33,8 @@ set(WORKBENCH_KERNEL_SOURCES
 # Document, inference and tools: no Qt, no GL. Linked into the app and tested
 # on their own.
 set(WORKBENCH_MODEL_SOURCES
+    src/units/units.h
+    src/units/units.cpp
     src/model/document.h
     src/model/document.cpp
     src/infer/infer.h
@@ -162,4 +164,15 @@ if (BUILD_TESTING)
     endif()
 
     add_test(NAME tools_test COMMAND tools_test)
+
+    # Unit parsing and formatting: pure string/number work.
+    add_executable(units_test
+        tests/units_test.cpp
+        src/units/units.h
+        src/units/units.cpp
+    )
+    target_include_directories(units_test PRIVATE src)
+    workbench_warnings(units_test)
+
+    add_test(NAME units_test COMMAND units_test)
 endif()

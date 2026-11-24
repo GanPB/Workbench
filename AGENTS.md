@@ -25,9 +25,10 @@ cmake --build build
 cd build && ctest --output-on-failure   # headless render check
 ```
 
-`ctest` runs `render_smoke`, which creates a real GL context on an offscreen surface and draws the
-grid and axes into an FBO, then asserts each axis landed on the projected pixel. It works with no
-display server. Extend it whenever you add rendering.
+`ctest` runs five checks: `render_smoke` (real GL context on an offscreen surface, draws the grid and
+axes into an FBO and samples the projected pixels), `camera_test`, `kernel_test`, `tools_test` and
+`units_test`. Everything works with no display server. Extend `render_smoke` whenever you add
+rendering.
 
 ## Rules that keep this project coherent
 
@@ -44,6 +45,10 @@ display server. Extend it whenever you add rendering.
    hand-roll mouse handling per tool.
 8. **Do not add a web stack.** No Electron, no Tauri, no QML. Qt Widgets only.
 9. Keep `src/render` a dumb consumer: it renders whatever the kernel/model gives it.
+10. **Geometry is stored in metres; the project unit only affects input and readouts.** Never print
+    a raw metre value: everything the user reads goes through `wb::formatLength(value, unit)`.
+    Typed lengths go through `wb::parseLength(text, unit, allowNegative, &metres)`. The default
+    project unit is millimetres.
 
 ## Committing — required procedure
 

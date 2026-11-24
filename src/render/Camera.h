@@ -75,11 +75,13 @@ private:
     double aspect() const;
 
     glm::dvec3 target_{0.0};
-    double distance_ = 110.0;
+    // Millimetre-scale default: the visible height starts at 1.5 m (1500 mm),
+    // which is where millimetre sketching happens. Everything is metres.
+    double distance_ = 2.4;
     double yaw_ = -0.7853981633974483;    // -45 degrees
     double pitch_ = 0.5235987755982988;   // +30 degrees
     double fovY_ = 0.6108652381980153;    // 35 degrees
-    double orthoHeight_ = 70.0;           // world units visible vertically
+    double orthoHeight_ = 1.5;            // metres visible vertically
     bool ortho_ = false;
     int width_ = 1;
     int height_ = 1;

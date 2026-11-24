@@ -207,10 +207,12 @@ int main(int argc, char** argv)
         glm::dvec3 world;
         const char* label;
     };
+    // Probe points a few hundred millimetres out, matching the millimetre-scale
+    // default view (1.5 m of ground visible vertically).
     const Probe probes[] = {
-        {Axis::X, {30.0, 0.0, 0.0}, "X axis at (30,0,0)"},
-        {Axis::Y, {0.0, 45.0, 0.0}, "Y axis at (0,45,0)"},
-        {Axis::Z, {0.0, 0.0, 8.0}, "Z axis at (0,0,8)"},
+        {Axis::X, {0.5, 0.0, 0.0}, "X axis at (500,0,0) mm"},
+        {Axis::Y, {0.0, 0.5, 0.0}, "Y axis at (0,500,0) mm"},
+        {Axis::Z, {0.0, 0.0, 0.3}, "Z axis at (0,0,300) mm"},
     };
 
     bool ok = true;
@@ -504,7 +506,7 @@ int main(int argc, char** argv)
         const bool topOnScreen = projectToPixel(viewProjection2, {2.0, 1.5, 2.0}, topX, topY);
         const bool sideOnScreen = projectToPixel(viewProjection2, {2.0, 0.0, 1.0}, sideX, sideY);
 
-        if (extruded.mesh().faceCount() != 5 || !topOnScreen || !sideOnScreen) {
+        if (extruded.mesh().faceCount() != 6 || !topOnScreen || !sideOnScreen) {
             std::printf("render_smoke: extrusion or its probes failed\n");
             ok = false;
         } else {

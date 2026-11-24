@@ -23,6 +23,11 @@ public:
     /// or -1 when the face is stitched to neighbours (see `Mesh::extrudeFace`).
     int extrudeFace(int face, double distance);
 
+    /// Eraser. A face takes its private edges with it; a loose edge is dropped
+    /// on its own.
+    bool eraseFace(int face);
+    bool eraseLooseEdge(int index);
+
     /// Draws an edge. When it lies inside a face it cuts that face in two;
     /// otherwise it stays a loose edge, and a loop that closes becomes a face.
     /// Returns true when the model changed.

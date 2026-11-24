@@ -15,7 +15,7 @@
 
 /// Which drawing tool the viewport is running. Selection arrives with its own
 /// milestone.
-enum class ToolKind { None, Line, Rectangle, PushPull };
+enum class ToolKind { None, Eraser, Line, Rectangle, Circle, Polygon, PushPull };
 
 /// The 3D viewport: owns the GL context, the camera, the document and the tool
 /// state machines, and turns mouse input into geometry.
@@ -43,6 +43,11 @@ public:
     /// Abandons the current tool action (the tool stays selected).
     void cancelTool();
 
+    /// Unit used for typed input, prompts and readouts. Geometry is always in
+    /// metres, so changing this never moves anything.
+    wb::Unit unit() const { return unit_; }
+    void setUnit(wb::Unit unit);
+
     /// Document history. Both abandon any half-finished tool action first, so
     /// no tool is left holding an index into geometry that just changed.
     bool undo();
@@ -52,12 +57,27 @@ public:
     /// active tool consumed it; `error` explains a refusal otherwise.
     bool submitMeasurement(const QString& text, QString* error);
 
+    /// Updates only the tool preview from partial typed input, so the shape
+    /// follows the numbers as they are entered. Never changes the document and
+    /// never reports an error, because half-typed values are normal.
+    bool previewMeasurement(const QString& text);
+
     QString glVersion() const { return glVersion_; }
     QString glRenderer() const { return glRenderer_; }
 
 signals:
     /// Emitted whenever the view changes, so the shell can refresh its readouts.
     void viewChanged();
+
+    /// Keystrokes typed over the canvas while a tool is active. The shell feeds
+    /// them to the measurements box, so dimensions can be typed without
+    /// clicking the box first.
+    void measurementKeyPressed(const QString& text);
+    void measurementBackspacePressed();
+    void measurementEnterPressed();
+    /// Emitted when a tool action starts over (click, cancel, undo, tool change),
+    /// so the measurements box does not carry a stale value into the next one.
+    void measurementReset();
 
     /// Emitted after the document changed and the render buffers were rebuilt.
     void documentChanged();
@@ -92,6 +112,8 @@ private:
     void rebuildModel();
     /// Re-uploads only when the highlighted face changed.
     void updateHighlight();
+    /// Abandons every tool's in-progress action without touching the document.
+    void resetToolActions();
     void emitToolStatus();
     int highlightFace() const;
 
@@ -104,7 +126,11 @@ private:
     wb::Document document_;
     wb::LineTool lineTool_;
     wb::RectangleTool rectangleTool_;
+    wb::CircleTool circleTool_;
+    wb::CircleTool polygonTool_;
+    wb::EraserTool eraserTool_;
     wb::PushPullTool pushPullTool_;
+    wb::Unit unit_ = wb::Unit::Millimeter;
     ToolKind tool_ = ToolKind::None;
     int highlightedFace_ = -1;
 

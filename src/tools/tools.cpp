@@ -5,6 +5,33 @@
 #include <cstdio>
 
 namespace wb {
+namespace {
+
+/// Ground-plane point under the cursor: inference first, so endpoints, midpoints
+/// and axis locks work, then a plain ray/ground intersection.
+SnapHit groundSnap(const InferQuery& query, const Vec3* anchor)
+{
+    InferQuery local = query;
+    local.anchor = anchor;
+    const SnapHit hit = infer(local);
+    if (hit.valid && std::abs(hit.point.z) <= kWeldTolerance) return hit;
+
+    SnapHit fallback;
+    if (!query.camera) return fallback;
+
+    const Ray ray = query.camera->rayThrough(query.screen);
+    if (std::abs(ray.dir.z) <= 1e-9) return fallback;
+
+    const double t = -ray.origin.z / ray.dir.z;
+    if (!(t > 0.0)) return fallback;
+
+    fallback.valid = true;
+    fallback.kind = SnapKind::None;
+    fallback.point = ray.origin + ray.dir * t;
+    return fallback;
+}
+
+}  // namespace
 
 // ---------------------------------------------------------------------------
 // Line
@@ -73,10 +100,38 @@ bool LineTool::applyLength(double length)
     return changed;
 }
 
-std::string LineTool::prompt() const
+bool LineTool::previewLength(double length)
 {
-    return hasAnchor_ ? "Line: click the end point, or type a length"
-                      : "Line: click the start point";
+    if (!hasAnchor_ || !(length > 0.0)) return false;
+
+    // Keep the direction the cursor established, or fall back to +X when the
+    // mouse has not moved since the anchor was placed.
+    Vec3 direction = snap_.valid ? snap_.point - anchor_ : Vec3(0.0);
+    const double magnitude = glm::length(direction);
+    if (magnitude <= kGeometryEpsilon)
+        direction = Vec3(1.0, 0.0, 0.0);
+    else
+        direction /= magnitude;
+
+    snap_.point = anchor_ + direction * length;
+    snap_.valid = true;
+    snap_.kind = SnapKind::None;
+    preview_ = {anchor_, snap_.point};
+    return true;
+}
+
+std::string LineTool::prompt(Unit unit) const
+{
+    if (!hasAnchor_) return "Line: click the start point";
+
+    std::string text = "Line: click the end point, or type a length";
+    if (snap_.valid) {
+        const double length = glm::distance(anchor_, snap_.point);
+        if (length > kGeometryEpsilon)
+            text = "Line: " + formatLength(length, unit) +
+                   " - click the end point, or type a length";
+    }
+    return text;
 }
 
 // ---------------------------------------------------------------------------
@@ -100,27 +155,8 @@ void RectangleTool::hover(const InferQuery& query)
         return;
     }
 
-    InferQuery local = query;
-    local.anchor = hasCorner_ ? &corner_ : nullptr;
-    const SnapHit hit = infer(local);
-
-    // A rectangle lives on the ground plane, so only ground-plane snaps are
-    // usable here; anything else is projected back down.
-    if (hit.valid && std::abs(hit.point.z) <= kWeldTolerance) {
-        snap_ = hit;
-    } else {
-        snap_ = SnapHit{};
-        const Ray ray = query.camera->rayThrough(query.screen);
-        if (std::abs(ray.dir.z) > 1e-9) {
-            const double t = -ray.origin.z / ray.dir.z;
-            if (t > 0.0) {
-                snap_.valid = true;
-                snap_.kind = SnapKind::None;
-                snap_.point = ray.origin + ray.dir * t;
-            }
-        }
-    }
-
+    // A rectangle lives on the ground plane, so only ground-plane snaps are used.
+    snap_ = groundSnap(query, hasCorner_ ? &corner_ : nullptr);
     cursor_ = snap_.point;
     updatePreview();
 }
@@ -155,27 +191,49 @@ bool RectangleTool::click(const InferQuery& query)
     return changed;
 }
 
-bool RectangleTool::applySize(double width, double depth)
+std::vector<Vec3> RectangleTool::corners(double width, double depth) const
 {
-    if (!hasCorner_ || width <= kWeldTolerance || depth <= kWeldTolerance) return false;
+    // Axis-aligned, towards the cursor: a typed size sets the dimensions but the
+    // quadrant still comes from where the mouse is, as in SketchUp.
+    const double sx = cursor_.x >= corner_.x ? 1.0 : -1.0;
+    const double sy = cursor_.y >= corner_.y ? 1.0 : -1.0;
+    const double ax = corner_.x + sx * width;
+    const double ay = corner_.y + sy * depth;
 
-    Vec3 direction = cursor_ - corner_;
-    direction.z = 0.0;
-    if (glm::length(direction) <= kGeometryEpsilon)
-        direction = Vec3(1.0, 0.0, 0.0);
-    else
-        direction = glm::normalize(direction);
+    const double x0 = std::min(corner_.x, ax);
+    const double x1 = std::max(corner_.x, ax);
+    const double y0 = std::min(corner_.y, ay);
+    const double y1 = std::max(corner_.y, ay);
 
-    const Vec3 side = glm::normalize(glm::cross(Vec3(0.0, 0.0, 1.0), direction));
+    // Counter-clockwise seen from above, so the face normal points up.
+    return {Vec3(x0, y0, 0.0), Vec3(x1, y0, 0.0), Vec3(x1, y1, 0.0), Vec3(x0, y1, 0.0)};
+}
 
-    const Vec3 a = corner_ + direction * width;
-    const Vec3 b = a + side * depth;
-    const Vec3 c = corner_ + side * depth;
-
-    const bool changed = document_.addFace({corner_, a, b, c});
+bool RectangleTool::place(double width, double depth)
+{
+    const bool changed = document_.addFace(corners(width, depth));
     hasCorner_ = false;
     preview_.clear();
     return changed;
+}
+
+bool RectangleTool::applySize(double width, double depth)
+{
+    if (!hasCorner_ || width <= kWeldTolerance || depth <= kWeldTolerance) return false;
+    return place(width, depth);
+}
+
+bool RectangleTool::previewSize(double width, double depth)
+{
+    if (!hasCorner_ || width <= kWeldTolerance || depth <= kWeldTolerance) return false;
+
+    const std::vector<Vec3> points = corners(width, depth);
+    preview_.clear();
+    for (std::size_t i = 0; i < points.size(); ++i) {
+        preview_.push_back(points[i]);
+        preview_.push_back(points[(i + 1) % points.size()]);
+    }
+    return true;
 }
 
 void RectangleTool::updatePreview()
@@ -183,22 +241,201 @@ void RectangleTool::updatePreview()
     preview_.clear();
     if (!hasCorner_ || !snap_.valid) return;
 
-    const double x0 = std::min(corner_.x, cursor_.x);
-    const double x1 = std::max(corner_.x, cursor_.x);
-    const double y0 = std::min(corner_.y, cursor_.y);
-    const double y1 = std::max(corner_.y, cursor_.y);
-
-    const Vec3 a(x0, y0, 0.0);
-    const Vec3 b(x1, y0, 0.0);
-    const Vec3 c(x1, y1, 0.0);
-    const Vec3 d(x0, y1, 0.0);
-    preview_ = {a, b, b, c, c, d, d, a};
+    const std::vector<Vec3> points = corners(width(), depth());
+    for (std::size_t i = 0; i < points.size(); ++i) {
+        preview_.push_back(points[i]);
+        preview_.push_back(points[(i + 1) % points.size()]);
+    }
 }
 
-std::string RectangleTool::prompt() const
+std::string RectangleTool::prompt(Unit unit) const
 {
-    return hasCorner_ ? "Rectangle: click the opposite corner, or type width,depth"
-                      : "Rectangle: click the first corner";
+    if (!hasCorner_) return "Rectangle: click the first corner";
+    if (!snap_.valid) return "Rectangle: click the opposite corner, or type width,depth";
+
+    return "Rectangle: " + formatLength(width(), unit) + " x " + formatLength(depth(), unit) +
+           " - click the opposite corner, or type width,depth";
+}
+
+// ---------------------------------------------------------------------------
+// Eraser
+// ---------------------------------------------------------------------------
+
+void EraserTool::activate()
+{
+    hoveredFace_ = -1;
+    hoveredEdge_ = -1;
+}
+
+void EraserTool::cancel() { activate(); }
+
+void EraserTool::findTarget(const InferQuery& query)
+{
+    hoveredFace_ = -1;
+    hoveredEdge_ = -1;
+    if (!query.camera || !query.mesh) return;
+
+    hoveredFace_ = pickFace(*query.mesh, *query.camera, query.screen);
+    if (hoveredFace_ >= 0) return;
+
+    // No face under the cursor: the first drawn line within snapping distance.
+    const double tolerance = 8.0;
+    double best = tolerance;
+    for (std::size_t i = 0; i < document_.looseEdges().size(); ++i) {
+        const Segment& segment = document_.looseEdges()[i];
+        glm::dvec2 a;
+        glm::dvec2 b;
+        if (!query.camera->project(segment.a, a) || !query.camera->project(segment.b, b))
+            continue;
+
+        const glm::dvec2 ab = b - a;
+        const double lengthSquared = glm::dot(ab, ab);
+        double t = lengthSquared > 1e-12
+                       ? glm::dot(query.screen - a, ab) / lengthSquared
+                       : 0.0;
+        t = std::clamp(t, 0.0, 1.0);
+        const double distance = glm::distance(a + ab * t, query.screen);
+        if (distance <= best) {
+            best = distance;
+            hoveredEdge_ = static_cast<int>(i);
+        }
+    }
+}
+
+void EraserTool::hover(const InferQuery& query) { findTarget(query); }
+
+bool EraserTool::click(const InferQuery& query)
+{
+    findTarget(query);
+
+    if (hoveredFace_ >= 0) {
+        const bool changed = document_.eraseFace(hoveredFace_);
+        activate();
+        return changed;
+    }
+    if (hoveredEdge_ >= 0) {
+        const bool changed = document_.eraseLooseEdge(hoveredEdge_);
+        activate();
+        return changed;
+    }
+    return false;
+}
+
+std::string EraserTool::prompt(Unit) const
+{
+    return "Eraser: click a face or a drawn line to remove it";
+}
+
+// ---------------------------------------------------------------------------
+// Circle / polygon
+// ---------------------------------------------------------------------------
+
+namespace {
+constexpr double kTwoPi = 6.283185307179586476925286766559;
+}  // namespace
+
+void CircleTool::activate()
+{
+    hasCentre_ = false;
+    radius_ = 0.0;
+    snap_ = SnapHit{};
+    preview_.clear();
+}
+
+void CircleTool::cancel() { activate(); }
+
+void CircleTool::hover(const InferQuery& query)
+{
+    preview_.clear();
+    if (!query.camera) {
+        snap_ = SnapHit{};
+        return;
+    }
+
+    snap_ = groundSnap(query, hasCentre_ ? &centre_ : nullptr);
+    if (hasCentre_ && snap_.valid) {
+        Vec3 delta = snap_.point - centre_;
+        delta.z = 0.0;
+        radius_ = glm::length(delta);
+    }
+
+    updatePreview();
+}
+
+bool CircleTool::click(const InferQuery& query)
+{
+    hover(query);
+    if (!snap_.valid) return false;
+
+    if (!hasCentre_) {
+        centre_ = snap_.point;
+        hasCentre_ = true;
+        hover(query);
+        return false;
+    }
+
+    return commit(radius_);
+}
+
+bool CircleTool::applyRadius(double radius)
+{
+    if (!hasCentre_) return false;
+    return commit(radius);
+}
+
+bool CircleTool::previewRadius(double radius)
+{
+    if (!hasCentre_ || radius <= kWeldTolerance) return false;
+    radius_ = radius;
+    updatePreview();
+    return true;
+}
+
+bool CircleTool::commit(double radius)
+{
+    if (!hasCentre_ || radius <= kWeldTolerance) return false;
+
+    std::vector<Vec3> points;
+    points.reserve(static_cast<std::size_t>(segments_));
+    for (int i = 0; i < segments_; ++i) {
+        const double angle = kTwoPi * static_cast<double>(i) / static_cast<double>(segments_);
+        points.emplace_back(centre_.x + radius * std::cos(angle),
+                            centre_.y + radius * std::sin(angle), 0.0);
+    }
+
+    const bool changed = document_.addFace(points);
+    hasCentre_ = false;
+    preview_.clear();
+    return changed;
+}
+
+void CircleTool::updatePreview()
+{
+    preview_.clear();
+    if (!hasCentre_ || radius_ <= kWeldTolerance) return;
+
+    const auto pointAt = [this](int index) {
+        const double angle = kTwoPi * static_cast<double>(index) / static_cast<double>(segments_);
+        return Vec3(centre_.x + radius_ * std::cos(angle),
+                    centre_.y + radius_ * std::sin(angle), 0.0);
+    };
+
+    for (int i = 0; i < segments_; ++i) {
+        preview_.push_back(pointAt(i));
+        preview_.push_back(pointAt((i + 1) % segments_));
+    }
+
+    // The radius line, as SketchUp shows while you drag.
+    preview_.push_back(centre_);
+    preview_.push_back(pointAt(0));
+}
+
+std::string CircleTool::prompt(Unit unit) const
+{
+    const std::string name(label_);
+    if (!hasCentre_) return name + ": click the centre";
+    return name + ": radius " + formatLength(radius_, unit) +
+           " - click a point on the edge, or type a radius";
 }
 
 // ---------------------------------------------------------------------------
@@ -313,14 +550,21 @@ bool PushPullTool::applyDistance(double distance)
     return changed;
 }
 
-std::string PushPullTool::prompt() const
+bool PushPullTool::previewDistance(double distance)
+{
+    if (activeFace_ < 0 || std::abs(distance) <= kWeldTolerance) return false;
+
+    offset_ = distance;
+    updatePreview();
+    return true;
+}
+
+std::string PushPullTool::prompt(Unit unit) const
 {
     if (activeFace_ < 0) return "Push/Pull: click a face to move it";
 
-    char buffer[96];
-    std::snprintf(buffer, sizeof(buffer), "Push/Pull: %.3f m - click to finish, or type a distance",
-                  offset_);
-    return buffer;
+    return "Push/Pull: " + formatLength(offset_, unit) +
+           " - click to finish, or type a distance";
 }
 
 }  // namespace wb

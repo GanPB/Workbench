@@ -203,40 +203,62 @@ void testExtrusion()
 
     const int top = mesh.extrudeFace(quad, 2.0);
     check(top >= 0, "a standalone face can be extruded");
-    check(mesh.faceCount() == 5, "four walls and the moved face, got " + topology(mesh));
+    check(mesh.faceCount() == 6, "two caps and four walls, got " + topology(mesh));
     check(mesh.vertexCount() == 8, "eight corners, got " + topology(mesh));
     check(mesh.edgeCount() == 12, "twelve edges, got " + topology(mesh));
     checkValid(mesh, "after extruding");
 
     if (top >= 0) {
-        check(near(mesh.faceCenter(top).z, 2.0), "the face moved 2 m up");
-        check(mesh.faceNormal(top).z > 0.99, "the moved face keeps its normal");
-        check(near(areaOf(wb::triangulate(mesh)), 9.0, 1e-6),
-              "surface area is top 1 + walls 8");
+        check(near(mesh.faceCenter(top).z, 2.0), "the new cap is 2 m up");
+        check(mesh.faceNormal(top).z > 0.99, "the new cap points up");
+        check(near(areaOf(wb::triangulate(mesh)), 10.0, 1e-6),
+              "surface area is both caps plus the walls, got " +
+                  std::to_string(areaOf(wb::triangulate(mesh))));
+        check(near(volumeOf(wb::triangulate(mesh)), 2.0, 1e-6),
+              "a pulled rectangle is a closed solid of volume 2");
     }
 
-    // Every wall must be outward-facing for a consistent surface.
+    // The base must stay, facing down: that is what was missing before.
+    int bottom = -1;
+    for (int face = 0; face < mesh.faceCount(); ++face) {
+        if (mesh.faceNormal(face).z < -0.99) bottom = face;
+    }
+    check(bottom >= 0, "the original face remains as the base");
+
+    // Every face must be outward-facing for a closed solid.
     for (int face = 0; face < mesh.faceCount(); ++face) {
         const wb::Vec3 centre = mesh.faceCenter(face);
-        if (face == top) continue;
         const wb::Vec3 outOfBox = centre - wb::Vec3(0.5, 0.5, 1.0);
         check(glm::dot(mesh.faceNormal(face), outOfBox) > 0.0,
-              "wall " + std::to_string(face) + " faces outward");
+              "face " + std::to_string(face) + " faces outward");
     }
 
-    // A wall of this open box has two boundary edges and two stitched ones:
-    // walls would put a third face on the stitched edges, so it is refused.
+    // Pushing a wall: it has two stitched edges and two free ones, but it is
+    // part of the surface, so it slides and the faces around it stretch instead
+    // of a second shell being built.
     int wall = -1;
     for (int face = 0; face < mesh.faceCount(); ++face) {
-        if (face != top) {
-            wall = face;
-            break;
+        if (face == top) continue;
+        if (mesh.faceNormal(face).y < -0.99) wall = face;
+    }
+    check(wall >= 0, "the open box has a front wall");
+
+    const int facesBefore = mesh.faceCount();
+    check(wall >= 0 && mesh.extrudeFace(wall, 1.0) >= 0, "a wall of the open box can be pushed");
+    check(mesh.faceCount() == facesBefore, "pushing a wall adds no faces, got " + topology(mesh));
+    check(near(mesh.faceCenter(wall).y, -1.0), "the wall slid 1 m outward");
+    checkValid(mesh, "after pushing a wall");
+
+    // Every remaining face must still be planar for the move to be coherent.
+    for (int face = 0; face < mesh.faceCount(); ++face) {
+        const wb::Vec3 normal = mesh.faceNormal(face);
+        const std::vector<int> loop = mesh.faceLoop(face);
+        const wb::Vec3 origin = mesh.vertices()[loop.front()].position;
+        for (int index : loop) {
+            check(near(glm::dot(mesh.vertices()[index].position - origin, normal), 0.0, 1e-6),
+                  "face " + std::to_string(face) + " stayed planar");
         }
     }
-    const std::string before = topology(mesh);
-    check(wall >= 0 && mesh.extrudeFace(wall, 1.0) < 0, "a mixed-boundary face is refused");
-    check(topology(mesh) == before, "the refusal changes nothing");
-    checkValid(mesh, "after a refused extrusion");
 }
 
 void testPushingAStitchedFace()

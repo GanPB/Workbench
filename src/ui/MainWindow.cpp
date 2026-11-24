@@ -2,6 +2,7 @@
 
 #include <QAction>
 #include <QActionGroup>
+#include <QComboBox>
 #include <QDebug>
 #include <QHBoxLayout>
 #include <QKeySequence>
@@ -17,6 +18,7 @@
 #include <QWidget>
 
 #include "render/Viewport.h"
+#include "units/units.h"
 
 namespace {
 
@@ -31,11 +33,11 @@ struct ToolEntry {
 
 const ToolEntry kTools[] = {
     {"Select", "the selection milestone", false, ToolKind::None},
-    {"Eraser", "M4", false, ToolKind::None},
+    {"Eraser", "", true, ToolKind::Eraser},
     {"Line", "", true, ToolKind::Line},
     {"Rectangle", "", true, ToolKind::Rectangle},
-    {"Circle", "pushing the circle tool", false, ToolKind::None},
-    {"Polygon", "pushing the polygon tool", false, ToolKind::None},
+    {"Circle", "", true, ToolKind::Circle},
+    {"Polygon", "", true, ToolKind::Polygon},
     {"Push/Pull", "", true, ToolKind::PushPull},
     {"Move", "M5", false, ToolKind::None},
     {"Rotate", "M5", false, ToolKind::None},
@@ -67,6 +69,20 @@ MainWindow::MainWindow(QWidget* parent)
     connect(viewport_, &Viewport::documentChanged, this, &MainWindow::refreshStatus);
     connect(viewport_, &Viewport::toolStatusChanged, this,
             [this](const QString& status) { statusBar()->showMessage(status); });
+
+    // SketchUp's value control box: typing over the canvas goes into the
+    // measurements box without clicking it first.
+    connect(viewport_, &Viewport::measurementKeyPressed, this,
+            &MainWindow::onMeasurementTyped);
+    connect(viewport_, &Viewport::measurementBackspacePressed, this,
+            &MainWindow::onMeasurementBackspace);
+    connect(viewport_, &Viewport::measurementEnterPressed, this,
+            &MainWindow::onMeasurementsEntered);
+
+    // Every new tool action starts with an empty box.
+    connect(viewport_, &Viewport::measurementReset, this, [this] {
+        if (measurements_) measurements_->clear();
+    });
 
     // Deferred: a modal dialog must not open from inside initializeGL.
     connect(viewport_, &Viewport::initializationFailed, this, [this](const QString& reason) {
@@ -181,6 +197,12 @@ void MainWindow::createToolBar()
             } else if (kind == ToolKind::Rectangle) {
                 rectangleAct_ = action;
                 action->setShortcut(QKeySequence(Qt::Key_R));
+            } else if (kind == ToolKind::Eraser) {
+                action->setShortcut(QKeySequence(Qt::Key_E));
+            } else if (kind == ToolKind::Circle) {
+                action->setShortcut(QKeySequence(Qt::Key_C));
+            } else if (kind == ToolKind::Polygon) {
+                action->setShortcut(QKeySequence(Qt::Key_G));
             } else if (kind == ToolKind::PushPull) {
                 pushPullAct_ = action;
                 action->setShortcut(QKeySequence(Qt::Key_P));
@@ -197,6 +219,7 @@ void MainWindow::createToolBar()
 
 void MainWindow::activateTool(ToolKind tool)
 {
+    measurements_->clear();
     viewport_->setTool(tool);
     viewport_->setFocus();
 }
@@ -208,17 +231,32 @@ void MainWindow::createBottomBar()
     layout->setContentsMargins(8, 4, 8, 4);
     layout->setSpacing(6);
 
+    auto* unitsLabel = new QLabel(tr("Units:"), bar);
+
+    units_ = new QComboBox(bar);
+    units_->addItem(tr("Millimeters"), static_cast<int>(wb::Unit::Millimeter));
+    units_->addItem(tr("Meters"), static_cast<int>(wb::Unit::Meter));
+    units_->addItem(tr("Inches"), static_cast<int>(wb::Unit::Inch));
+    units_->setCurrentIndex(0);
+    units_->setToolTip(tr("Unit for typed lengths and readouts. Geometry is unchanged."));
+    connect(units_, &QComboBox::currentIndexChanged, this, &MainWindow::onUnitsChanged);
+
     auto* label = new QLabel(tr("Measurements:"), bar);
 
     measurements_ = new QLineEdit(bar);
     measurements_->setFixedWidth(170);
     measurements_->setAlignment(Qt::AlignRight);
-    measurements_->setPlaceholderText(tr("—"));
-    measurements_->setToolTip(tr("Exact dimensions. Consumed by the drawing tools in M3."));
+    measurements_->setPlaceholderText(tr("type 20,20"));
+    measurements_->setToolTip(tr("Exact dimensions in millimeters, for example 20,20. You can "
+                                 "type while drawing — no need to click here."));
     connect(measurements_, &QLineEdit::returnPressed, this,
             &MainWindow::onMeasurementsEntered);
+    connect(measurements_, &QLineEdit::textChanged, this,
+            &MainWindow::onMeasurementsEdited);
 
     layout->addStretch(1);
+    layout->addWidget(unitsLabel);
+    layout->addWidget(units_);
     layout->addWidget(label);
     layout->addWidget(measurements_);
 
@@ -254,11 +292,55 @@ void MainWindow::zoomExtents()
     refreshStatus();
 }
 
+void MainWindow::onUnitsChanged(int index)
+{
+    if (!units_ || !viewport_) return;
+
+    const auto unit = static_cast<wb::Unit>(units_->itemData(index).toInt());
+    viewport_->setUnit(unit);
+    measurements_->setToolTip(tr("Exact dimensions in %1. Enter applies them to the "
+                                 "active tool.")
+                                  .arg(QString::fromLatin1(wb::unitName(unit)).toLower()));
+    refreshStatus();
+    // Hand focus back so typing a dimension keeps working after a unit change.
+    viewport_->setFocus();
+}
+
+void MainWindow::onMeasurementTyped(const QString& text)
+{
+    measurements_->setText(measurements_->text() + text);
+    measurements_->setFocus();
+    measurements_->setCursorPosition(measurements_->text().size());
+}
+
+void MainWindow::onMeasurementBackspace()
+{
+    QString text = measurements_->text();
+    if (text.isEmpty()) return;
+
+    text.chop(1);
+    measurements_->setText(text);
+    measurements_->setFocus();
+    measurements_->setCursorPosition(text.size());
+}
+
+void MainWindow::onMeasurementsEdited(const QString& text)
+{
+    // Live feedback: the shape follows the numbers before Enter is pressed.
+    viewport_->previewMeasurement(text);
+}
+
 void MainWindow::onMeasurementsEntered()
 {
+    if (measurements_->text().trimmed().isEmpty()) {
+        viewport_->setFocus();
+        return;
+    }
+
     QString error;
     if (viewport_->submitMeasurement(measurements_->text(), &error)) {
         measurements_->clear();
+        viewport_->setFocus();
         return;
     }
 
@@ -273,7 +355,8 @@ void MainWindow::refreshStatus()
     const int faces = viewport_->document().mesh().faceCount();
     modeLabel_->setText(tr("%1  ·  distance %2  ·  %n face(s)", nullptr, faces)
                             .arg(mode)
-                            .arg(camera.distance(), 0, 'f', 1));
+                            .arg(QString::fromStdString(
+                                wb::formatLength(camera.distance(), viewport_->unit()))));
 
     if (undoAct_) undoAct_->setEnabled(viewport_->document().canUndo());
     if (redoAct_) redoAct_->setEnabled(viewport_->document().canRedo());

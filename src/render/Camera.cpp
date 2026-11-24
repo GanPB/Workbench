@@ -89,8 +89,8 @@ void Camera::setDistance(double distance)
 void Camera::reset()
 {
     target_ = glm::dvec3(0.0);
-    distance_ = 110.0;
-    orthoHeight_ = 70.0;
+    distance_ = 2.4;   // 1.5 m of ground visible vertically, the mm-scale default
+    orthoHeight_ = 1.5;
     yaw_ = -0.7853981633974483;
     pitch_ = 0.5235987755982988;
 }

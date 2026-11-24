@@ -4,8 +4,6 @@
 #include <QKeyEvent>
 #include <QMouseEvent>
 #include <QOpenGLContext>
-#include <QRegularExpression>
-#include <QStringList>
 #include <QWheelEvent>
 
 #include <algorithm>
@@ -51,38 +49,15 @@ void appendLine(std::vector<float>& data, const wb::Vec3& a, const wb::Vec3& b,
     }
 }
 
-/// Waits for `commit` and returns the parsed value, or -1 when the text is not
-/// a positive number. Plain numbers are metres; m, cm and mm suffixes are
-/// accepted because typing "250cm" is what people expect.
-double parseLength(const QString& text, bool* ok, bool allowNegative = false)
-{
-    QString trimmed = text.trimmed().toLower();
-    double scale = 1.0;
-
-    if (trimmed.endsWith(QLatin1String("mm"))) {
-        scale = 0.001;
-        trimmed.chop(2);
-    } else if (trimmed.endsWith(QLatin1String("cm"))) {
-        scale = 0.01;
-        trimmed.chop(2);
-    } else if (trimmed.endsWith(QLatin1String("m"))) {
-        scale = 1.0;
-        trimmed.chop(1);
-    }
-
-    bool numeric = false;
-    const double value = trimmed.trimmed().toDouble(&numeric);
-    const bool usable = allowNegative ? (value != 0.0) : (value > 0.0);
-    *ok = numeric && std::isfinite(value) && usable;
-    return value * scale;
-}
-
 }  // namespace
 
 Viewport::Viewport(QWidget* parent)
     : QOpenGLWidget(parent),
       lineTool_(document_),
       rectangleTool_(document_),
+      circleTool_(document_, 24, "Circle"),
+      polygonTool_(document_, 6, "Polygon"),
+      eraserTool_(document_),
       pushPullTool_(document_)
 {
     // Repaint the whole widget every frame: no partial-update bookkeeping
@@ -216,6 +191,8 @@ const wb::SnapHit& Viewport::activeSnap() const
     static const wb::SnapHit kNone;
     if (tool_ == ToolKind::Line) return lineTool_.snap();
     if (tool_ == ToolKind::Rectangle) return rectangleTool_.snap();
+    if (tool_ == ToolKind::Circle) return circleTool_.snap();
+    if (tool_ == ToolKind::Polygon) return polygonTool_.snap();
     return kNone;  // push/pull has no snap marker
 }
 
@@ -224,13 +201,28 @@ const std::vector<wb::Vec3>& Viewport::activePreview() const
     static const std::vector<wb::Vec3> kNone;
     if (tool_ == ToolKind::Line) return lineTool_.previewLines();
     if (tool_ == ToolKind::Rectangle) return rectangleTool_.previewLines();
+    if (tool_ == ToolKind::Circle) return circleTool_.previewLines();
+    if (tool_ == ToolKind::Polygon) return polygonTool_.previewLines();
     if (tool_ == ToolKind::PushPull) return pushPullTool_.previewLines();
     return kNone;
 }
 
+void Viewport::resetToolActions()
+{
+    emit measurementReset();
+    lineTool_.activate();
+    rectangleTool_.activate();
+    circleTool_.activate();
+    polygonTool_.activate();
+    eraserTool_.activate();
+    pushPullTool_.activate();
+}
+
 int Viewport::highlightFace() const
 {
-    return tool_ == ToolKind::PushPull ? pushPullTool_.highlightFace() : -1;
+    if (tool_ == ToolKind::PushPull) return pushPullTool_.highlightFace();
+    if (tool_ == ToolKind::Eraser) return eraserTool_.highlightFace();
+    return -1;
 }
 
 void Viewport::updateHighlight()
@@ -243,9 +235,7 @@ void Viewport::updateHighlight()
 
 void Viewport::setTool(ToolKind tool)
 {
-    lineTool_.activate();
-    rectangleTool_.activate();
-    pushPullTool_.activate();
+    resetToolActions();
     tool_ = tool;
     highlightedFace_ = -1;
     setCursor(tool_ == ToolKind::None ? Qt::ArrowCursor : Qt::CrossCursor);
@@ -255,11 +245,19 @@ void Viewport::setTool(ToolKind tool)
     update();
 }
 
+void Viewport::setUnit(wb::Unit unit)
+{
+    if (unit == unit_) return;
+
+    unit_ = unit;
+    emitToolStatus();
+    emit viewChanged();
+    update();
+}
+
 void Viewport::cancelTool()
 {
-    lineTool_.cancel();
-    rectangleTool_.cancel();
-    pushPullTool_.cancel();
+    resetToolActions();
     updateHighlight();
     updateOverlay();
     emitToolStatus();
@@ -270,9 +268,7 @@ bool Viewport::undo()
 {
     if (!document_.undo()) return false;
 
-    lineTool_.activate();
-    rectangleTool_.activate();
-    pushPullTool_.activate();
+    resetToolActions();
     highlightedFace_ = -1;
 
     rebuildModel();
@@ -285,9 +281,7 @@ bool Viewport::redo()
 {
     if (!document_.redo()) return false;
 
-    lineTool_.activate();
-    rectangleTool_.activate();
-    pushPullTool_.activate();
+    resetToolActions();
     highlightedFace_ = -1;
 
     rebuildModel();
@@ -317,12 +311,15 @@ void Viewport::hoverTool(const QPointF& position)
     if (tool_ == ToolKind::None) return;
 
     const wb::InferQuery query = inferQueryAt(position);
-    if (tool_ == ToolKind::Line)
-        lineTool_.hover(query);
-    else if (tool_ == ToolKind::Rectangle)
-        rectangleTool_.hover(query);
-    else
-        pushPullTool_.hover(query);
+    switch (tool_) {
+        case ToolKind::Line: lineTool_.hover(query); break;
+        case ToolKind::Rectangle: rectangleTool_.hover(query); break;
+        case ToolKind::Circle: circleTool_.hover(query); break;
+        case ToolKind::Polygon: polygonTool_.hover(query); break;
+        case ToolKind::Eraser: eraserTool_.hover(query); break;
+        case ToolKind::PushPull: pushPullTool_.hover(query); break;
+        case ToolKind::None: break;
+    }
 
     updateHighlight();
     updateOverlay();
@@ -373,9 +370,16 @@ void Viewport::emitToolStatus()
         return;
     }
 
-    const std::string prompt = tool_ == ToolKind::Line       ? lineTool_.prompt()
-                               : tool_ == ToolKind::Rectangle ? rectangleTool_.prompt()
-                                                             : pushPullTool_.prompt();
+    std::string prompt;
+    switch (tool_) {
+        case ToolKind::Line: prompt = lineTool_.prompt(unit_); break;
+        case ToolKind::Rectangle: prompt = rectangleTool_.prompt(unit_); break;
+        case ToolKind::Circle: prompt = circleTool_.prompt(unit_); break;
+        case ToolKind::Polygon: prompt = polygonTool_.prompt(unit_); break;
+        case ToolKind::Eraser: prompt = eraserTool_.prompt(unit_); break;
+        case ToolKind::PushPull: prompt = pushPullTool_.prompt(unit_); break;
+        case ToolKind::None: break;
+    }
     QString status = QString::fromStdString(prompt);
 
     const wb::SnapHit& snap = activeSnap();
@@ -384,6 +388,52 @@ void Viewport::emitToolStatus()
         status += tr(" (inferred)");
     }
     emit toolStatusChanged(status);
+}
+
+bool Viewport::previewMeasurement(const QString& text)
+{
+    if (tool_ == ToolKind::None) return false;
+
+    std::vector<double> values;
+    for (const std::string& part : wb::splitMeasurement(text.toStdString())) {
+        double value = 0.0;
+        if (!wb::parseLength(part, unit_, tool_ == ToolKind::PushPull, &value)) return false;
+        values.push_back(value);
+    }
+    if (values.empty()) return false;
+
+    bool previewed = false;
+    switch (tool_) {
+        case ToolKind::Line:
+            previewed = values.size() == 1 && lineTool_.previewLength(values.front());
+            break;
+        case ToolKind::Rectangle: {
+            if (values.size() > 2) return false;
+            // One number is a square; two are width then depth.
+            const double depth = values.size() == 2 ? values[1] : values.front();
+            previewed = rectangleTool_.previewSize(values.front(), depth);
+            break;
+        }
+        case ToolKind::Circle:
+            previewed = values.size() == 1 && circleTool_.previewRadius(values.front());
+            break;
+        case ToolKind::Polygon:
+            previewed = values.size() == 1 && polygonTool_.previewRadius(values.front());
+            break;
+        case ToolKind::PushPull:
+            previewed = values.size() == 1 && pushPullTool_.previewDistance(values.front());
+            break;
+        case ToolKind::Eraser:
+        case ToolKind::None:
+            return false;
+    }
+
+    if (!previewed) return false;
+
+    updateOverlay();
+    emitToolStatus();
+    update();
+    return true;
 }
 
 bool Viewport::submitMeasurement(const QString& text, QString* error)
@@ -395,16 +445,18 @@ bool Viewport::submitMeasurement(const QString& text, QString* error)
 
     if (tool_ == ToolKind::None) return fail(tr("No drawing tool is active."));
 
-    const QStringList parts =
-        text.split(QRegularExpression(QStringLiteral("[\\s,;xX]+")), Qt::SkipEmptyParts);
-    if (parts.isEmpty()) return fail(tr("Type a number first."));
+    // Split and parse in the project unit: "20,20" means two dimensions.
+    const std::vector<std::string> parts = wb::splitMeasurement(text.toStdString());
+    if (parts.empty()) return fail(tr("Type a number first."));
 
     const bool signedInput = tool_ == ToolKind::PushPull;
     std::vector<double> values;
-    for (const QString& part : parts) {
-        bool ok = false;
-        const double value = parseLength(part, &ok, signedInput);
-        if (!ok) return fail(tr("\"%1\" is not a usable length.").arg(part));
+    for (const std::string& part : parts) {
+        double value = 0.0;
+        if (!wb::parseLength(part, unit_, signedInput, &value))
+            return fail(tr("\"%1\" is not a usable length in %2.")
+                            .arg(QString::fromStdString(part),
+                                 QString::fromLatin1(wb::unitName(unit_)).toLower()));
         values.push_back(value);
     }
 
@@ -414,9 +466,20 @@ bool Viewport::submitMeasurement(const QString& text, QString* error)
         if (!lineTool_.hasAnchor()) return fail(tr("Click a start point first."));
         changed = lineTool_.applyLength(values.front());
     } else if (tool_ == ToolKind::Rectangle) {
-        if (values.size() != 2) return fail(tr("Type width,depth — for example 2.5,1.2"));
+        if (values.empty() || values.size() > 2)
+            return fail(tr("Type width,depth — for example 20,30 in %1, or one length "
+                           "for a square")
+                            .arg(QString::fromLatin1(wb::unitSuffix(unit_))));
         if (!rectangleTool_.hasCorner()) return fail(tr("Click the first corner first."));
-        changed = rectangleTool_.applySize(values[0], values[1]);
+        const double depth = values.size() == 2 ? values[1] : values.front();
+        changed = rectangleTool_.applySize(values[0], depth);
+    } else if (tool_ == ToolKind::Circle || tool_ == ToolKind::Polygon) {
+        if (values.size() != 1) return fail(tr("Type a single radius."));
+        wb::CircleTool& shape = tool_ == ToolKind::Circle ? circleTool_ : polygonTool_;
+        if (!shape.hasCentre()) return fail(tr("Click the centre first."));
+        changed = shape.applyRadius(values.front());
+    } else if (tool_ == ToolKind::Eraser) {
+        return fail(tr("The eraser takes no input — just click."));
     } else {
         if (values.size() != 1)
             return fail(tr("Push/Pull takes a single distance — negative pushes in."));
@@ -449,10 +512,18 @@ void Viewport::mousePressEvent(QMouseEvent* event)
     }
 
     if (event->button() == Qt::LeftButton && tool_ != ToolKind::None) {
-        const wb::InferQuery query = inferQueryAt(event->position());        const bool changed = tool_ == ToolKind::Line        ? lineTool_.click(query)
-                             : tool_ == ToolKind::Rectangle ? rectangleTool_.click(query)
-                                                            : pushPullTool_.click(query);
+        const wb::InferQuery query = inferQueryAt(event->position());        bool changed = false;
+        switch (tool_) {
+            case ToolKind::Line: changed = lineTool_.click(query); break;
+            case ToolKind::Rectangle: changed = rectangleTool_.click(query); break;
+            case ToolKind::Circle: changed = circleTool_.click(query); break;
+            case ToolKind::Polygon: changed = polygonTool_.click(query); break;
+            case ToolKind::Eraser: changed = eraserTool_.click(query); break;
+            case ToolKind::PushPull: changed = pushPullTool_.click(query); break;
+            case ToolKind::None: break;
+        }
         if (changed) rebuildModel();
+        emit measurementReset();
         updateHighlight();
         updateOverlay();
         emitToolStatus();
@@ -529,5 +600,32 @@ void Viewport::keyPressEvent(QKeyEvent* event)
         event->accept();
         return;
     }
+
+    // While a tool is running, anything typed over the canvas belongs to the
+    // measurements box: that is how SketchUp's value control box behaves.
+    if (tool_ != ToolKind::None) {
+        const Qt::KeyboardModifiers modifiers = event->modifiers();
+        const bool plain = !(modifiers & (Qt::ControlModifier | Qt::AltModifier |
+                                          Qt::MetaModifier));
+
+        if (plain && (event->key() == Qt::Key_Backspace)) {
+            emit measurementBackspacePressed();
+            event->accept();
+            return;
+        }
+        if (plain && (event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter)) {
+            emit measurementEnterPressed();
+            event->accept();
+            return;
+        }
+
+        const QString text = event->text();
+        if (plain && !text.trimmed().isEmpty() && text.at(0).isPrint()) {
+            emit measurementKeyPressed(text);
+            event->accept();
+            return;
+        }
+    }
+
     QOpenGLWidget::keyPressEvent(event);
 }

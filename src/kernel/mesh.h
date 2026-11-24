@@ -71,20 +71,24 @@ public:
     /// (the mesh is untouched).
     bool splitFace(int face, int vertexA, int vertexB);
 
+    /// Removes a face. Edges that belonged only to it disappear with it; edges it
+    /// shared with neighbours stay, so the surface is left open.
+    bool removeFace(int face);
+
     /// Push/pull: moves `face` along its normal by `distance` (negative pushes
     /// in). Two cases, because they are different operations:
     ///
-    /// - no stitched edges: the loop is offset, a wall is built on every boundary
-    ///   edge, and the moved face is appended. The face keeps its normal, so the
-    ///   result is a consistently oriented open surface (a moved face plus walls).
-    /// - every edge stitched: the face's vertices move, so the neighbouring faces
-    ///   stretch with it — pushing the top of a box makes the box taller. If that
-    ///   would leave a neighbour non-planar (a split face, for example), the move
-    ///   is refused and nothing changes.
+    /// - no stitched edges: the face stays in place as the low cap, a wall is
+    ///   built on every boundary edge, and a new cap is added at the offset. A
+    ///   rectangle pulled off the ground therefore becomes a closed box, not an
+    ///   open shell.
+    /// - any edge stitched to a neighbour: the face is part of a surface, so its
+    ///   vertices move and the neighbours stretch with it — pushing the top of a
+    ///   box makes it taller, pushing a wall slides that wall and stretches the
+    ///   faces around it. If that would leave any face non-planar (half of a split
+    ///   face, for example), the move is refused and nothing changes.
     ///
-    /// A face with a *mix* of stitched and boundary edges (the wall of an open
-    /// box) is refused: the stitched sides need their neighbours rebuilt, which
-    /// is a separate algorithm. Returns the moved face index, or -1.
+    /// Returns the moved face index, or -1.
     int extrudeFace(int face, double distance);
 
     void clear();

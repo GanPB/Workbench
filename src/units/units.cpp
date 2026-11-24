@@ -1,0 +1,189 @@
+#include "units.h"
+
+#include <cctype>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+
+namespace wb {
+namespace {
+
+std::string trimmed(const std::string& text)
+{
+    std::size_t begin = 0;
+    std::size_t end = text.size();
+    while (begin < end && std::isspace(static_cast<unsigned char>(text[begin]))) ++begin;
+    while (end > begin && std::isspace(static_cast<unsigned char>(text[end - 1]))) --end;
+    return text.substr(begin, end - begin);
+}
+
+std::string lowered(std::string text)
+{
+    for (char& c : text) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return text;
+}
+
+bool endsWith(const std::string& text, const char* suffix)
+{
+    const std::string tail(suffix);
+    if (text.size() < tail.size()) return false;
+    return text.compare(text.size() - tail.size(), tail.size(), tail) == 0;
+}
+
+/// Decimals needed for a readable number in this unit: millimetres get one
+/// (0.1 mm), metres and inches get three.
+int decimalsFor(Unit unit)
+{
+    return unit == Unit::Millimeter ? 1 : 3;
+}
+
+/// Splits a typed length into its number and its explicit scale. A bare number
+/// has no scale and is read in `current`.
+bool splitUnit(const std::string& text, Unit current, double* numeric, double* scale)
+{
+    std::string body = lowered(trimmed(text));
+    if (body.empty()) return false;
+
+    *scale = unitInMeters(current);
+    // Longest suffixes first: "mm" must win over "m", and "in" over "n".
+    struct Suffix {
+        const char* text;
+        double meters;
+    };
+    const Suffix suffixes[] = {
+        {"mm", kMetersPerMillimeter},
+        {"cm", kMetersPerCentimeter},
+        {"in", kMetersPerInch},
+        {"ft", kMetersPerFoot},
+        {"\"", kMetersPerInch},
+        {"'", kMetersPerFoot},
+        {"m", kMetersPerMeter},
+    };
+
+    for (const Suffix& suffix : suffixes) {
+        if (!endsWith(body, suffix.text)) continue;
+        body = trimmed(body.substr(0, body.size() - std::string(suffix.text).size()));
+        if (body.empty()) return false;
+        *scale = suffix.meters;
+        break;
+    }
+
+    char* end = nullptr;
+    const double value = std::strtod(body.c_str(), &end);
+    if (end == body.c_str()) return false;
+    while (*end != '\0' && std::isspace(static_cast<unsigned char>(*end))) ++end;
+    if (*end != '\0') return false;
+
+    *numeric = value;
+    return true;
+}
+
+}  // namespace
+
+double unitInMeters(Unit unit)
+{
+    switch (unit) {
+        case Unit::Millimeter: return kMetersPerMillimeter;
+        case Unit::Meter: return kMetersPerMeter;
+        case Unit::Inch: return kMetersPerInch;
+    }
+    return kMetersPerMeter;
+}
+
+const char* unitSuffix(Unit unit)
+{
+    switch (unit) {
+        case Unit::Millimeter: return "mm";
+        case Unit::Meter: return "m";
+        case Unit::Inch: return "in";
+    }
+    return "m";
+}
+
+const char* unitName(Unit unit)
+{
+    switch (unit) {
+        case Unit::Millimeter: return "Millimeters";
+        case Unit::Meter: return "Meters";
+        case Unit::Inch: return "Inches";
+    }
+    return "Meters";
+}
+
+std::string formatNumber(double meters, Unit unit)
+{
+    const double value = meters / unitInMeters(unit);
+    char buffer[64];
+    std::snprintf(buffer, sizeof(buffer), "%.*f", decimalsFor(unit), value);
+
+    std::string text(buffer);
+    if (text.find('.') != std::string::npos) {
+        while (!text.empty() && text.back() == '0') text.pop_back();
+        if (!text.empty() && text.back() == '.') text.pop_back();
+    }
+    if (text.empty() || text == "-0") text = "0";
+    return text;
+}
+
+std::string formatLength(double meters, Unit unit)
+{
+    return formatNumber(meters, unit) + " " + unitSuffix(unit);
+}
+
+bool parseLength(const std::string& text, Unit current, bool allowNegative, double* meters)
+{
+    double numeric = 0.0;
+    double scale = 1.0;
+    if (!splitUnit(text, current, &numeric, &scale)) return false;
+
+    const double value = numeric * scale;
+    if (!std::isfinite(value)) return false;
+    if (allowNegative ? value == 0.0 : value <= 0.0) return false;
+
+    if (meters) *meters = value;
+    return true;
+}
+
+std::vector<std::string> splitMeasurement(const std::string& text)
+{
+    std::vector<std::string> tokens;
+    std::string current;
+
+    const auto flush = [&] {
+        const std::string token = trimmed(current);
+        if (!token.empty()) tokens.push_back(token);
+        current.clear();
+    };
+
+    for (char c : text) {
+        const bool separator = std::isspace(static_cast<unsigned char>(c)) || c == ',' ||
+                               c == ';' || c == 'x' || c == 'X';
+        if (separator)
+            flush();
+        else
+            current.push_back(c);
+    }
+    flush();
+
+    return tokens;
+}
+
+bool splitLengths(const std::string& text, Unit current, bool allowNegative,
+                  std::vector<double>* meters)
+{
+    const std::vector<std::string> tokens = splitMeasurement(text);
+    if (tokens.empty()) return false;
+
+    std::vector<double> values;
+    values.reserve(tokens.size());
+    for (const std::string& token : tokens) {
+        double value = 0.0;
+        if (!parseLength(token, current, allowNegative, &value)) return false;
+        values.push_back(value);
+    }
+
+    if (meters) *meters = values;
+    return true;
+}
+
+}  // namespace wb

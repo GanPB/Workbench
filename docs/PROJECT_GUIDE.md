@@ -103,7 +103,8 @@ src/
   kernel/               half-edge mesh, weld, split, coplanar merge, triangulation
   model/                document: owns the mesh, loose edges, revision counter
   infer/                inference: pure function, no Qt widgets
-  tools/                LineTool, RectangleTool state machines (no Qt, no GL)
+  units/                Unit enum, length parsing and formatting (no Qt)
+  tools/                Line, Rectangle, Circle/polygon, Push/Pull, Eraser state machines (no Qt, no GL)
   render/               Camera, Grid, Viewport, solid/edge/overlay passes
   ui/                   MainWindow and panels
   io/                   (M6) save/load
@@ -112,6 +113,7 @@ tests/
   camera_test.cpp       camera maths
   kernel_test.cpp       mesh topology and operations
   tools_test.cpp        inference, tools, face splitting, typed dimensions
+  units_test.cpp        length parsing/formatting, display round trips
 ```
 
 Naming: `PascalCase` types, `camelCase` methods and locals, trailing underscore on private
@@ -162,17 +164,17 @@ Extruding a planar face is: offset the boundary loop along its normal, emit side
 adjacent faces, heal. No boolean library, no CSG, no manifold reconstruction. CSG only becomes
 necessary when an extrusion must cut through *other* solids, which is out of scope for v1.
 
-Implemented in M4 (`Mesh::extrudeFace`) with the two cases that matter:
+Implemented in M4 (`Mesh::extrudeFace`) with two cases:
 
-- **Loose face:** the loop is offset, the original face is replaced by side quads, and the moved
-  face is appended, keeping its normal — an open surface, exactly what SketchUp shows when a face
-  moves.
-- **Fully stitched face:** the face's vertices move instead, so neighbours stretch with it. This is
-  why pushing a box's top makes it taller and adds no geometry, and why a second push works.
+- **Completely free face:** the face stays as the low cap, a wall is built on every boundary edge,
+  and a new cap is added at the offset — a pulled rectangle becomes a **closed box**, because
+  SketchUp copies the source face rather than moving it.
+- **Any face touching a neighbour:** its vertices move instead, so neighbours stretch with it and
+  free edges travel along. Pushing a box's top makes it taller; pushing a wall slides that wall and
+  stretches the faces around it. A planarity check rolls the move back rather than bending a face.
 
-The one gap is a **mixed** boundary (two boundary edges, two stitched — the wall of an open box):
-walls there would be a third face on a shared edge, so it is refused until the neighbours' loops
-can be rebuilt.
+There is no vertex splitting yet, so a push that would need new geometry (dragging an edge through
+another face) is refused instead of half-done.
 
 ### 7.3 Coplanar work happens in 2D
 
@@ -190,6 +192,10 @@ curve offsetting, and curve splitting from the entire codebase. SketchUp does th
 Orbit about the target; zoom keeps the world point under the cursor fixed. `Camera` is
 double-precision and owns both projections. Perspective ⇄ parallel must not move the view
 center — only the projection changes.
+
+The default framing is millimetre-scale (1.5 m visible height: distance 2.4 m in perspective,
+`orthoHeight_` 1.5 m in parallel), because that is the scale the project unit makes people work at.
+Tests that draw metre-scale geometry should frame their own camera rather than rely on this.
 
 ### 7.6 The grid is procedural, not geometry
 
@@ -217,7 +223,21 @@ anchor lands on that axis and shows the axis colour — that is deliberate, and 
 `idle → collecting points → preview → commit → (chain for repeated tools)`. A `PointTool` base
 class owns that loop plus VCB handling; concrete tools implement `onPoint/onPreview/onCommit`.
 
-### 7.9 No `.skp` support
+### 7.9 Units: metres inside, the project unit at the edges
+
+Geometry is always stored in **metres**; `wb::Unit` (millimetre, metre, inch) is a display and input
+setting only. `units/units.h` owns the conversions, the suffix parser and the formatter, and it is
+Qt-free so it can be tested directly. Consequences:
+
+- Changing the unit never moves geometry, and the kernel never learns about units.
+- Bare typed numbers are read in the active unit; an explicit suffix (`mm`, `cm`, `m`, `in`, `"`,
+  `ft`, `'`) always wins, so `2m` is two metres even in a millimetre project.
+- Every readout goes through `formatLength(value, unit)` — prompts, the measurements box and the
+  status bar must never print a raw metre value.
+- The **default project unit is millimetres**, and the default camera framing (1.5 m of ground
+  visible) matches that scale. Adding a new template/unit means revisiting the camera default.
+
+### 7.10 No `.skp` support
 
 The format is proprietary and undocumented with no maintained reader. Interop is via DAE/glTF/OBJ
 on import/export, later.
@@ -249,12 +269,15 @@ Requirements already established:
 | Zoom (cursor-anchored) | wheel |
 | Activate tool | toolbar / shortcut |
 | Commit a point | left click |
-| Numeric entry | type into Measurements box, Enter |
+| Numeric entry | type anywhere over the canvas, Enter (in the active unit; no need to click the box) |
 | Cancel | Esc |
 | Undo / Redo | Ctrl+Z / Ctrl+Shift+Z |
 
-SketchUp semantics to preserve: the measurement box is always live while a tool is mid-draw, and
-typed values are interpreted in the active tool's frame (length, dimensions, count, angle).
+SketchUp semantics to preserve: the measurement box is always live while a tool is mid-draw —
+keystrokes over the canvas are forwarded into it — and typed values are interpreted in the active
+tool's frame (length, dimensions, count, angle). The model must **preview** the typed values before
+Enter commits them (`previewMeasurement` → `previewSize` / `previewLength` / `previewRadius` /
+`previewDistance`), and a tool action boundary resets the box so values never leak between actions.
 
 ## 10. Data model (M3 state)
 
@@ -298,7 +321,7 @@ GL code behind it, via the harness. See `docs/STATUS.md`.
 | M1 | Shell **— done** | Window, viewport, camera (orbit/pan/zoom-to-cursor/persp⇄parallel), adaptive grid, axes, menus, measurements box, status bar |
 | M2 | Kernel v1 **— done except splitting** | Half-edge mesh; welded face creation, coplanar merge (heal), triangulation; solids render with depth-biased edges. `splitFaceByLine` deferred to M3, where drawing first needs it |
 | M3 | Draw **— done** | Inference (endpoint/midpoint/on-edge/axis/on-face/ground, mesh and loose edges), Line + Rectangle, face splitting on draw, loop closing into faces, typed dimensions. Still missing: selection, box select |
-| M4 | Push/Pull **— core done** | Face picking + highlight, `extrudeFace` (loose faces get walls, stitched faces move), drag or typed distance (negative pushes), undo/redo. Still missing: mixed-boundary faces, Erase, Circle, Polygon |
+| M4 | Push/Pull **— done** | Face picking + highlight, `extrudeFace` (free faces get walls, connected faces move), drag or typed distance (negative pushes), undo/redo, Circle, Polygon, Eraser, millimetre-first units (mm / m / in selector, typed `20,20`) |
 | M5 | Move | Move/copy, Rotate, Scale, Tape Measure, Text, full undo/redo |
 | M6 | Document | Save/load, groups, flat colors, Zoom Extents on real bounds |
 
