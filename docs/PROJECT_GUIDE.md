@@ -260,8 +260,8 @@ GL code behind it, via the harness. See `docs/STATUS.md`.
 
 | # | Milestone | Done when |
 |---|---|---|
-| M1 | Shell | Window, viewport, camera (orbit/pan/zoom-to-cursor/persp⇄parallel), adaptive grid, axes, menus, measurements box, status bar |
-| M2 | Kernel v1 | Half-edge mesh; add edge, split face, weld, merge coplanar, heal; triangulated faces render as solids with depth-biased edges. Proven on a hardcoded box |
+| M1 | Shell **— done** | Window, viewport, camera (orbit/pan/zoom-to-cursor/persp⇄parallel), adaptive grid, axes, menus, measurements box, status bar |
+| M2 | Kernel v1 **— done except splitting** | Half-edge mesh; welded face creation, coplanar merge (heal), triangulation; solids render with depth-biased edges. `splitFaceByLine` deferred to M3, where drawing first needs it |
 | M3 | Draw | Inference engine + Line + Rectangle + selection + box select + VCB dimensions |
 | M4 | Push/Pull | Extrude a planar face with correct side walls; Erase; Circle; Polygon |
 | M5 | Move | Move/copy, Rotate, Scale, Tape Measure, Text, full undo/redo |

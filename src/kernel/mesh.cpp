@@ -1,0 +1,384 @@
+#include "mesh.h"
+
+#include <algorithm>
+#include <cmath>
+#include <numeric>
+#include <unordered_set>
+
+namespace wb {
+namespace {
+
+/// Newell's method: stable for non-convex and slightly non-planar loops, and it
+/// gives the right-hand-rule normal for a counter-clockwise loop.
+Vec3 loopNormal(const std::vector<Vertex>& vertices, const std::vector<int>& loop)
+{
+    Vec3 normal(0.0);
+    const std::size_t count = loop.size();
+    for (std::size_t i = 0; i < count; ++i) {
+        const Vec3& current = vertices[loop[i]].position;
+        const Vec3& next = vertices[loop[(i + 1) % count]].position;
+        normal.x += (current.y - next.y) * (current.z + next.z);
+        normal.y += (current.z - next.z) * (current.x + next.x);
+        normal.z += (current.x - next.x) * (current.y + next.y);
+    }
+    const double length = glm::length(normal);
+    return length > kGeometryEpsilon ? normal / length : Vec3(0.0, 0.0, 1.0);
+}
+
+}  // namespace
+
+// ---------------------------------------------------------------------------
+// Vertices
+// ---------------------------------------------------------------------------
+
+Mesh::CellKey Mesh::cellOf(const Vec3& position) const
+{
+    return {std::llround(position.x / kWeldTolerance), std::llround(position.y / kWeldTolerance),
+            std::llround(position.z / kWeldTolerance)};
+}
+
+void Mesh::indexVertex(int index)
+{
+    spatialHash_[cellOf(vertices_[index].position)].push_back(index);
+}
+
+int Mesh::addVertex(const Vec3& position)
+{
+    vertices_.push_back(Vertex{position, -1});
+    const int index = static_cast<int>(vertices_.size()) - 1;
+    indexVertex(index);
+    return index;
+}
+
+int Mesh::addVertexWelded(const Vec3& position)
+{
+    const CellKey cell = cellOf(position);
+    for (long long dx = -1; dx <= 1; ++dx) {
+        for (long long dy = -1; dy <= 1; ++dy) {
+            for (long long dz = -1; dz <= 1; ++dz) {
+                const auto it =
+                    spatialHash_.find({cell.x + dx, cell.y + dy, cell.z + dz});
+                if (it == spatialHash_.end()) continue;
+                for (int index : it->second) {
+                    if (glm::distance(vertices_[index].position, position) <= kWeldTolerance)
+                        return index;
+                }
+            }
+        }
+    }
+    return addVertex(position);
+}
+
+// ---------------------------------------------------------------------------
+// Faces
+// ---------------------------------------------------------------------------
+
+std::array<int, 2>& Mesh::slotFor(int from, int to)
+{
+    const auto key = std::minmax(from, to);
+    const auto pair = std::make_pair(key.first, key.second);
+    auto it = edgeSlots_.find(pair);
+    if (it == edgeSlots_.end())
+        it = edgeSlots_.emplace(pair, std::array<int, 2>{-1, -1}).first;
+    return it->second;
+}
+
+int Mesh::addFace(const std::vector<int>& loop)
+{
+    const int count = static_cast<int>(loop.size());
+    if (count < 3) return -1;
+
+    const int vertexTotal = vertexCount();
+    std::unordered_set<long long> directed;
+
+    // Validate before mutating anything.
+    for (int i = 0; i < count; ++i) {
+        const int a = loop[i];
+        const int b = loop[(i + 1) % count];
+        if (a < 0 || b < 0 || a >= vertexTotal || b >= vertexTotal) return -1;
+        if (a == b) return -1;
+        if (!directed.insert(static_cast<long long>(a) * vertexTotal + b).second) return -1;
+
+        const auto it = edgeSlots_.find({std::min(a, b), std::max(a, b)});
+        if (it == edgeSlots_.end()) continue;
+        if (it->second[a < b ? 0 : 1] != -1) return -1;  // an edge may not face this way twice
+    }
+
+    const int faceIndex = faceCount();
+    faces_.push_back(Face{});
+
+    std::vector<int> loopHalfEdges;
+    loopHalfEdges.reserve(count);
+
+    for (int i = 0; i < count; ++i) {
+        const int a = loop[i];
+        const int b = loop[(i + 1) % count];
+
+        const int halfEdge = halfEdgeCount();
+        halfEdges_.push_back(HalfEdge{a, -1, -1, -1, faceIndex});
+        loopHalfEdges.push_back(halfEdge);
+
+        std::array<int, 2>& slot = slotFor(a, b);
+        slot[a < b ? 0 : 1] = halfEdge;
+        if (vertices_[a].halfEdge == -1) vertices_[a].halfEdge = halfEdge;
+
+        // Sticky geometry: if the neighbour already owns the opposite
+        // direction, the two faces are now stitched along this edge.
+        const int opposite = slot[a < b ? 1 : 0];
+        if (opposite != -1) {
+            halfEdges_[halfEdge].twin = opposite;
+            halfEdges_[opposite].twin = halfEdge;
+        }
+    }
+
+    for (int i = 0; i < count; ++i) {
+        HalfEdge& edge = halfEdges_[loopHalfEdges[i]];
+        edge.next = loopHalfEdges[(i + 1) % count];
+        edge.prev = loopHalfEdges[(i + count - 1) % count];
+    }
+
+    Face& face = faces_[faceIndex];
+    face.halfEdge = loopHalfEdges[0];
+    face.normal = loopNormal(vertices_, loop);
+    return faceIndex;
+}
+
+int Mesh::addFaceWelded(const std::vector<Vec3>& polygon)
+{
+    std::vector<int> loop;
+    loop.reserve(polygon.size());
+    for (const Vec3& point : polygon) loop.push_back(addVertexWelded(point));
+
+    std::vector<int> cleaned;
+    cleaned.reserve(loop.size());
+    for (int index : loop) {
+        if (cleaned.empty() || cleaned.back() != index) cleaned.push_back(index);
+    }
+    while (cleaned.size() > 1 && cleaned.front() == cleaned.back()) cleaned.pop_back();
+    if (cleaned.size() < 3) return -1;
+
+    return addFace(cleaned);
+}
+
+std::vector<int> Mesh::faceLoop(int face) const
+{
+    std::vector<int> loop;
+    if (face < 0 || face >= faceCount()) return loop;
+
+    const int start = faces_[face].halfEdge;
+    if (start < 0) return loop;
+
+    int halfEdge = start;
+    do {
+        loop.push_back(halfEdges_[halfEdge].origin);
+        halfEdge = halfEdges_[halfEdge].next;
+        if (halfEdge < 0) return {};
+    } while (halfEdge != start && loop.size() <= halfEdges_.size());
+
+    return loop;
+}
+
+Vec3 Mesh::faceCenter(int face) const
+{
+    const std::vector<int> loop = faceLoop(face);
+    if (loop.empty()) return Vec3(0.0);
+    Vec3 sum(0.0);
+    for (int index : loop) sum += vertices_[index].position;
+    return sum / static_cast<double>(loop.size());
+}
+
+Vec3 Mesh::faceNormal(int face) const
+{
+    if (face < 0 || face >= faceCount()) return Vec3(0.0, 0.0, 1.0);
+    return faces_[face].normal;
+}
+
+void Mesh::bounds(Vec3& min, Vec3& max) const
+{
+    if (vertices_.empty()) {
+        min = max = Vec3(0.0);
+        return;
+    }
+    min = max = vertices_.front().position;
+    for (const Vertex& vertex : vertices_) {
+        min = glm::min(min, vertex.position);
+        max = glm::max(max, vertex.position);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Heal: merge coplanar neighbours
+// ---------------------------------------------------------------------------
+
+std::vector<int> Mesh::boundaryLoopOf(const std::vector<int>& members) const
+{
+    const std::unordered_set<int> group(members.begin(), members.end());
+
+    std::vector<int> boundary;
+    for (int h = 0; h < halfEdgeCount(); ++h) {
+        const HalfEdge& edge = halfEdges_[h];
+        if (edge.face < 0 || group.count(edge.face) == 0) continue;
+        if (edge.twin < 0) {
+            boundary.push_back(h);
+            continue;
+        }
+        if (group.count(halfEdges_[edge.twin].face) == 0) boundary.push_back(h);
+    }
+    if (boundary.empty()) return {};
+
+    std::unordered_map<int, int> byOrigin;
+    byOrigin.reserve(boundary.size());
+    for (int h : boundary) byOrigin[halfEdges_[h].origin] = h;
+
+    std::vector<int> loop;
+    loop.reserve(boundary.size());
+
+    int halfEdge = boundary.front();
+    for (std::size_t guard = 0; guard <= boundary.size(); ++guard) {
+        loop.push_back(halfEdges_[halfEdge].origin);
+
+        const int next = halfEdges_[halfEdge].next;
+        if (next < 0) return {};
+        const int destination = halfEdges_[next].origin;
+
+        const auto it = byOrigin.find(destination);
+        if (it == byOrigin.end()) return {};
+        halfEdge = it->second;
+
+        if (halfEdge == boundary.front()) break;
+    }
+
+    // More than one boundary loop means the group has a hole; merging that is a
+    // later problem, so refuse rather than produce a bad face.
+    if (loop.size() != boundary.size()) return {};
+    return loop;
+}
+
+int Mesh::mergeCoplanarFaces()
+{
+    const int total = faceCount();
+    if (total < 2) return 0;
+
+    std::vector<int> parent(total);
+    std::iota(parent.begin(), parent.end(), 0);
+    const auto findRoot = [&parent](int index) {
+        while (parent[index] != index) {
+            parent[index] = parent[parent[index]];
+            index = parent[index];
+        }
+        return index;
+    };
+
+    for (int h = 0; h < halfEdgeCount(); ++h) {
+        const HalfEdge& edge = halfEdges_[h];
+        if (edge.twin < 0) continue;
+        const int left = edge.face;
+        const int right = halfEdges_[edge.twin].face;
+        if (left < 0 || right < 0 || left == right) continue;
+        if (glm::dot(faces_[left].normal, faces_[right].normal) < 1.0 - 1e-12) continue;
+
+        const int a = findRoot(left);
+        const int b = findRoot(right);
+        if (a != b) parent[a] = b;
+    }
+
+    std::map<int, std::vector<int>> groups;
+    for (int face = 0; face < total; ++face) groups[findRoot(face)].push_back(face);
+    if (static_cast<int>(groups.size()) == total) return 0;
+
+    std::vector<std::vector<int>> loops;
+    loops.reserve(groups.size());
+    for (const auto& entry : groups) {
+        const std::vector<int>& members = entry.second;
+        if (members.size() == 1) {
+            loops.push_back(faceLoop(members.front()));
+            continue;
+        }
+        std::vector<int> loop = boundaryLoopOf(members);
+        if (loop.size() < 3) return 0;
+        loops.push_back(std::move(loop));
+    }
+
+    // Rebuild into a scratch mesh so a failure cannot leave this one corrupt.
+    Mesh rebuilt;
+    rebuilt.vertices_ = vertices_;
+    for (Vertex& vertex : rebuilt.vertices_) vertex.halfEdge = -1;
+    rebuilt.spatialHash_ = spatialHash_;
+
+    for (const std::vector<int>& loop : loops) {
+        if (rebuilt.addFace(loop) < 0) return 0;
+    }
+
+    vertices_ = std::move(rebuilt.vertices_);
+    halfEdges_ = std::move(rebuilt.halfEdges_);
+    faces_ = std::move(rebuilt.faces_);
+    edgeSlots_ = std::move(rebuilt.edgeSlots_);
+
+    return total - static_cast<int>(groups.size());
+}
+
+void Mesh::clear()
+{
+    vertices_.clear();
+    halfEdges_.clear();
+    faces_.clear();
+    edgeSlots_.clear();
+    spatialHash_.clear();
+}
+
+// ---------------------------------------------------------------------------
+// Validation
+// ---------------------------------------------------------------------------
+
+bool Mesh::validate(std::string* error) const
+{
+    const auto report = [error](const std::string& message) {
+        if (error) *error = message;
+        return false;
+    };
+
+    for (int h = 0; h < halfEdgeCount(); ++h) {
+        const HalfEdge& edge = halfEdges_[h];
+        if (edge.origin < 0 || edge.origin >= vertexCount())
+            return report("half-edge " + std::to_string(h) + " has a bad origin");
+        if (edge.face < 0 || edge.face >= faceCount())
+            return report("half-edge " + std::to_string(h) + " has a bad face");
+        if (edge.next < 0 || edge.next >= halfEdgeCount())
+            return report("half-edge " + std::to_string(h) + " has a bad next");
+        if (edge.prev < 0 || edge.prev >= halfEdgeCount())
+            return report("half-edge " + std::to_string(h) + " has a bad prev");
+        if (halfEdges_[edge.next].prev != h)
+            return report("half-edge " + std::to_string(h) + " next/prev disagree");
+        if (halfEdges_[edge.prev].next != h)
+            return report("half-edge " + std::to_string(h) + " prev/next disagree");
+        if (edge.twin >= 0) {
+            if (edge.twin >= halfEdgeCount())
+                return report("half-edge " + std::to_string(h) + " has a bad twin");
+            const HalfEdge& twin = halfEdges_[edge.twin];
+            if (twin.twin != h) return report("half-edge " + std::to_string(h) + " twin is not mutual");
+            if (twin.origin == edge.origin) return report("half-edge " + std::to_string(h) + " twins share an origin");
+        }
+    }
+
+    for (int f = 0; f < faceCount(); ++f) {
+        const int start = faces_[f].halfEdge;
+        if (start < 0 || start >= halfEdgeCount())
+            return report("face " + std::to_string(f) + " has a bad half-edge");
+
+        int halfEdge = start;
+        int edges = 0;
+        do {
+            if (halfEdges_[halfEdge].face != f)
+                return report("face " + std::to_string(f) + " has a foreign half-edge");
+            halfEdge = halfEdges_[halfEdge].next;
+            if (++edges > halfEdgeCount())
+                return report("face " + std::to_string(f) + " loop does not close");
+        } while (halfEdge != start);
+
+        if (edges < 3) return report("face " + std::to_string(f) + " has fewer than 3 edges");
+    }
+
+    return true;
+}
+
+}  // namespace wb

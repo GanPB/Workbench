@@ -19,8 +19,11 @@
 
 #include <glm/glm.hpp>
 
+#include "kernel/shapes.h"
+#include "kernel/triangulate.h"
 #include "render/Camera.h"
 #include "render/Grid.h"
+#include "render/MeshRenderer.h"
 
 namespace {
 
@@ -77,7 +80,28 @@ bool axisColourNear(const QImage& image, int px, int py, Axis axis)
     return false;
 }
 
-void renderFrame(QOpenGLFunctions_3_3_Core& gl, Grid& grid, const Camera& camera)
+int luminance(QRgb pixel)
+{
+    return (qRed(pixel) * 299 + qGreen(pixel) * 587 + qBlue(pixel) * 114) / 1000;
+}
+
+/// Darkest pixel in a small neighbourhood: a 1px line may straddle two pixels.
+int darkestLuminanceNear(const QImage& image, int px, int py, int radius = 1)
+{
+    int darkest = 255;
+    for (int dy = -radius; dy <= radius; ++dy) {
+        for (int dx = -radius; dx <= radius; ++dx) {
+            const int x = px + dx;
+            const int y = py + dy;
+            if (x < 0 || y < 0 || x >= image.width() || y >= image.height()) continue;
+            darkest = std::min(darkest, luminance(image.pixel(x, y)));
+        }
+    }
+    return darkest;
+}
+
+void renderFrame(QOpenGLFunctions_3_3_Core& gl, Grid& grid, const Camera& camera,
+                 MeshRenderer* mesh = nullptr)
 {
     gl.glViewport(0, 0, kWidth, kHeight);
     gl.glClearColor(0.925f, 0.945f, 0.960f, 1.0f);
@@ -89,6 +113,7 @@ void renderFrame(QOpenGLFunctions_3_3_Core& gl, Grid& grid, const Camera& camera
     gl.glLineWidth(1.0f);
 
     grid.draw(&gl, camera.viewProjection(), camera.target(), camera.distance());
+    if (mesh) mesh->draw(&gl, camera.viewProjection());
     gl.glFinish();
 }
 
@@ -239,6 +264,59 @@ int main(int argc, char** argv)
         std::printf("render_smoke: %-24s %ld drawn pixels: %s\n", testCase.label, drawn,
                     enough ? "ok" : "TOO EMPTY");
         ok = ok && enough;
+    }
+
+    // --- Solid rendering: faces lit, edges darker ---------------------------
+    const wb::Mesh box = wb::makeBox(wb::Vec3(-0.5, -0.5, 0.0), wb::Vec3(0.5, 0.5, 1.0));
+    MeshRenderer meshRenderer;
+    if (!meshRenderer.initialize(&gl)) return fail("model shaders failed to build");
+    meshRenderer.setMesh(&gl, wb::triangulate(box));
+
+    Camera boxCamera;
+    boxCamera.setViewport(kWidth, kHeight);
+    wb::Vec3 boxMin;
+    wb::Vec3 boxMax;
+    box.bounds(boxMin, boxMax);
+    boxCamera.frame(0.5 * (boxMin + boxMax), 0.5 * glm::length(boxMax - boxMin));
+
+    renderFrame(gl, grid, boxCamera, &meshRenderer);
+    const QImage boxFrame = fbo.toImage().convertToFormat(QImage::Format_RGB32);
+    boxFrame.save(QStringLiteral("render_box.png"));
+
+    const glm::mat4 boxViewProjection = boxCamera.viewProjection();
+    int faceX = 0;
+    int faceY = 0;
+    int edgeX = 0;
+    int edgeY = 0;
+    const bool faceOnScreen =
+        projectToPixel(boxViewProjection, {0.0, 0.0, 1.0}, faceX, faceY);   // top face centre
+    const bool edgeOnScreen =
+        projectToPixel(boxViewProjection, {0.5, -0.5, 0.5}, edgeX, edgeY);  // nearest vertical edge
+
+    if (!faceOnScreen || !edgeOnScreen) {
+        std::printf("render_smoke: box probes project off-screen\n");
+        ok = false;
+    } else {
+        const int faceLum = luminance(boxFrame.pixel(faceX, faceY));
+        const int edgeLum = darkestLuminanceNear(boxFrame, edgeX, edgeY);
+        const int clearLum = luminance(kClear);
+
+        std::printf("render_smoke: box top face luminance %d at (%d,%d), "
+                    "edge luminance %d at (%d,%d), background %d\n",
+                    faceLum, faceX, faceY, edgeLum, edgeX, edgeY, clearLum);
+
+        if (faceLum > clearLum - 10 || faceLum < 120) {
+            std::printf("render_smoke: top face is not shaded as a solid\n");
+            ok = false;
+        }
+        if (edgeLum >= faceLum * 3 / 5) {
+            std::printf("render_smoke: edges are not darker than faces\n");
+            ok = false;
+        }
+        if (drawnPixels(boxFrame) < 100000) {
+            std::printf("render_smoke: box did not fill the expected part of the view\n");
+            ok = false;
+        }
     }
 
     std::printf("render_smoke: %s\n", ok ? "PASS" : "FAIL");

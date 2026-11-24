@@ -1,0 +1,202 @@
+#include "MeshRenderer.h"
+
+#include <vector>
+
+#include <QDebug>
+#include <QOpenGLFunctions_3_3_Core>
+#include <QVector3D>
+#include <glm/gtc/type_ptr.hpp>
+
+namespace {
+
+const char* kSolidVertexShader = R"(#version 330 core
+layout(location = 0) in vec3 aPos;
+layout(location = 1) in vec3 aNormal;
+uniform mat4 uViewProj;
+out vec3 vNormal;
+void main()
+{
+    vNormal = aNormal;
+    gl_Position = uViewProj * vec4(aPos, 1.0);
+}
+)";
+
+// Two-sided lighting: a single face still has to look solid from behind, which
+// is how SketchUp behaves before geometry is closed.
+const char* kSolidFragmentShader = R"(#version 330 core
+in vec3 vNormal;
+out vec4 FragColor;
+
+uniform vec3 uBaseColor;
+uniform vec3 uKeyDirection;
+
+void main()
+{
+    vec3 normal = normalize(vNormal);
+    if (!gl_FrontFacing) normal = -normal;
+
+    float key = max(dot(normal, normalize(uKeyDirection)), 0.0);
+    float fill = max(dot(normal, normalize(vec3(-0.55, 0.65, 0.25))), 0.0);
+    float shade = 0.60 + 0.30 * key + 0.10 * fill;
+
+    FragColor = vec4(uBaseColor * shade, 1.0);
+}
+)";
+
+const char* kEdgeVertexShader = R"(#version 330 core
+layout(location = 0) in vec3 aPos;
+uniform mat4 uViewProj;
+void main()
+{
+    gl_Position = uViewProj * vec4(aPos, 1.0);
+}
+)";
+
+const char* kEdgeFragmentShader = R"(#version 330 core
+out vec4 FragColor;
+uniform vec3 uColor;
+void main()
+{
+    FragColor = vec4(uColor, 1.0);
+}
+)";
+
+bool buildProgram(QOpenGLShaderProgram& program, const char* vertex, const char* fragment,
+                  const char* name)
+{
+    if (!program.addShaderFromSourceCode(QOpenGLShader::Vertex, vertex)) {
+        qWarning() << name << "vertex shader failed:" << program.log();
+        return false;
+    }
+    if (!program.addShaderFromSourceCode(QOpenGLShader::Fragment, fragment)) {
+        qWarning() << name << "fragment shader failed:" << program.log();
+        return false;
+    }
+    if (!program.link()) {
+        qWarning() << name << "shader link failed:" << program.log();
+        return false;
+    }
+    return true;
+}
+
+}  // namespace
+
+bool MeshRenderer::initialize(QOpenGLFunctions_3_3_Core* gl)
+{
+    if (!buildProgram(solidProgram_, kSolidVertexShader, kSolidFragmentShader, "Mesh solid"))
+        return false;
+    if (!buildProgram(edgeProgram_, kEdgeVertexShader, kEdgeFragmentShader, "Mesh edge"))
+        return false;
+
+    gl->glGenVertexArrays(1, &solidVao_);
+    gl->glGenBuffers(1, &solidVbo_);
+    gl->glBindVertexArray(solidVao_);
+    gl->glBindBuffer(GL_ARRAY_BUFFER, solidVbo_);
+    gl->glEnableVertexAttribArray(0);
+    gl->glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 6 * sizeof(float), nullptr);
+    gl->glEnableVertexAttribArray(1);
+    gl->glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, 6 * sizeof(float),
+                              reinterpret_cast<const void*>(3 * sizeof(float)));
+    gl->glBindVertexArray(0);
+
+    gl->glGenVertexArrays(1, &edgeVao_);
+    gl->glGenBuffers(1, &edgeVbo_);
+    gl->glBindVertexArray(edgeVao_);
+    gl->glBindBuffer(GL_ARRAY_BUFFER, edgeVbo_);
+    gl->glEnableVertexAttribArray(0);
+    gl->glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 3 * sizeof(float), nullptr);
+    gl->glBindVertexArray(0);
+
+    gl->glBindBuffer(GL_ARRAY_BUFFER, 0);
+    return true;
+}
+
+void MeshRenderer::setMesh(QOpenGLFunctions_3_3_Core* gl, const wb::RenderMesh& mesh)
+{
+    // Interleave position and normal for the solid pass, one buffer per pass.
+    std::vector<float> interleaved;
+    interleaved.reserve(mesh.trianglePositions.size() * 2);
+    const int vertices = static_cast<int>(mesh.trianglePositions.size() / 3);
+    for (int i = 0; i < vertices; ++i) {
+        interleaved.push_back(mesh.trianglePositions[i * 3 + 0]);
+        interleaved.push_back(mesh.trianglePositions[i * 3 + 1]);
+        interleaved.push_back(mesh.trianglePositions[i * 3 + 2]);
+        interleaved.push_back(mesh.triangleNormals[i * 3 + 0]);
+        interleaved.push_back(mesh.triangleNormals[i * 3 + 1]);
+        interleaved.push_back(mesh.triangleNormals[i * 3 + 2]);
+    }
+
+    solidVertexCount_ = vertices;
+    gl->glBindBuffer(GL_ARRAY_BUFFER, solidVbo_);
+    gl->glBufferData(GL_ARRAY_BUFFER,
+                     static_cast<GLsizeiptr>(interleaved.size() * sizeof(float)),
+                     interleaved.empty() ? nullptr : interleaved.data(), GL_DYNAMIC_DRAW);
+
+    edgeVertexCount_ = mesh.lineVertexCount();
+    gl->glBindBuffer(GL_ARRAY_BUFFER, edgeVbo_);
+    gl->glBufferData(GL_ARRAY_BUFFER,
+                     static_cast<GLsizeiptr>(mesh.linePositions.size() * sizeof(float)),
+                     mesh.linePositions.empty() ? nullptr : mesh.linePositions.data(),
+                     GL_DYNAMIC_DRAW);
+
+    gl->glBindBuffer(GL_ARRAY_BUFFER, 0);
+}
+
+void MeshRenderer::draw(QOpenGLFunctions_3_3_Core* gl, const glm::mat4& viewProjection)
+{
+    if (solidVertexCount_ == 0 && edgeVertexCount_ == 0) return;
+
+    // --- Faces -------------------------------------------------------------
+    if (solidVertexCount_ > 0) {
+        gl->glEnable(GL_DEPTH_TEST);
+        gl->glDepthMask(GL_TRUE);
+        gl->glDisable(GL_BLEND);
+        gl->glDisable(GL_CULL_FACE);
+
+        // Push faces away from the eye so the edge lines drawn next win the
+        // depth test by a comfortable margin at any scale.
+        gl->glEnable(GL_POLYGON_OFFSET_FILL);
+        gl->glPolygonOffset(1.0f, 1.0f);
+
+        solidProgram_.bind();
+        gl->glUniformMatrix4fv(solidProgram_.uniformLocation("uViewProj"), 1, GL_FALSE,
+                               glm::value_ptr(viewProjection));
+        solidProgram_.setUniformValue("uBaseColor", QVector3D(0.91f, 0.92f, 0.94f));
+        solidProgram_.setUniformValue("uKeyDirection", QVector3D(0.35f, -0.55f, 0.76f));
+
+        gl->glBindVertexArray(solidVao_);
+        gl->glDrawArrays(GL_TRIANGLES, 0, solidVertexCount_);
+        gl->glBindVertexArray(0);
+        solidProgram_.release();
+
+        gl->glDisable(GL_POLYGON_OFFSET_FILL);
+    }
+
+    // --- Edges -------------------------------------------------------------
+    if (edgeVertexCount_ > 0) {
+        gl->glEnable(GL_DEPTH_TEST);
+        gl->glDepthMask(GL_TRUE);
+        gl->glLineWidth(1.0f);
+
+        edgeProgram_.bind();
+        gl->glUniformMatrix4fv(edgeProgram_.uniformLocation("uViewProj"), 1, GL_FALSE,
+                               glm::value_ptr(viewProjection));
+        edgeProgram_.setUniformValue("uColor", QVector3D(0.16f, 0.18f, 0.22f));
+
+        gl->glBindVertexArray(edgeVao_);
+        gl->glDrawArrays(GL_LINES, 0, edgeVertexCount_);
+        gl->glBindVertexArray(0);
+        edgeProgram_.release();
+    }
+}
+
+void MeshRenderer::destroy(QOpenGLFunctions_3_3_Core* gl)
+{
+    if (solidVbo_ != 0) gl->glDeleteBuffers(1, &solidVbo_);
+    if (solidVao_ != 0) gl->glDeleteVertexArrays(1, &solidVao_);
+    if (edgeVbo_ != 0) gl->glDeleteBuffers(1, &edgeVbo_);
+    if (edgeVao_ != 0) gl->glDeleteVertexArrays(1, &edgeVao_);
+    solidVbo_ = solidVao_ = edgeVbo_ = edgeVao_ = 0;
+    solidVertexCount_ = 0;
+    edgeVertexCount_ = 0;
+}

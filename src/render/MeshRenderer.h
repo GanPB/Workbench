@@ -1,0 +1,36 @@
+#pragma once
+
+#include <glm/glm.hpp>
+
+#include <QOpenGLShaderProgram>
+
+#include "kernel/triangulate.h"
+
+class QOpenGLFunctions_3_3_Core;
+
+/// Draws a triangulated mesh as flat-shaded faces plus its edges.
+///
+/// The edge pass is what makes the result read as a model rather than a blob:
+/// faces are pushed back with a polygon offset so the edge lines sit cleanly on
+/// top of them instead of z-fighting.
+class MeshRenderer {
+public:
+    bool initialize(QOpenGLFunctions_3_3_Core* gl);
+    void setMesh(QOpenGLFunctions_3_3_Core* gl, const wb::RenderMesh& mesh);
+    void draw(QOpenGLFunctions_3_3_Core* gl, const glm::mat4& viewProjection);
+    void destroy(QOpenGLFunctions_3_3_Core* gl);
+
+    int triangleCount() const { return solidVertexCount_ / 3; }
+
+private:
+    QOpenGLShaderProgram solidProgram_;
+    QOpenGLShaderProgram edgeProgram_;
+
+    unsigned int solidVao_ = 0;
+    unsigned int solidVbo_ = 0;
+    int solidVertexCount_ = 0;
+
+    unsigned int edgeVao_ = 0;
+    unsigned int edgeVbo_ = 0;
+    int edgeVertexCount_ = 0;
+};

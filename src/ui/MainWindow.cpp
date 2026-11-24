@@ -11,6 +11,7 @@
 #include <QMenuBar>
 #include <QMessageBox>
 #include <QStatusBar>
+#include <QTimer>
 #include <QToolBar>
 #include <QVBoxLayout>
 #include <QWidget>
@@ -60,6 +61,17 @@ MainWindow::MainWindow(QWidget* parent)
         tr("Middle-drag to orbit  ·  Shift+middle-drag to pan  ·  Wheel to zoom"));
 
     connect(viewport_, &Viewport::viewChanged, this, &MainWindow::refreshStatus);
+
+    // Deferred: a modal dialog must not open from inside initializeGL.
+    connect(viewport_, &Viewport::initializationFailed, this, [this](const QString& reason) {
+        QTimer::singleShot(0, this, [this, reason] {
+            QMessageBox::critical(this, tr("Workbench"),
+                                  tr("The 3D viewport could not start.\n\n%1\n\n"
+                                     "Update your graphics driver, or run on a machine with "
+                                     "OpenGL 3.3 support.")
+                                      .arg(reason));
+        });
+    });
 }
 
 void MainWindow::createActions()
@@ -200,9 +212,7 @@ void MainWindow::resetView()
 
 void MainWindow::zoomExtents()
 {
-    // Nothing to frame yet. Once the model exists this should use its bounds.
-    viewport_->camera().reset();
-    viewport_->update();
+    viewport_->zoomExtents();
     refreshStatus();
 }
 

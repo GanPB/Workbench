@@ -2,9 +2,9 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
-Last updated: 2026-11-24 (session 2: zoom fixes)
-Current milestone: **M1 (Shell) — complete**
-Next milestone: **M2 (Kernel v1)**
+Last updated: 2026-11-24 (session 3: kernel and solid rendering)
+Current milestone: **M1 (Shell) — complete**, **M2 (Kernel v1) — core done**
+Next milestone: **M3 (Draw)**
 
 ---
 
@@ -32,6 +32,85 @@ cmake --build build
 (cd build && ctest --output-on-failure)
 ```
 
+## Session 3 — essentials pass, then M2
+
+### Essentials added before moving on
+
+- **Compiler warnings enabled** (`-Wall -Wextra -Wpedantic -Wshadow`, `/W4` on MSVC) for every
+target via a `workbench_warnings()` helper. The tree builds warning-free.
+- **`tests/camera_test.cpp`** — the camera maths was completely untested and is the most intricate
+  code in the project. No Qt, no GL, no window. Covers: eye at exactly the orbit distance, centre
+  ray aimed at the target, orbit preserving target/distance and clamping at the pole, **pan moving
+  the view by exactly the drag distance in pixels**, **zoom-to-cursor anchoring in both projections
+  including 40 consecutive wheel steps**, zoom clamps staying finite, projection switch keeping the
+  centre, and `frame()` fitting the bounding sphere.
+- **GL failure is now visible.** `Viewport` emits `initializationFailed()` and `MainWindow` shows a
+  message box (deferred out of `initializeGL`), instead of the app silently showing an empty window.
+
+### M2 — geometry kernel (`src/kernel/`, no Qt, no GL)
+
+| File | Contents |
+|---|---|
+| `types.h` | `Vec3` (double), `kGeometryEpsilon`, `kWeldTolerance` (1e-6) |
+| `mesh.h/.cpp` | Half-edge mesh: vertices, half-edges with mutual twins, faces, edge slots, spatial-hash vertex welding, `mergeCoplanarFaces()` |
+| `triangulate.h/.cpp` | Per-face planar ear clipping into flat `f32` buffers + unique edge line pairs |
+| `shapes.h/.cpp` | `makeBox(min, max)` with outward CCW winding |
+
+Key behaviours:
+
+- **Sticky geometry** works at face-creation time: `addVertexWelded()` snaps corners to existing
+  vertices within 1 µm, and `addFace()` stitches twins when a neighbour already owns the opposite
+  direction of an edge. Drawing against existing geometry therefore merges automatically.
+- **Non-manifold input is refused**, not silently corrupted: a third face on an edge, a repeated
+  directed edge, or a degenerate loop returns -1 with no state change (validated before mutation).
+- **`mergeCoplanarFaces()`** is the heal step: union-find over adjacent faces with matching normals,
+  boundary-loop extraction for the merged region, then a rebuild **into a scratch mesh** so a
+  failure cannot leave the real mesh corrupt. Groups with holes are refused for now.
+- **`validate()`** checks twin symmetry, next/prev agreement, per-face loop closure and foreign
+  half-edges. Every test calls it after every mutation.
+
+Deliberately deferred: **mesh-wide `weld()`** and **`splitFaceByLine()`**. Both are only needed once
+editing introduces near-coincident vertices and drawn lines that cross existing faces, i.e. in M3.
+Creation-time welding is what M2 actually needs.
+
+### M2 — solid rendering (`src/render/MeshRenderer`)
+
+- Flat-shaded solid pass with two-sided lighting (`gl_FrontFacing` flips the normal), so an open
+  face still looks solid from behind, as SketchUp behaves.
+- **Faces are drawn with `glPolygonOffset(1, 1)`** so the edge pass wins the depth test cleanly at
+  any zoom level. This is the trick that makes it read as a model instead of a blob.
+- `Viewport` now builds a temporary 1 m cube on the ground, frames the camera on it at startup, and
+  `View → Zoom Extents` frames real scene bounds (`Viewport::zoomExtents()`), so that placeholder is
+  gone.
+
+### Verification
+
+```
+cd build && ctest --output-on-failure
+1/3 render_smoke  Passed
+2/3 camera_test   Passed
+3/3 kernel_test   Passed
+```
+
+`kernel_test` asserts: box is 8 vertices / 12 edges / 6 faces / 24 half-edges with Euler = 2;
+every half-edge is twinned; all normals point outward; 12 triangles; surface area and signed volume
+match analytically; two welded quads give 6 vertices / 7 edges / 2 faces with a mutual twin on each
+side of the shared edge; coplanar merge reduces two quads to one 6-gon with the interior edge gone
+and the area preserved; merging a box is a no-op; degenerate and duplicate faces are rejected
+without corrupting state.
+
+`render_smoke` renders the box (`build/render_box.png`) and asserts the top face is shaded
+(luminance 200 vs background 239) and that edges are darker than faces (45 vs 200) at their
+projected pixels. Frame inspected: correct occlusion, clean 1px edges, grid and axes behind.
+
+### Not verified
+
+- The app window with the box has still not been seen (no display server). `timeout 3 ./workbench`
+  under the offscreen platform runs without crashing.
+- Face picking, selection, and any tool interaction do not exist yet.
+- Triangles are unindexed (3 vertices each) — fine at this scale, revisit for large models.
+- `kWeldTolerance` is a fixed 1 µm; for very large or very small models it should become relative.
+
 ## File map
 
 | Path | Role |
@@ -42,11 +121,18 @@ cmake --build build
 | `src/render/Viewport.{h,cpp}` | `QOpenGLWidget`: GL init, draw, orbit/pan/zoom input |
 | `src/render/Camera.{h,cpp}` | Turntable camera, `f64`, perspective/ortho, `rayThrough()` for future picking |
 | `src/render/Grid.{h,cpp}` | Procedural antialiased ground grid + axis lines |
+| `src/render/MeshRenderer.{h,cpp}` | Flat-shaded solid pass + depth-biased edge pass |
+| `src/kernel/types.h` | `Vec3`, tolerances |
+| `src/kernel/mesh.{h,cpp}` | Half-edge mesh, welding, face stitching, coplanar merge, validation |
+| `src/kernel/triangulate.{h,cpp}` | Planar ear clipping → flat render buffers |
+| `src/kernel/shapes.{h,cpp}` | `makeBox()` |
 | `tests/render_smoke.cpp` | Offscreen FBO render + pixel assertions |
+| `tests/camera_test.cpp` | Camera maths invariants, no GL needed |
+| `tests/kernel_test.cpp` | Topology, orientation, volume, stitching, merge |
 | `AGENTS.md` | Entry point for AI sessions; rules |
 | `docs/PROJECT_GUIDE.md` | Vision, stack, architecture, decisions |
 
-Not yet present (by design): `src/kernel/`, `src/model/`, `src/infer/`, `src/tools/`, `src/io/`.
+Not yet present (by design): `src/model/`, `src/infer/`, `src/tools/`, `src/io/`.
 
 ## What was done — session 2026-11-24
 
@@ -141,38 +227,34 @@ MSAA interaction with 1px lines — both need a machine with a display to confir
   wiring, menus, tool bar and measurements box are compiled and constructed but not visually
   confirmed. First thing to do on a machine with a display: `./build/workbench` and check that the
   grid, axes and camera feel right.
-- **Camera input (orbit/pan/zoom) is untested.** Implemented but neither unit-tested nor
-  hand-tested. `render_smoke` only exercises `viewProjection()` at the default pose.
-- `View ▸ Zoom Extents` currently just resets the view — there is no model to frame yet
-  (`Camera::frame(center, radius)` already exists for when there is).
 - Zoom behaviour at the *floor* (0.01) and the *ceiling* has only been checked by rendering stills,
-  not by hand while orbiting.
-- Uncommitted as of this session: the zoom fixes are in the working tree, not in a commit.
+  not by hand while orbiting. (Superseded for the maths by `camera_test`, added in session 3; the
+  feel still needs a display.)
 - The measurements box accepts text and only prints a status hint; it is wired to the tool system
   in M3.
 - Tool bar entries are present but disabled (they document the scope).
 - `File ▸ New/Open/Save` are present but disabled until M6.
 
-## Next up — M2 (Kernel v1)
+## Next up — M3 (Draw)
 
 In order:
 
-1. Create `src/kernel/` with **no Qt and no GL includes**: `types.h` (`Vec3`/`dvec3` aliases,
-   epsilon, weld tolerance), and half-edge structures (vertex → outgoing half-edge, half-edge →
-   twin/next/face, face → half-edge).
-2. `Mesh`: `addFaceBoundary(points)` (planar polygon, CCW), fan/ear-clipping triangulation with
-   holes, `weld(tolerance)` via spatial hash, `boundaryLoops(face)`.
-3. `heal()`: split edges at T-junctions, merge coplanar adjacent faces, drop orphan edges. Keep it
-   a single entry point every mutation calls.
-4. `Triangulator`: mesh → flat `f32` position/normal buffers + edge line buffer, in the structure-
-   of-arrays layout the renderer wants.
-5. `src/render/MeshRenderer`: solid pass with per-face normals and a **depth-biased edge pass**.
-6. Prove it: hardcode a 1×1×1 box at the origin, render it in `render_smoke`, assert the top face
-   color appears at the projected center-top and that edge pixels are darker than face pixels.
-7. Wire `Zoom Extents` to real model bounds once a mesh exists.
+1. `src/model/`: a `Document` owning entities with **stable ids** (never reused) plus dirty
+   tracking, so the renderer rebuilds only what changed. `Viewport` stops creating the cube itself.
+2. `src/infer/`: candidate generation and ranking — endpoint, midpoint, on-edge, on-face, axis
+   projection, parallel/perpendicular to the previous edge — with a **pixel-space** snap tolerance.
+   Pure functions, unit-testable without a window.
+3. `src/tools/`: `PointTool` state machine (idle → collecting → preview → commit → chain) plus the
+   shared Measurements-box input path.
+4. Line tool, then Rectangle (four corners via inference), then click and box selection with an
+   overlay pass for previews and highlighting.
+5. `Mesh::splitFaceByLine()` and `splitEdge()`, plus the T-junction handling they need: the line
+   tool is the first thing that writes into existing geometry.
+6. Extend `kernel_test` with split/heal identity cases, and `render_smoke` with an inference
+   overlay frame.
 
-Acceptance for M2: a box renders with crisp edges and no z-fighting; `split` + `heal` is an
-identity on that box (unit test); `render_smoke` extended with the box assertions.
+Acceptance for M3: draw a rectangle on the ground, draw a line across it, see it split into two
+faces — snapping to existing endpoints and midpoints, with typed dimensions respected.
 
 ## Open questions
 

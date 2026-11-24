@@ -6,6 +6,9 @@
 
 #include <algorithm>
 
+#include "kernel/shapes.h"
+#include "kernel/triangulate.h"
+
 Viewport::Viewport(QWidget* parent)
     : QOpenGLWidget(parent)
 {
@@ -22,6 +25,7 @@ Viewport::~Viewport()
     if (!ready_) return;
     makeCurrent();
     grid_.destroy(this);
+    meshRenderer_.destroy(this);
     doneCurrent();
 }
 
@@ -30,9 +34,10 @@ void Viewport::initializeGL()
     // Headless platforms (Qt's "offscreen" plugin) cannot back a QOpenGLWidget
     // with a real context; bail out instead of calling through null pointers.
     if (!initializeOpenGLFunctions()) {
-        qWarning() << "Viewport: OpenGL 3.3 core functions are unavailable; "
-                      "nothing will be drawn.";
+        const QString reason = tr("OpenGL 3.3 core is not available on this system.");
+        qWarning() << "Viewport:" << reason;
         ready_ = false;
+        emit initializationFailed(reason);
         return;
     }
 
@@ -47,7 +52,14 @@ void Viewport::initializeGL()
     glDisable(GL_CULL_FACE);
 
     ready_ = grid_.initialize(this);
-    if (!ready_) qWarning() << "Grid failed to initialize; viewport will render empty.";
+    if (!ready_) {
+        const QString reason = tr("The viewport shaders failed to compile.");
+        qWarning() << "Viewport:" << reason;
+        emit initializationFailed(reason);
+        return;
+    }
+
+    buildScene();
 }
 
 void Viewport::resizeGL(int w, int h)
@@ -74,8 +86,48 @@ void Viewport::paintGL()
 
     grid_.draw(this, camera_.viewProjection(), camera_.target(), camera_.distance());
 
-    // Future: solid pass, edge pass (depth-biased), overlay pass for
-    // inference graphics and selection.
+    if (sceneReady_) meshRenderer_.draw(this, camera_.viewProjection());
+
+    // Future: overlay pass for inference graphics and selection.
+}
+
+void Viewport::buildScene()
+{
+    // Placeholder content until the document exists (M3): a 1 m cube standing
+    // on the ground plane. Everything below this line is what the document will
+    // feed once there is one.
+    mesh_ = wb::makeBox(wb::Vec3(-0.5, -0.5, 0.0), wb::Vec3(0.5, 0.5, 1.0));
+
+    sceneReady_ = meshRenderer_.initialize(this);
+    if (!sceneReady_) {
+        const QString reason = tr("The model shaders failed to compile.");
+        qWarning() << "Viewport:" << reason;
+        emit initializationFailed(reason);
+        return;
+    }
+    meshRenderer_.setMesh(this, wb::triangulate(mesh_));
+
+    if (!framed_) {
+        wb::Vec3 min;
+        wb::Vec3 max;
+        mesh_.bounds(min, max);
+        camera_.frame(0.5 * (min + max), 0.5 * glm::length(max - min));
+        framed_ = true;
+    }
+}
+
+void Viewport::zoomExtents()
+{
+    if (mesh_.vertexCount() == 0) {
+        camera_.reset();
+    } else {
+        wb::Vec3 min;
+        wb::Vec3 max;
+        mesh_.bounds(min, max);
+        camera_.frame(0.5 * (min + max), std::max(0.5 * glm::length(max - min), 1e-3));
+    }
+    emit viewChanged();
+    update();
 }
 
 void Viewport::mousePressEvent(QMouseEvent* event)

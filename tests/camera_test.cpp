@@ -1,0 +1,223 @@
+// Camera maths tests. No Qt, no GL, no window: the camera is pure geometry, and
+// these are the invariants the mouse interaction depends on.
+//
+// The two that matter most:
+//   * zooming with the cursor anchored keeps the world point under the cursor
+//     under the cursor, in both projections;
+//   * panning by N pixels moves the view by exactly N pixels.
+
+#include <cmath>
+#include <cstdio>
+
+#include <glm/glm.hpp>
+
+#include "render/Camera.h"
+
+namespace {
+
+int g_failures = 0;
+
+void check(bool condition, const char* what)
+{
+    if (!condition) {
+        std::printf("camera_test: FAIL - %s\n", what);
+        ++g_failures;
+    }
+}
+
+bool near(double a, double b, double epsilon = 1e-9)
+{
+    return std::abs(a - b) <= epsilon;
+}
+
+/// World point under a screen position: the cursor ray intersected with the
+/// plane through the orbit target. Mirrors what zoom() anchors on.
+glm::dvec3 groundPointUnderCursor(const Camera& camera, const glm::dvec2& cursor)
+{
+    const Ray ray = camera.rayThrough(cursor);
+    const glm::dvec3 planeNormal = glm::normalize(camera.target() - camera.eye());
+    const double denominator = glm::dot(ray.dir, planeNormal);
+    if (std::abs(denominator) < 1e-12) return camera.target();
+    const double t = glm::dot(camera.target() - ray.origin, planeNormal) / denominator;
+    return ray.origin + ray.dir * t;
+}
+
+/// Project a world point to pixels (Qt convention: y grows downwards).
+glm::dvec2 projectToPixels(const Camera& camera, const glm::dvec3& world, int width, int height)
+{
+    const glm::vec4 clip = camera.viewProjection() * glm::vec4(world, 1.0);
+    const glm::vec3 ndc = glm::vec3(clip) / clip.w;
+    return {static_cast<double>(ndc.x * 0.5f + 0.5f) * width,
+            (1.0 - static_cast<double>(ndc.y * 0.5f + 0.5f)) * height};
+}
+
+constexpr int kWidth = 1280;
+constexpr int kHeight = 800;
+
+void testDefaults()
+{
+    Camera camera;
+    camera.setViewport(kWidth, kHeight);
+
+    check(near(glm::length(camera.eye() - camera.target()), camera.distance(), 1e-9),
+          "eye sits at exactly the orbit distance from the target");
+    check(camera.distance() > 1.0, "default view is zoomed out enough to see the ground");
+    check(!camera.orthographic(), "default projection is perspective");
+
+    // The centre pixel must look straight at the orbit target.
+    const Ray centre = camera.rayThrough({kWidth * 0.5, kHeight * 0.5});
+    const glm::dvec3 toTarget = camera.target() - centre.origin;
+    const double offAxis = glm::length(glm::cross(glm::normalize(toTarget), centre.dir));
+    check(offAxis < 1e-9, "centre ray points at the orbit target");
+}
+
+void testOrbitKeepsTheTarget()
+{
+    Camera camera;
+    camera.setViewport(kWidth, kHeight);
+
+    const glm::dvec3 target = camera.target();
+    const double distance = camera.distance();
+
+    camera.orbit(120.0, 60.0);
+    check(glm::length(camera.target() - target) < 1e-12, "orbit does not move the target");
+    check(near(glm::length(camera.eye() - target), distance, 1e-9), "orbit keeps the distance");
+
+    // Orbiting past the poles must not flip or degenerate the basis.
+    camera.orbit(0.0, 100000.0);
+    const glm::dvec3 forward = glm::normalize(camera.target() - camera.eye());
+    check(std::isfinite(forward.x) && std::isfinite(forward.y) && std::isfinite(forward.z),
+          "orbit stays finite when dragged past the pole");
+    check(std::abs(forward.z) < 0.9999, "orbit clamps just short of the pole");
+}
+
+void testPanMovesExactlyByPixels()
+{
+    Camera camera;
+    camera.setViewport(kWidth, kHeight);
+
+    const glm::dvec3 world = camera.target();
+    const glm::dvec2 before = projectToPixels(camera, world, kWidth, kHeight);
+
+    const double dx = 137.0;
+    const double dy = -64.0;
+    camera.pan(dx, dy);
+
+    const glm::dvec2 after = projectToPixels(camera, world, kWidth, kHeight);
+
+    // Dragging right moves the world right on screen; dragging down moves it down.
+    check(std::abs((after.x - before.x) - dx) <= 1.0,
+          "pan moves the view horizontally by the drag distance in pixels");
+    check(std::abs((after.y - before.y) - dy) <= 1.0,
+          "pan moves the view vertically by the drag distance in pixels");
+}
+
+void testZoomKeepsTheCursorAnchored(bool orthographic)
+{
+    Camera camera;
+    camera.setViewport(kWidth, kHeight);
+    camera.setOrthographic(orthographic);
+
+    const glm::dvec2 cursor{940.0, 260.0};
+    const glm::dvec3 anchored = groundPointUnderCursor(camera, cursor);
+    const double distanceBefore = camera.distance();
+
+    // A one-unit segment in the view plane, used to measure apparent scale.
+    const glm::dvec3 forward = glm::normalize(camera.target() - camera.eye());
+    const glm::dvec3 right = glm::normalize(glm::cross(forward, glm::dvec3(0.0, 0.0, 1.0)));
+    const glm::dvec3 worldA = camera.target();
+    const glm::dvec3 worldB = camera.target() + right;
+    const auto apparentSize = [&] {
+        return glm::length(projectToPixels(camera, worldB, kWidth, kHeight) -
+                           projectToPixels(camera, worldA, kWidth, kHeight));
+    };
+
+    const double sizeBefore = apparentSize();
+    camera.zoom(3.0, cursor);
+    const double sizeAfter = apparentSize();
+
+    check(sizeAfter > sizeBefore * 1.2, "zooming in magnifies the view");
+    if (!orthographic)
+        check(camera.distance() < distanceBefore, "perspective zoom moves the eye closer");
+
+    const glm::dvec2 pixel = projectToPixels(camera, anchored, kWidth, kHeight);
+    check(std::abs(pixel.x - cursor.x) <= 1.0 && std::abs(pixel.y - cursor.y) <= 1.0,
+          orthographic ? "ortho zoom keeps the point under the cursor fixed"
+                       : "perspective zoom keeps the point under the cursor fixed");
+}
+
+void testZoomRepeatsAndRespectsLimits()
+{
+    Camera camera;
+    camera.setViewport(kWidth, kHeight);
+
+    const glm::dvec2 cursor{300.0, 500.0};
+    const glm::dvec3 anchored = groundPointUnderCursor(camera, cursor);
+
+    // A long wheel roll must stay anchored, not drift.
+    for (int i = 0; i < 40; ++i) camera.zoom(1.0, cursor);
+
+    const glm::dvec2 pixel = projectToPixels(camera, anchored, kWidth, kHeight);
+    check(std::abs(pixel.x - cursor.x) <= 2.0 && std::abs(pixel.y - cursor.y) <= 2.0,
+          "repeated zoom does not drift away from the cursor");
+
+    // Rolling past the clamp must not produce nonsense.
+    for (int i = 0; i < 100; ++i) camera.zoom(1.0, cursor);
+    check(camera.distance() > 0.0 && std::isfinite(camera.distance()),
+          "zoom clamps to a positive finite distance");
+
+    for (int i = 0; i < 400; ++i) camera.zoom(-1.0, cursor);
+    check(std::isfinite(camera.distance()), "zooming out stays finite");
+}
+
+void testProjectionSwitchKeepsTheCentre()
+{
+    Camera camera;
+    camera.setViewport(kWidth, kHeight);
+
+    const glm::dvec2 perspective = projectToPixels(camera, camera.target(), kWidth, kHeight);
+    camera.setOrthographic(true);
+    const glm::dvec2 orthographic = projectToPixels(camera, camera.target(), kWidth, kHeight);
+
+    check(std::abs(perspective.x - orthographic.x) <= 0.5 &&
+              std::abs(perspective.y - orthographic.y) <= 0.5,
+          "switching projection keeps the view centred on the target");
+}
+
+void testFrameFitsTheRadius()
+{
+    Camera camera;
+    camera.setViewport(kWidth, kHeight);
+
+    const glm::dvec3 centre{12.0, -4.0, 3.0};
+    const double radius = 25.0;
+    camera.frame(centre, radius);
+
+    check(glm::length(camera.target() - centre) < 1e-12, "frame moves the target to the centre");
+
+    // A point on the sphere edge must land inside the frame.
+    const glm::dvec2 top = projectToPixels(camera, centre + glm::dvec3(0.0, 0.0, radius), kWidth,
+                                           kHeight);
+    check(top.y > 0.0 && top.y < kHeight, "frame keeps the bounding sphere on screen");
+}
+
+}  // namespace
+
+int main()
+{
+    testDefaults();
+    testOrbitKeepsTheTarget();
+    testPanMovesExactlyByPixels();
+    testZoomKeepsTheCursorAnchored(false);
+    testZoomKeepsTheCursorAnchored(true);
+    testZoomRepeatsAndRespectsLimits();
+    testProjectionSwitchKeepsTheCentre();
+    testFrameFitsTheRadius();
+
+    if (g_failures == 0) {
+        std::printf("camera_test: PASS\n");
+        return 0;
+    }
+    std::printf("camera_test: %d failure(s)\n", g_failures);
+    return 1;
+}

@@ -12,6 +12,24 @@ find_package(Qt6 6.4 REQUIRED COMPONENTS Widgets OpenGL OpenGLWidgets)
 find_package(OpenGL REQUIRED)
 find_package(glm QUIET)
 
+function(workbench_warnings target)
+    if (MSVC)
+        target_compile_options(${target} PRIVATE /W4 /permissive-)
+    else()
+        target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic -Wshadow)
+    endif()
+endfunction()
+
+set(WORKBENCH_KERNEL_SOURCES
+    src/kernel/types.h
+    src/kernel/mesh.h
+    src/kernel/mesh.cpp
+    src/kernel/shapes.h
+    src/kernel/shapes.cpp
+    src/kernel/triangulate.h
+    src/kernel/triangulate.cpp
+)
+
 set(WORKBENCH_SOURCES
     src/main.cpp
     src/ui/MainWindow.h
@@ -20,11 +38,15 @@ set(WORKBENCH_SOURCES
     src/render/Camera.cpp
     src/render/Grid.h
     src/render/Grid.cpp
+    src/render/MeshRenderer.h
+    src/render/MeshRenderer.cpp
     src/render/Viewport.h
     src/render/Viewport.cpp
+    ${WORKBENCH_KERNEL_SOURCES}
 )
 
 qt_add_executable(workbench ${WORKBENCH_SOURCES})
+workbench_warnings(workbench)
 
 target_include_directories(workbench PRIVATE src)
 target_compile_definitions(workbench PRIVATE WORKBENCH_VERSION="${PROJECT_VERSION}")
@@ -56,9 +78,13 @@ if (BUILD_TESTING)
         src/render/Camera.cpp
         src/render/Grid.h
         src/render/Grid.cpp
+        src/render/MeshRenderer.h
+        src/render/MeshRenderer.cpp
+        ${WORKBENCH_KERNEL_SOURCES}
     )
     target_include_directories(render_smoke PRIVATE src)
     target_link_libraries(render_smoke PRIVATE Qt6::Gui Qt6::OpenGL OpenGL::GL)
+    workbench_warnings(render_smoke)
 
     if (glm_FOUND)
         target_link_libraries(render_smoke PRIVATE glm::glm)
@@ -71,4 +97,37 @@ if (BUILD_TESTING)
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
         WORKING_DIRECTORY "${CMAKE_BINARY_DIR}"
     )
+
+    # Camera maths needs no window and no GL context at all.
+    add_executable(camera_test
+        tests/camera_test.cpp
+        src/render/Camera.h
+        src/render/Camera.cpp
+    )
+    target_include_directories(camera_test PRIVATE src)
+    workbench_warnings(camera_test)
+
+    if (glm_FOUND)
+        target_link_libraries(camera_test PRIVATE glm::glm)
+    else()
+        target_include_directories(camera_test PRIVATE ${GLM_INCLUDE_DIR})
+    endif()
+
+    add_test(NAME camera_test COMMAND camera_test)
+
+    # Geometry kernel: no Qt, no GL, no window.
+    add_executable(kernel_test
+        tests/kernel_test.cpp
+        ${WORKBENCH_KERNEL_SOURCES}
+    )
+    target_include_directories(kernel_test PRIVATE src)
+    workbench_warnings(kernel_test)
+
+    if (glm_FOUND)
+        target_link_libraries(kernel_test PRIVATE glm::glm)
+    else()
+        target_include_directories(kernel_test PRIVATE ${GLM_INCLUDE_DIR})
+    endif()
+
+    add_test(NAME kernel_test COMMAND kernel_test)
 endif()
