@@ -111,7 +111,10 @@ public:
     ///   vertices move and the neighbours stretch with it — pushing the top of a
     ///   box makes it taller, pushing a wall slides that wall and stretches the
     ///   faces around it. If that would leave any face non-planar (half of a split
-    ///   face, for example), the move is refused and nothing changes.
+    ///   face, for example), a detached volume is used when safe. A face with a
+    ///   border edge also gets a detached volume so its floor cannot be pulled
+    ///   away; an inward detached push that would overlap a coplanar neighbour
+    ///   is refused.
     ///
     /// Returns the moved face index, or -1.
     int extrudeFace(int face, double distance, bool asNew = false);
@@ -120,7 +123,8 @@ public:
     /// its neighbours. The source face stays where it is and becomes the floor
     /// of the new volume, which is how a push/pull on half of a divided face
     /// has to work: its neighbours cannot follow, so new geometry is created
-    /// instead of an edit being refused.
+    /// instead of an edit being refused. Returns -1 when a swept wall would
+    /// overlap a coplanar neighbouring face.
     int extrudeFaceDetached(int face, double distance);
 
     /// Translates the given vertices by `delta`. Connected faces are dragged

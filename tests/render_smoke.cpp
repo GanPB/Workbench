@@ -365,28 +365,94 @@ int main(int argc, char** argv)
     const bool edgeOnScreen =
         projectToPixel(boxViewProjection, {0.5, -0.5, 0.5}, edgeX, edgeY);  // nearest vertical edge
 
+    int boxFaceLum = 0;
     if (!faceOnScreen || !edgeOnScreen) {
         std::printf("render_smoke: box probes project off-screen\n");
         ok = false;
     } else {
-        const int faceLum = luminance(boxFrame.pixel(faceX, faceY));
+        boxFaceLum = luminance(boxFrame.pixel(faceX, faceY));
         const int edgeLum = darkestLuminanceNear(boxFrame, edgeX, edgeY);
         const int clearLum = luminance(kClear);
 
         std::printf("render_smoke: box top face luminance %d at (%d,%d), "
                     "edge luminance %d at (%d,%d), background %d\n",
-                    faceLum, faceX, faceY, edgeLum, edgeX, edgeY, clearLum);
+                    boxFaceLum, faceX, faceY, edgeLum, edgeX, edgeY, clearLum);
 
-        if (faceLum > clearLum - 10 || faceLum < 120) {
+        if (boxFaceLum > clearLum - 10 || boxFaceLum < 120) {
             std::printf("render_smoke: top face is not shaded as a solid\n");
             ok = false;
         }
-        if (edgeLum >= faceLum * 3 / 5) {
+        if (edgeLum >= boxFaceLum * 3 / 5) {
             std::printf("render_smoke: edges are not darker than faces\n");
             ok = false;
         }
         if (drawnPixels(boxFrame) < 100000) {
             std::printf("render_smoke: box did not fill the expected part of the view\n");
+            ok = false;
+        }
+    }
+
+    // --- X-ray: glassy faces, and the far corner edge comes into view --------
+    if (faceOnScreen) {
+        // The vertical edge diagonally opposite the eye is the one the solid
+        // view hides behind the front faces.
+        const glm::dvec3 eye = boxCamera.eye();
+        const double oppositeX = eye.x >= 0.0 ? -0.5 : 0.5;
+        const double oppositeY = eye.y >= 0.0 ? -0.5 : 0.5;
+        int hiddenX = 0;
+        int hiddenY = 0;
+        const bool hiddenOnScreen =
+            projectToPixel(boxViewProjection, {oppositeX, oppositeY, 0.5}, hiddenX, hiddenY);
+
+        // The far vertical edge should be hidden behind the front faces in the
+        // solid view and drawn in the x-ray view. Look in a small window: the
+        // edge is one pixel wide and the probe is on a rounded projection.
+        const int kEdgeSearch = 3;
+        const int solidHiddenLum = hiddenOnScreen
+                                       ? darkestLuminanceNear(boxFrame, hiddenX, hiddenY, kEdgeSearch)
+                                       : 0;
+
+        meshRenderer.setXray(true);
+        renderFrame(gl, grid, boxCamera, &meshRenderer);
+        const QImage xrayFrame = fbo.toImage().convertToFormat(QImage::Format_RGB32);
+        xrayFrame.save(QStringLiteral("render_box_xray.png"));
+
+        const int xrayFaceLum = luminance(xrayFrame.pixel(faceX, faceY));
+        const int xrayHiddenLum =
+            hiddenOnScreen ? darkestLuminanceNear(xrayFrame, hiddenX, hiddenY, kEdgeSearch) : -1;
+        std::printf("render_smoke: x-ray top face %d (solid %d), hidden corner edge %d -> %d "
+                    "at (%d,%d)\n",
+                    xrayFaceLum, boxFaceLum, solidHiddenLum, xrayHiddenLum, hiddenX, hiddenY);
+
+        if (xrayFaceLum <= boxFaceLum) {
+            std::printf("render_smoke: x-ray faces are not more transparent than solid ones\n");
+            ok = false;
+        }
+        if (!hiddenOnScreen) {
+            std::printf("render_smoke: the far corner of the box projects off-screen\n");
+            ok = false;
+        } else if (xrayHiddenLum >= solidHiddenLum - 20) {
+            std::printf("render_smoke: the hidden corner edge is not visible in x-ray\n");
+            ok = false;
+        }
+
+        meshRenderer.setXray(false);
+        renderFrame(gl, grid, boxCamera, &meshRenderer);
+        const QImage restoredFrame = fbo.toImage().convertToFormat(QImage::Format_RGB32);
+        const int restoredFaceLum = luminance(restoredFrame.pixel(faceX, faceY));
+        const int restoredHiddenLum = hiddenOnScreen
+                                          ? darkestLuminanceNear(restoredFrame, hiddenX, hiddenY,
+                                                                 kEdgeSearch)
+                                          : -1;
+        std::printf("render_smoke: solid restore top face %d, hidden corner edge %d\n",
+                    restoredFaceLum, restoredHiddenLum);
+
+        if (std::abs(restoredFaceLum - boxFaceLum) > 2) {
+            std::printf("render_smoke: disabling x-ray did not restore solid face shading\n");
+            ok = false;
+        }
+        if (hiddenOnScreen && std::abs(restoredHiddenLum - solidHiddenLum) > 2) {
+            std::printf("render_smoke: disabling x-ray did not restore depth-tested edges\n");
             ok = false;
         }
     }

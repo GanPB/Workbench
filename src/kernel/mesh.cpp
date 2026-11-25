@@ -887,13 +887,17 @@ int Mesh::extrudeFace(int face, double distance, bool asNew)
     if (count < 3) return -1;
 
     int stitched = 0;
+    int border = 0;
     for (int i = 0; i < count; ++i) {
         const int a = loop[i];
         const int b = loop[(i + 1) % count];
         const auto it = edgeSlots_.find(std::minmax(a, b));
         if (it == edgeSlots_.end()) continue;
         const int halfEdge = it->second[a < b ? 0 : 1];
-        if (halfEdge >= 0 && halfEdges_[halfEdge].twin >= 0) ++stitched;
+        if (halfEdge < 0 || halfEdges_[halfEdge].twin < 0)
+            ++border;
+        else
+            ++stitched;
     }
 
     // A face that already touches another one is part of a surface: push/pull
@@ -908,7 +912,12 @@ int Mesh::extrudeFace(int face, double distance, bool asNew)
         // neighbour that would turn over means the push is trying to pass
         // through the solid, which stays refused.
         const Vec3 delta = faces_[face].normal * distance;
-        if (asNew) return extrudeFaceDetached(face, distance);
+        // Detached volumes deliberately keep a private copy of their base
+        // vertices, so a side face has at least one border edge even though its
+        // other edges are stitched to the new volume. Moving that face would
+        // pull its private base edge away from the floor. Stand another volume
+        // on it instead, leaving the existing figure closed.
+        if (asNew || border > 0) return extrudeFaceDetached(face, distance);
 
         switch (neighbourEffect(*this, loop, delta)) {
             case NeighbourEffect::Flip: return -1;
@@ -969,6 +978,87 @@ int Mesh::extrudeFaceDetached(int face, double distance)
 
     const Vec3 normal = faces_[face].normal;
     const bool forward = distance > 0.0;
+    const Vec3 delta = normal * distance;
+
+    // A detached volume owns fresh vertices because its source face may already
+    // have two neighbours on an edge. That is safe while the volume grows away
+    // from the solid, but an inward push on a split side can sweep one of its
+    // boundary walls across a coplanar neighbour (the bottom or top face of a
+    // box). Adding that wall would create two independent faces in the same
+    // plane, which renders as z-fighting and looks like the neighbour vanished.
+    // Refuse the edit until the adjacent face can be split and stitched as part
+    // of a real attached extrusion.
+    const auto pointStrictlyInsideFace = [this](int candidateFace, const Vec3& point) {
+        const std::vector<int> candidateLoop = faceLoop(candidateFace);
+        if (candidateLoop.size() < 3) return false;
+
+        const Vec3 candidateNormal = faces_[candidateFace].normal;
+        const Vec3 origin = vertices_[candidateLoop.front()].position;
+        if (std::abs(glm::dot(point - origin, candidateNormal)) > 1e-7) return false;
+
+        const Vec3 helper = std::abs(candidateNormal.x) < 0.9 ? Vec3(1.0, 0.0, 0.0)
+                                                               : Vec3(0.0, 1.0, 0.0);
+        const Vec3 u = glm::normalize(glm::cross(helper, candidateNormal));
+        const Vec3 v = glm::cross(candidateNormal, u);
+        const Vec3 relative = point - origin;
+        const glm::dvec2 query(glm::dot(relative, u), glm::dot(relative, v));
+
+        bool inside = false;
+        for (std::size_t i = 0; i < candidateLoop.size(); ++i) {
+            const Vec3& a3 = vertices_[candidateLoop[i]].position;
+            const Vec3& b3 = vertices_[candidateLoop[(i + 1) % candidateLoop.size()]].position;
+            const Vec3 aRelative = a3 - origin;
+            const Vec3 bRelative = b3 - origin;
+            const glm::dvec2 a(glm::dot(aRelative, u), glm::dot(aRelative, v));
+            const glm::dvec2 b(glm::dot(bRelative, u), glm::dot(bRelative, v));
+            const glm::dvec2 edge = b - a;
+            const glm::dvec2 toQuery = query - a;
+            const double edgeLengthSquared = glm::dot(edge, edge);
+            const double cross = edge.x * toQuery.y - edge.y * toQuery.x;
+            if (std::abs(cross) <= 1e-9 && edgeLengthSquared > kGeometryEpsilon) {
+                const double along = glm::dot(toQuery, edge) / edgeLengthSquared;
+                if (along >= 0.0 && along <= 1.0) return false;  // shared boundary only
+            }
+
+            if ((a.y > query.y) != (b.y > query.y)) {
+                const double crossing = (b.x - a.x) * (query.y - a.y) / (b.y - a.y) + a.x;
+                if (query.x < crossing) inside = !inside;
+            }
+        }
+        return inside;
+    };
+
+    const auto wallSweepsIntoNeighbour = [&](int from, int to) {
+        const auto slot = edgeSlots_.find(std::minmax(from, to));
+        if (slot == edgeSlots_.end()) return false;
+
+        const int halfEdge = slot->second[from < to ? 0 : 1];
+        if (halfEdge < 0 || halfEdges_[halfEdge].twin < 0) return false;
+        const int neighbour = halfEdges_[halfEdges_[halfEdge].twin].face;
+        if (neighbour < 0 || neighbour == face) return false;
+
+        const Vec3 edge = vertices_[to].position - vertices_[from].position;
+        const Vec3 wallNormal = glm::cross(edge, delta);
+        const double wallLength = glm::length(wallNormal);
+        if (wallLength <= kGeometryEpsilon) return false;
+
+        const Vec3 neighbourNormal = faces_[neighbour].normal;
+        const double alignment = std::abs(glm::dot(wallNormal / wallLength, neighbourNormal));
+        if (alignment < 1.0 - 1e-9) return false;
+
+        const Vec3 sourceMidpoint =
+            0.5 * (vertices_[from].position + vertices_[to].position);
+        // Sampling along the swept edge catches both the normal-sized push and
+        // a longer push that enters and then exits the neighbouring polygon.
+        for (const double fraction : {0.25, 0.5, 0.75, 1.0}) {
+            if (pointStrictlyInsideFace(neighbour, sourceMidpoint + delta * fraction)) return true;
+        }
+        return false;
+    };
+
+    for (int i = 0; i < count; ++i) {
+        if (wallSweepsIntoNeighbour(loop[i], loop[(i + 1) % count])) return -1;
+    }
 
     // The new volume gets its own boundary vertices, sitting exactly on the
     // face's boundary. Reusing the face's vertices would put a third face on

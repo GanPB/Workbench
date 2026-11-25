@@ -34,6 +34,7 @@ out vec4 FragColor;
 
 uniform vec3 uBaseColor;
 uniform vec3 uKeyDirection;
+uniform float uAlpha;
 
 void main()
 {
@@ -46,7 +47,7 @@ void main()
 
     // Selection/hover cue: a blue tint that still reads as a shaded surface.
     vec3 color = mix(uBaseColor * shade, vec3(0.42, 0.60, 0.92) * (0.65 + 0.35 * shade), clamp(vHighlight, 0.0, 1.0));
-    FragColor = vec4(color, 1.0);
+    FragColor = vec4(color, uAlpha);
 }
 )";
 
@@ -203,8 +204,19 @@ void MeshRenderer::draw(QOpenGLFunctions_3_3_Core* gl, const glm::mat4& viewProj
     // --- Faces -------------------------------------------------------------
     if (solidVertexCount_ > 0) {
         gl->glEnable(GL_DEPTH_TEST);
-        gl->glDepthMask(GL_TRUE);
-        gl->glDisable(GL_BLEND);
+        // X-ray faces are glass: they never occlude what is behind them, so
+        // every edge of the model stays drawable.
+        gl->glDepthMask(xray_ ? GL_FALSE : GL_TRUE);
+        if (xray_) {
+            gl->glEnable(GL_BLEND);
+            // Keep the destination alpha at 1: the framebuffer is read back as
+            // premultiplied RGBA, so writing glassy alpha into it turns every
+            // covered pixel white once it is un-premultiplied for display.
+            gl->glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE,
+                                    GL_ONE_MINUS_SRC_ALPHA);
+        } else {
+            gl->glDisable(GL_BLEND);
+        }
         gl->glDisable(GL_CULL_FACE);
 
         // Push faces away from the eye so the edge lines drawn next win the
@@ -217,6 +229,7 @@ void MeshRenderer::draw(QOpenGLFunctions_3_3_Core* gl, const glm::mat4& viewProj
                                glm::value_ptr(viewProjection));
         solidProgram_.setUniformValue("uBaseColor", QVector3D(0.91f, 0.92f, 0.94f));
         solidProgram_.setUniformValue("uKeyDirection", QVector3D(0.35f, -0.55f, 0.76f));
+        solidProgram_.setUniformValue("uAlpha", xray_ ? 0.25f : 1.0f);
 
         gl->glBindVertexArray(solidVao_);
         gl->glDrawArrays(GL_TRIANGLES, 0, solidVertexCount_);
@@ -228,20 +241,36 @@ void MeshRenderer::draw(QOpenGLFunctions_3_3_Core* gl, const glm::mat4& viewProj
 
     // --- Edges -------------------------------------------------------------
     if (edgeVertexCount_ > 0) {
-        gl->glEnable(GL_DEPTH_TEST);
-        gl->glDepthMask(GL_TRUE);
+        // In x-ray the depth buffer is empty (the faces above did not write it),
+        // so the far side of the model draws too; in the solid view it is tested
+        // normally and the hidden lines stay hidden.
+        if (xray_)
+            gl->glDisable(GL_DEPTH_TEST);
+        else
+            gl->glEnable(GL_DEPTH_TEST);
+        gl->glDepthMask(GL_FALSE);
         gl->glLineWidth(1.0f);
 
         edgeProgram_.bind();
         gl->glUniformMatrix4fv(edgeProgram_.uniformLocation("uViewProj"), 1, GL_FALSE,
                                glm::value_ptr(viewProjection));
-        edgeProgram_.setUniformValue("uColor", QVector3D(0.16f, 0.18f, 0.22f));
+        edgeProgram_.setUniformValue(
+            "uColor", xray_ ? QVector3D(0.30f, 0.33f, 0.38f) : QVector3D(0.16f, 0.18f, 0.22f));
 
         gl->glBindVertexArray(edgeVao_);
         gl->glDrawArrays(GL_LINES, 0, edgeVertexCount_);
         gl->glBindVertexArray(0);
         edgeProgram_.release();
     }
+
+    // Leave the context in the state expected by the next pass. In particular,
+    // x-ray deliberately disables depth writes and changes the blend equation;
+    // callers should not have to know which mesh pass ran to draw overlays.
+    gl->glDepthMask(GL_TRUE);
+    gl->glEnable(GL_DEPTH_TEST);
+    gl->glDisable(GL_POLYGON_OFFSET_FILL);
+    gl->glEnable(GL_BLEND);
+    gl->glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
 }
 
 void MeshRenderer::setOverlay(QOpenGLFunctions_3_3_Core* gl, const std::vector<float>& interleaved)

@@ -499,6 +499,15 @@ void Viewport::setUnit(wb::Unit unit)
     update();
 }
 
+void Viewport::setXray(bool on)
+{
+    if (on == xray_) return;
+
+    xray_ = on;
+    meshRenderer_.setXray(on);
+    update();
+}
+
 void Viewport::cancelTool()
 {
     resetToolActions();

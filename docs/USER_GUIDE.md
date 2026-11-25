@@ -34,7 +34,12 @@ check uses a separate offscreen OpenGL harness; it does not launch the widget ap
 | Frame a face | Double-click it (Select tool or no tool) |
 | Perspective/parallel | View menu |
 | Frame model | View -> Zoom Extents |
+| X-ray on/off | Settings -> X-Ray, or Ctrl+Shift+X |
 | Cancel the current tool action | Right-click or Esc |
+
+X-ray draws faces as glass, so the edges and corners on the far side of a solid show through it,
+and the grid and axes stay visible behind the model. It changes only how the model is drawn:
+selection, snapping and push/pull still work on the real faces.
 
 Zoom pivots on the geometry under the cursor. With the pointer over a face, that face grows in
 place and the camera stops before reaching it, so the view does not pass through the object being

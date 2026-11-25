@@ -23,6 +23,11 @@ public:
                  const std::vector<int>& highlightedFaces = {});
     void draw(QOpenGLFunctions_3_3_Core* gl, const glm::mat4& viewProjection);
 
+    /// X-ray: faces turn glassy and stop hiding the edges behind them, so the
+    /// whole wireframe of the model is visible.
+    void setXray(bool on) { xray_ = on; }
+    bool xray() const { return xray_; }
+
     /// Screen-space decoration: tool previews and snap markers. Drawn without
     /// depth testing so the rubber band never hides behind the model.
     void setOverlay(QOpenGLFunctions_3_3_Core* gl, const std::vector<float>& interleaved);
@@ -48,4 +53,6 @@ private:
     unsigned int overlayVao_ = 0;
     unsigned int overlayVbo_ = 0;
     int overlayVertexCount_ = 0;
+
+    bool xray_ = false;
 };

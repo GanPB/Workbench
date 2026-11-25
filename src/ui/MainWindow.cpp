@@ -421,6 +421,17 @@ void MainWindow::createMenus()
     viewMenu->addAction(zoomExtentsAct_);
     viewMenu->addAction(resetViewAct_);
 
+    QMenu* settingsMenu = menuBar()->addMenu(tr("&Settings"));
+    xrayAct_ = settingsMenu->addAction(tr("&X-Ray"));
+    xrayAct_->setCheckable(true);
+    xrayAct_->setShortcut(QKeySequence(tr("Ctrl+Shift+X")));
+    xrayAct_->setStatusTip(
+        tr("Draw faces as glass so every edge and corner of the model is visible."));
+    connect(xrayAct_, &QAction::toggled, this, [this](bool on) {
+        viewport_->setXray(on);
+        statusBar()->showMessage(on ? tr("X-ray on") : tr("X-ray off"), 2000);
+    });
+
     QMenu* helpMenu = menuBar()->addMenu(tr("&Help"));
     helpMenu->addAction(aboutAct_);
 }

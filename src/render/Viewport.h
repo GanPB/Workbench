@@ -75,6 +75,10 @@ public:
     wb::Unit unit() const { return unit_; }
     void setUnit(wb::Unit unit);
 
+    /// X-ray drawing: glassy faces with every edge of the model visible.
+    bool xray() const { return xray_; }
+    void setXray(bool on);
+
     /// Document history. Both abandon any half-finished tool action first, so
     /// no tool is left holding an index into geometry that just changed.
     bool undo();
@@ -190,6 +194,7 @@ private:
     bool snapLabelVisible_ = false;
 
     bool ready_ = false;
+    bool xray_ = false;
     QString glVersion_;
     QString glRenderer_;
 

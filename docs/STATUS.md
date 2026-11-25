@@ -2,7 +2,7 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
-Last updated: 2026-11-25 (session 31: push/pull on part of a divided face)
+Last updated: 2026-11-25 (session 34: prevent overlapping split-side pushes)
 Current milestone: **M1–M6 — done**, every toolbar tool works, plus push/pull-to-here
 Next milestone: arcs/fillets and hole support; scale handles
 
@@ -27,6 +27,68 @@ verification goes through `tests/render_smoke.cpp` rather than running the app.
 `render_smoke` needs a GL context. In session 18 it could create one, and the full suite passed
 6/6. In sessions where the platform plugin has no GL integration the run is 5/6; that is an
 environment failure, not a geometry or rendering assertion failure.
+
+## Session 33 — harden the X-ray render pass
+
+The X-ray changes from session 32 remain in the working tree and now explicitly restore the
+standard depth-test, depth-write, polygon-offset and alpha-blend state when `MeshRenderer::draw`
+finishes. This keeps later overlay passes independent of whether X-ray was enabled. The render
+smoke check also toggles X-ray back off and compares the restored face shading and hidden-edge
+depth test with the original solid frame.
+
+`cmake --build build` passes. `ctest --output-on-failure` passes 5/6 here: `render_smoke` cannot
+create a GL context because this machine has no display server and Qt's offscreen platform has no
+GL integration; camera, kernel, tools, IO and units tests pass.
+
+## Session 34 — diagnose disappearing bottom faces after a split-side push
+
+A focused mesh probe reproduced the report with a box whose front wall is split vertically, then
+one half pushed inward. The original bottom face was still present and triangulated normally; the
+mesh grew from 7 to 12 faces. The push was classified as `NeighbourEffect::Tilt`, so
+`Mesh::extrudeFace` called `extrudeFaceDetached`. That created fresh wall vertices on every edge
+of the half. The wall along the half's bottom edge was horizontal and coplanar with the existing
+bottom face; on an inward push it overlapped the bottom face. The two independent coplanar faces
+then z-fought in the renderer, making the bottom appear to disappear. This was a geometry/topology
+overlap, not face deletion or a triangulation failure.
+
+The fix checks each detached wall's swept midpoint against the coplanar face across its source
+edge. If the push enters that neighbour, the edit is refused before adding any vertices, leaving
+the original solid intact. It also treats a face with both stitched and border edges as part of a
+detached volume: pushing a side of a previously detached figure creates another volume instead of
+pulling its private base edge away from the floor. `kernel_test` covers both the split-side inward
+refusal and the square → split top → first extrusion → side extrusion sequence. Build,
+`kernel_test` and `tools_test` pass; the full suite remains 5/6 here because `render_smoke` cannot
+create a GL context without a display server.
+
+## Session 32 — X-ray view
+
+New **Settings** menu in the menu bar (File, Edit, View, **Settings**, Help) with a checkable
+**X-Ray** item, `Ctrl+Shift+X`. It is a draw mode only: `Viewport::setXray` flips
+`MeshRenderer::setXray`, no mesh, selection or tool state is touched, and turning it off restores
+the solid view exactly.
+
+In X-ray, `MeshRenderer::draw`:
+
+- draws faces with `uAlpha` 0.25, blending but **not** writing depth, so nothing occludes what is
+  behind it and every edge can be drawn;
+- puts the edge pass in a lighter grey and disables the depth test, so the far corners and the
+  hidden back edges come through (a solid view hides them);
+- keeps the overlay pass (snap markers, selection outlines, vertex dots) depth-free as before, so
+  corners stay visible.
+
+The alpha blend uses `glBlendFuncSeparate(..., GL_ONE, GL_ONE_MINUS_SRC_ALPHA)` to keep the
+destination alpha at 1. Without that the glassy alpha was written into the framebuffer, and reading
+that premultiplied RGBA back turned every covered pixel **white** — the first version of the check
+caught it (x-ray face 255 against a 200 solid face; all 12 edge layers summed to pure white).
+
+Verified in `render_smoke`: on the same box and camera, the top face measures 230 in x-ray against
+200 solid, and the far vertical edge goes from 200 (hidden behind the front faces) to 83 (drawn).
+The check now looks in a 3-pixel window, because the edge is one pixel wide and the probe is a
+rounded projection. Build clean with no warnings, 6/6 tests. The menu itself was compiled and
+reviewed but not clicked — no display server here.
+
+Known limits: x-ray is not remembered between sessions, and it does not affect the grid or the
+axes (they are always see-through).
 
 ## Session 31 — push/pull on part of a divided face
 

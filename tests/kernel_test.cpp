@@ -415,6 +415,149 @@ void testPushingThroughTheFarSide()
     checkValid(box, "after a legal inward push");
 }
 
+void testSplitSidePushDoesNotOverlapBottom()
+{
+    wb::Mesh box = wb::makeBox(wb::Vec3(0.0), wb::Vec3(2.0, 2.0, 1.0));
+
+    const auto same = [](const wb::Vec3& a, const wb::Vec3& b) {
+        return glm::distance(a, b) <= 1e-9;
+    };
+    const auto edgeAt = [&box, &same](const wb::Vec3& a, const wb::Vec3& b) {
+        for (int h = 0; h < box.halfEdgeCount(); ++h) {
+            const wb::HalfEdge& edge = box.halfEdges()[h];
+            if (edge.next < 0) continue;
+            const wb::Vec3 from = box.vertices()[edge.origin].position;
+            const wb::Vec3 to = box.vertices()[box.halfEdges()[edge.next].origin].position;
+            if ((same(from, a) && same(to, b)) || (same(from, b) && same(to, a))) return h;
+        }
+        return -1;
+    };
+    const auto vertexAt = [&box, &same](const wb::Vec3& point) {
+        for (int i = 0; i < box.vertexCount(); ++i)
+            if (same(box.vertices()[i].position, point)) return i;
+        return -1;
+    };
+
+    check(box.splitEdge(edgeAt({0.0, 0.0, 0.0}, {2.0, 0.0, 0.0}), {1.0, 0.0, 0.0}) >= 0,
+          "the split side bottom edge gets a midpoint");
+    check(box.splitEdge(edgeAt({0.0, 0.0, 1.0}, {2.0, 0.0, 1.0}), {1.0, 0.0, 1.0}) >= 0,
+          "the split side top edge gets a midpoint");
+
+    const int middleBottom = vertexAt({1.0, 0.0, 0.0});
+    const int middleTop = vertexAt({1.0, 0.0, 1.0});
+    int side = -1;
+    for (int face = 0; face < box.faceCount(); ++face) {
+        const std::vector<int> loop = box.faceLoop(face);
+        if (box.faceNormal(face).y < -0.99 &&
+            std::find(loop.begin(), loop.end(), middleBottom) != loop.end() &&
+            std::find(loop.begin(), loop.end(), middleTop) != loop.end()) {
+            side = face;
+            break;
+        }
+    }
+    check(side >= 0, "the front side is found after splitting its edges");
+    if (side < 0) return;
+
+    check(box.splitFace(side, middleBottom, middleTop), "the front side is split in two");
+    int half = -1;
+    for (int face = 0; face < box.faceCount(); ++face) {
+        if (box.faceNormal(face).y < -0.99 && box.faceCenter(face).x < 1.0) {
+            half = face;
+            break;
+        }
+    }
+    check(half >= 0, "one split side half is found");
+    if (half < 0) return;
+
+    const double volume = volumeOf(wb::triangulate(box));
+    check(box.extrudeFace(half, -0.5) < 0,
+          "an inward detached push that overlaps the bottom is refused");
+    check(box.faceCount() == 7, "the refused push does not add duplicate faces");
+    check(near(volumeOf(wb::triangulate(box)), volume, 1e-9),
+          "the refused push leaves the solid unchanged");
+
+    int bottom = -1;
+    for (int face = 0; face < box.faceCount(); ++face)
+        if (box.faceNormal(face).z < -0.99) bottom = face;
+    check(bottom >= 0, "the original bottom remains after the refused push");
+    checkValid(box, "after refusing an overlapping split-side push");
+
+    check(box.extrudeFace(half, 0.5) >= 0, "an outward split-side push still works");
+    check(box.faceCount() == 12, "the outward push adds one detached volume");
+    checkValid(box, "after an outward split-side push");
+}
+
+void testPushOnDetachedFigureKeepsItsFloor()
+{
+    wb::Mesh mesh;
+    mesh.addFaceWelded({{0.0, 0.0, 0.0}, {2.0, 0.0, 0.0}, {2.0, 2.0, 0.0},
+                       {0.0, 2.0, 0.0}});
+    const int top = mesh.extrudeFace(0, 1.0);
+    check(top >= 0, "the square becomes a box before the top is split");
+    if (top < 0) return;
+
+    const auto same = [](const wb::Vec3& a, const wb::Vec3& b) {
+        return glm::distance(a, b) <= 1e-9;
+    };
+    const auto edgeAt = [&mesh, &same](const wb::Vec3& a, const wb::Vec3& b) {
+        for (int h = 0; h < mesh.halfEdgeCount(); ++h) {
+            const wb::HalfEdge& edge = mesh.halfEdges()[h];
+            if (edge.next < 0) continue;
+            const wb::Vec3 from = mesh.vertices()[edge.origin].position;
+            const wb::Vec3 to = mesh.vertices()[mesh.halfEdges()[edge.next].origin].position;
+            if ((same(from, a) && same(to, b)) || (same(from, b) && same(to, a))) return h;
+        }
+        return -1;
+    };
+    const auto vertexAt = [&mesh, &same](const wb::Vec3& point) {
+        for (int index = 0; index < mesh.vertexCount(); ++index)
+            if (same(mesh.vertices()[index].position, point)) return index;
+        return -1;
+    };
+
+    check(mesh.splitEdge(edgeAt({0.0, 0.0, 1.0}, {2.0, 0.0, 1.0}), {1.0, 0.0, 1.0}) >= 0,
+          "the box top gets a midpoint on the front edge");
+    check(mesh.splitEdge(edgeAt({0.0, 2.0, 1.0}, {2.0, 2.0, 1.0}), {1.0, 2.0, 1.0}) >= 0,
+          "the box top gets a midpoint on the back edge");
+    check(mesh.splitFace(top, vertexAt({1.0, 0.0, 1.0}), vertexAt({1.0, 2.0, 1.0})),
+          "the box top is split into two faces");
+
+    int half = -1;
+    for (int face = 0; face < mesh.faceCount(); ++face) {
+        if (mesh.faceNormal(face).z > 0.99 && mesh.faceCenter(face).z > 0.9 &&
+            mesh.faceCenter(face).x < 1.0) {
+            half = face;
+            break;
+        }
+    }
+    check(half >= 0, "one half of the split top is found");
+    if (half < 0) return;
+
+    check(mesh.extrudeFace(half, 0.2) >= 0, "the split top half becomes a detached volume");
+    check(mesh.faceCount() == 12, "the first detached volume adds five faces");
+    const wb::Vec3 floorBefore = mesh.faceCenter(half);
+
+    int side = -1;
+    for (int face = 0; face < mesh.faceCount(); ++face) {
+        const wb::Vec3 centre = mesh.faceCenter(face);
+        if (mesh.faceNormal(face).y < -0.99 && centre.x < 1.0 && centre.z > 1.0) {
+            side = face;
+            break;
+        }
+    }
+    check(side >= 0, "a side of the new detached volume is found");
+    if (side < 0) return;
+
+    check(mesh.extrudeFace(side, 0.2) >= 0,
+          "pushing a side of the detached volume creates another volume");
+    check(mesh.faceCount() == 17, "the second push adds a separate five-face volume");
+    check(near(mesh.faceCenter(half).z, floorBefore.z, 1e-9) &&
+              near(mesh.faceCenter(half).x, floorBefore.x, 1e-9) &&
+              near(mesh.faceCenter(half).y, floorBefore.y, 1e-9),
+          "the first volume floor stays in place");
+    checkValid(mesh, "after pushing a side of a detached volume");
+}
+
 void testMovingFacesFreely()
 {
     // Move is push/pull without the normal: the same vertices travel, the
@@ -492,6 +635,8 @@ int main()
     testErasingEdges();
     testSplittingASharedEdge();
     testPushingThroughTheFarSide();
+    testSplitSidePushDoesNotOverlapBottom();
+    testPushOnDetachedFigureKeepsItsFloor();
     testMovingFacesFreely();
 
     if (g_failures == 0) {

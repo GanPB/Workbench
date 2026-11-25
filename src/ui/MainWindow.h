@@ -100,5 +100,6 @@ private:
     QAction* parallelAct_ = nullptr;
     QAction* zoomExtentsAct_ = nullptr;
     QAction* resetViewAct_ = nullptr;
+    QAction* xrayAct_ = nullptr;
     QAction* aboutAct_ = nullptr;
 };
