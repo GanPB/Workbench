@@ -196,6 +196,36 @@ QIcon toolIcon(ToolKind kind)
     return QIcon(pixmap);
 }
 
+/// The card the tools sit on. It paints its own rounded surface instead of
+/// relying on a style-sheet background, so the container is visible against the
+/// viewport's light grey whatever the platform style does with translucent
+/// children.
+class ToolPalette : public QFrame {
+public:
+    explicit ToolPalette(QWidget* parent) : QFrame(parent)
+    {
+        setAttribute(Qt::WA_StyledBackground, false);
+        setAttribute(Qt::WA_TranslucentBackground, true);
+    }
+
+protected:
+    void paintEvent(QPaintEvent*) override
+    {
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing, true);
+
+        QPainterPath surface;
+        surface.addRoundedRect(QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5), 15.0, 15.0);
+
+        // Opaque, so the tools read as a panel rather than as loose icons over
+        // the grid; the border gives the card an edge even in a flat theme.
+        painter.fillPath(surface, QColor(252, 253, 255));
+        painter.setPen(QPen(QColor(110, 124, 146), 1.0));
+        painter.setBrush(Qt::NoBrush);
+        painter.drawPath(surface);
+    }
+};
+
 }  // namespace
 
 MainWindow::MainWindow(QWidget* parent)
@@ -382,18 +412,8 @@ void MainWindow::createToolBar()
 {
     // The palette is a floating card over the scene, not a dock column: the
     // viewport keeps the full window width and the tools hover on top of it.
-    toolPalette_ = new QFrame(viewport_);
-    toolPalette_->setObjectName(QStringLiteral("toolPalette"));
-    toolPalette_->setAttribute(Qt::WA_StyledBackground, true);
-    // The card has rounded corners, so everything outside them has to stay
-    // transparent and let the scene show through.
-    toolPalette_->setAttribute(Qt::WA_TranslucentBackground, true);
+    toolPalette_ = new ToolPalette(viewport_);
     toolPalette_->setStyleSheet(QStringLiteral(
-        "#toolPalette {"
-        "  background: rgba(250, 251, 253, 238);"
-        "  border: 1px solid rgba(96, 108, 128, 75);"
-        "  border-radius: 15px;"
-        "}"
         "QToolButton {"
         "  border: none;"
         "  border-radius: 9px;"
@@ -409,8 +429,8 @@ void MainWindow::createToolBar()
     toolPalette_->setGraphicsEffect(shadow);
 
     auto* column = new QVBoxLayout(toolPalette_);
-    column->setContentsMargins(7, 9, 7, 9);
-    column->setSpacing(3);
+    column->setContentsMargins(8, 12, 8, 12);
+    column->setSpacing(4);
     // The stretches keep the tools centred if the card ever grows past its
     // content (a short window, where the height is clamped).
     column->addStretch(1);

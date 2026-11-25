@@ -43,9 +43,9 @@ snap marker, so the same point you see highlighted is the point the view closes 
 
 ## Tools
 
-The tools live on a rounded card that floats over the canvas on the left, centred vertically so
-there is clear space under the menu bar. Buttons are icons only; hover one to see the tool's name
-and shortcut. The following shortcuts also select tools:
+The tools live on a rounded panel with a light background that floats over the canvas on the left,
+centred vertically so there is clear space under the menu bar. Buttons are icons only; hover one to
+see the tool's name and shortcut. The following shortcuts also select tools:
 
 | Tool | Shortcut | Use |
 |---|---:|---|

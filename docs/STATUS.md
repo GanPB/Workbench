@@ -31,11 +31,18 @@ environment failure, not a geometry or rendering assertion failure.
 ## Session 26 — floating tool palette
 
 The left tool bar is no longer a dock column. It is now a card that floats over the scene: a
-`QFrame` child of `Viewport` with a translucent rounded background, a 1 px border and a drop
-shadow, sized to its content and centred vertically with a 48 px minimum gap under the menu bar
+`QFrame` child of `Viewport` with a rounded background, a 1 px border and a drop shadow, sized to
+its content and centred vertically with a 48 px minimum gap under the menu bar
 (`MainWindow::layoutToolPalette`). It sits 22 px from the left edge. Because it is a child of the
 viewport rather than a dock area, the canvas now uses the full window width and the tools hover
 over it, and an event filter repositions the card whenever the viewport resizes.
+
+The container surface is painted by a small `ToolPalette : QFrame` in `MainWindow.cpp` rather than
+by a style-sheet background: an opaque near-white rounded rect plus a grey-blue border, drawn in
+`paintEvent` (`WA_TranslucentBackground` keeps everything outside the rounded path transparent so
+the scene shows at the corners). The first attempt used a translucent style-sheet fill, which was
+nearly the same value as the viewport's grey and read as no container at all. Padding is 8 px at
+the sides and 12 px top and bottom, with 4 px between buttons.
 
 The tools themselves are `QToolButton`s with `Qt::NoFocus`, so clicking one does not pull keyboard
 focus out of the viewport and the single-key shortcuts plus measurements typing keep working. Each
@@ -50,9 +57,10 @@ ctest --output-on-failure     -> 6/6 passed
 QT_QPA_PLATFORM=offscreen timeout 4 ./workbench -> stays up until killed (exit 124), no warnings
 ```
 
-Not seen on a display: the translucent card, its drop shadow and the corner cut-outs over the GL
-scene are unverified visually — there is no X server or Xvfb on this machine. If the corners or the
-shadow composite badly on a real display, the fallback is an opaque card without a graphics effect.
+Not seen on a display: the card surface, its drop shadow and the corner cut-outs over the GL scene
+are unverified visually — there is no X server or Xvfb on this machine. If alpha compositing over
+the GL widget misbehaves, the fallback is a plain rectangular card with no rounded corners and no
+graphics effect.
 
 ## Session 25 — left icon tool bar
 
