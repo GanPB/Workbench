@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <cmath>
 
+#include "infer/infer.h"
 #include "kernel/triangulate.h"
 
 namespace {
@@ -492,6 +493,43 @@ wb::Vec3 Viewport::viewPlanePoint(const QPointF& position) const
     return ray.origin + ray.dir * t;
 }
 
+bool Viewport::zoomAnchorAt(const QPointF& position, glm::dvec3& anchor) const
+{
+    const wb::InferQuery query = inferQueryAt(position);
+    const Ray ray = camera_.rayThrough(query.screen);
+
+    // Zoom pivots on the visible face under the cursor, so the face grows in
+    // place and the camera cannot dolly past it into the object.
+    const int face = wb::pickFace(document_.mesh(), camera_, query.screen);
+    if (face >= 0) {
+        const std::vector<int> loop = document_.mesh().faceLoop(face);
+        if (!loop.empty()) {
+            const wb::Vec3 normal = document_.mesh().faceNormal(face);
+            const wb::Vec3 origin = document_.mesh().vertices()[loop.front()].position;
+            const double denominator = glm::dot(ray.dir, normal);
+            if (std::abs(denominator) > 1e-12) {
+                const double t = glm::dot(origin - ray.origin, normal) / denominator;
+                if (t > 0.0) {
+                    anchor = ray.origin + ray.dir * t;
+                    return true;
+                }
+            }
+        }
+    }
+
+    // Empty space: pivot on the ground so zooming over the canvas still follows
+    // the cursor rather than the view centre.
+    if (std::abs(ray.dir.z) > 1e-12) {
+        const double t = -ray.origin.z / ray.dir.z;
+        if (t > 0.0) {
+            anchor = ray.origin + ray.dir * t;
+            return true;
+        }
+    }
+
+    return false;
+}
+
 void Viewport::updateOverlay()
 {
     if (!ready_) return;
@@ -915,7 +953,11 @@ void Viewport::wheelEvent(QWheelEvent* event)
     const glm::dvec2 viewport = camera_.viewportSize();
     const double sx = viewport.x / std::max(1.0, static_cast<double>(width()));
     const double sy = viewport.y / std::max(1.0, static_cast<double>(height()));
-    camera_.zoom(steps, glm::dvec2(pos.x() * sx, pos.y() * sy));
+
+    glm::dvec3 anchor;
+    const bool hasAnchor = zoomAnchorAt(pos, anchor);
+    camera_.zoom(steps, glm::dvec2(pos.x() * sx, pos.y() * sy),
+                 hasAnchor ? &anchor : nullptr);
     // The stored snap was inferred for the old scale. Zooming magnifies its
     // pixel offset from the cursor, so recompute it here instead of waiting for
     // the next mouse move; the markers are also resized for the new scale.

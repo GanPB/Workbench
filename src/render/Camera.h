@@ -25,8 +25,13 @@ public:
     /// Slide the target in the view plane. Deltas are in pixels.
     void pan(double dxPixels, double dyPixels);
     /// Zoom by `steps` wheel notches while keeping the world point under
-    /// `cursorPixels` stationary on screen.
-    void zoom(double steps, const glm::dvec2& cursorPixels);
+    /// `cursorPixels` stationary on screen. When `surfaceAnchor` is given it is
+    /// the geometry point the cursor is over, and the zoom dollies toward that
+    /// point, stopping before the camera reaches it so the view never passes
+    /// through the object being zoomed. Without it the point on the view plane
+    /// through the target is used.
+    void zoom(double steps, const glm::dvec2& cursorPixels,
+              const glm::dvec3* surfaceAnchor = nullptr);
 
     void reset();
     /// Point the camera at `center` so a sphere of `radius` comfortably fits.

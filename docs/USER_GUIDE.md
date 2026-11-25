@@ -29,11 +29,16 @@ check uses a separate offscreen OpenGL harness; it does not launch the widget ap
 |---|---|
 | Orbit | Drag with the middle mouse button |
 | Pan | Shift + middle-drag |
-| Zoom | Mouse wheel; zoom is anchored under the cursor |
+| Zoom | Mouse wheel; zooms toward the face or ground under the cursor |
 | Fine zoom | Shift + wheel (quarter steps, for millimetre work) |
 | Perspective/parallel | View menu |
 | Frame model | View -> Zoom Extents |
 | Cancel the current tool action | Right-click or Esc |
+
+Zoom pivots on the geometry under the cursor. With the pointer over a face, that face grows in
+place and the camera stops before reaching it, so the view does not pass through the object being
+inspected. In empty space the pivot is the ground plane. Over the canvas the cursor also drives the
+snap marker, so the same point you see highlighted is the point the view closes in on.
 
 ## Tools
 

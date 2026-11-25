@@ -19,6 +19,9 @@ constexpr double kMinDistance = 0.018;      // ~11 mm visible height
 constexpr double kMaxDistance = 50000.0;
 constexpr double kMinOrthoHeight = 0.012;   // 12 mm visible height
 constexpr double kMaxOrthoHeight = 100000.0;
+// A surface closer than this (or behind the eye) is not a usable zoom anchor,
+// so zoom falls back to the view plane instead of flipping the view.
+constexpr double kMinAnchorDepth = 1e-4;
 
 }  // namespace
 
@@ -67,7 +70,8 @@ void Camera::pan(double dxPixels, double dyPixels)
     target_ += (-right() * dxPixels + up() * dyPixels) * scale;
 }
 
-void Camera::zoom(double steps, const glm::dvec2& cursorPixels)
+void Camera::zoom(double steps, const glm::dvec2& cursorPixels,
+                  const glm::dvec3* surfaceAnchor)
 {
     if (steps == 0.0) return;
 
@@ -91,7 +95,19 @@ void Camera::zoom(double steps, const glm::dvec2& cursorPixels)
     // geometry at any depth stays under the cursor while zooming. Translating
     // the target only anchors the point where the ray meets the target plane,
     // which is why zooming on a nearby face used to slide it away.
-    const glm::dvec3 anchor = viewPlanePoint(cursorPixels);
+    //
+    // Given the actual surface under the cursor, the eye moves toward that
+    // point and only a fraction of the way, so it never reaches or passes
+    // through the face being zoomed: the object grows until the view is close,
+    // then the zoom stops.
+    glm::dvec3 anchor = viewPlanePoint(cursorPixels);
+    if (surfaceAnchor) {
+        const glm::dvec3 toSurface = *surfaceAnchor - eye();
+        if (glm::dot(toSurface, forward()) > kMinAnchorDepth &&
+            glm::length(toSurface) > kMinAnchorDepth)
+            anchor = *surfaceAnchor;
+    }
+
     const double scale = newDistance / distance_;
     const glm::dvec3 newEye = anchor + (eye() - anchor) * scale;
 

@@ -188,6 +188,31 @@ void testZoomReachesFineDetail()
           "parallel zoom reaches a one-centimetre view height");
 }
 
+void testZoomPivotsOnTheSurfaceUnderTheCursor()
+{
+    Camera camera;
+    camera.setViewport(kWidth, kHeight);
+
+    const glm::dvec2 cursor{900.0, 300.0};
+    const Ray ray = camera.rayThrough(cursor);
+    // A face 0.8 m in front of the eye, well nearer than the orbit target.
+    const glm::dvec3 surface = ray.origin + ray.dir * 0.8;
+
+    for (int i = 0; i < 200; ++i) camera.zoom(1.0, cursor, &surface);
+
+    const glm::dvec2 pixel = projectToPixels(camera, surface, kWidth, kHeight);
+    check(std::abs(pixel.x - cursor.x) <= 1.0 && std::abs(pixel.y - cursor.y) <= 1.0,
+          "zoom keeps the surface point under the cursor");
+
+    // The eye must stay on the near side of the face: it dollies toward the
+    // surface but never reaches or passes it.
+    const glm::dvec3 toSurface = surface - camera.eye();
+    const glm::dvec3 forward = glm::normalize(camera.target() - camera.eye());
+    check(glm::dot(toSurface, forward) > 0.0,
+          "the camera never passes through the surface under the cursor");
+    check(glm::length(toSurface) > 1e-4, "the camera keeps a standoff from the surface");
+}
+
 void testZoomRepeatsAndRespectsLimits()
 {
     Camera camera;
@@ -254,6 +279,7 @@ int main()
     testZoomKeepsTheCursorAnchored(true);
     testZoomKeepsNearbyGeometryUnderTheCursor();
     testZoomReachesFineDetail();
+    testZoomPivotsOnTheSurfaceUnderTheCursor();
     testZoomRepeatsAndRespectsLimits();
     testProjectionSwitchKeepsTheCentre();
     testFrameFitsTheRadius();

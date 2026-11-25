@@ -125,6 +125,9 @@ private:
     /// World point under the cursor on the plane through the camera target.
     /// Used to draw the selection box at the right place on screen.
     wb::Vec3 viewPlanePoint(const QPointF& position) const;
+    /// The geometry point under the cursor: the nearest face hit by the cursor
+    /// ray, or the ground plane in empty space. Used as the zoom pivot.
+    bool zoomAnchorAt(const QPointF& position, glm::dvec3& anchor) const;
     /// Runs (or repeats) the selection box from the press point to `to`.
     void applyBoxSelect(const QPointF& to);
     /// Abandons every tool's in-progress action without touching the document.

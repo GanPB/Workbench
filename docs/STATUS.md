@@ -84,12 +84,27 @@ The markers were also smaller than they needed to be large: snap dots dropped fr
 2.5 px radius, anchor dots from 6 px to 3.5 px, and the vertex cross from 6 px to 4 px. At those
 sizes the rings read as small dots and stop covering the millimetre detail being placed.
 
+### Zoom pivots on the surface under the cursor
+
+The zoom ray was anchored where the cursor ray met the view plane through the target, which is
+invisible and usually behind the face the cursor is on. Zooming over a nearby face dollied the eye
+toward that plane, straight through the face and into the object.
+
+`Viewport::zoomAnchorAt()` now picks the visible face under the cursor with `pickFace` and
+intersects the cursor ray with its plane; over empty space it uses the ground plane. That point is
+passed to `Camera::zoom(steps, cursor, surfaceAnchor)`, which dollies the eye a fraction of the way
+toward it, so the surface point keeps its pixel while the camera never reaches or crosses it. The
+orbit target also moves toward that point, so the next orbit pivots where the user zoomed. The
+camera keeps the old view-plane behaviour when no geometry or ground is under the cursor, and
+orthographic zoom is unchanged because its translation is already exact at every depth.
+
 ### Verification
 
 ```
 cmake --build build              -> succeeds without warnings
 camera_test                      -> PASS (new: nearby off-plane geometry stays under the cursor;
-                                    both projections reach a ~1 cm view height)
+                                    zoom pivots on a surface point and never passes it; both
+                                    projections reach a ~1 cm view height)
 ctest --output-on-failure        -> 5/5 passed, including render_smoke
 ```
 
