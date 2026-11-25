@@ -36,6 +36,10 @@ public:
     void reset();
     /// Point the camera at `center` so a sphere of `radius` comfortably fits.
     void frame(const glm::dvec3& center, double radius);
+    /// Centre the view on `center` while keeping the current orbit direction.
+    /// Unlike frame(), there is no minimum radius, so a small face can fill
+    /// the view when it is double-clicked.
+    void focus(const glm::dvec3& center, double radius);
 
     glm::dvec3 eye() const;
     glm::dvec3 target() const { return target_; }

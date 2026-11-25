@@ -31,6 +31,7 @@ check uses a separate offscreen OpenGL harness; it does not launch the widget ap
 | Pan | Shift + middle-drag |
 | Zoom | Mouse wheel; zooms toward the face or ground under the cursor |
 | Fine zoom | Shift + wheel (quarter steps, for millimetre work) |
+| Frame a face | Double-click it (Select tool or no tool) |
 | Perspective/parallel | View menu |
 | Frame model | View -> Zoom Extents |
 | Cancel the current tool action | Right-click or Esc |
@@ -129,6 +130,10 @@ in another scale, for example `2.5cm`.
 The unit selector is in the bottom bar. Changing it never changes existing geometry. Explicit
 suffixes override the active unit; supported suffixes include `mm`, `cm`, `m`, `in`, `"`, `ft`, and
 `'`. Negative lengths are accepted for Push/Pull so a face can be pushed inward.
+
+The grid is a visual scale aid, not an input unit. It normally shows whole-millimetre cells, and
+when the view gets closer than about 20 mm it subdivides (0.5, 0.2, 0.1 mm cells) so the lines stay
+readable during close-up work. Typed values and readouts still use whole millimetres.
 
 ## Current limits
 

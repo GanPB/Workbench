@@ -12,12 +12,13 @@ constexpr double kPi = std::numbers::pi;
 constexpr double kOrbitRadiansPerPixel = 0.006;
 constexpr double kZoomFactorPerNotch = 0.88;
 constexpr double kMaxPitch = 89.0 * kPi / 180.0;
-// The grid bottoms out at a 1 mm cell, so the zoom floors are set to leave at
-// least ten cells on screen at maximum zoom. That is roughly a 1 cm view
-// height: precise enough to place a point a millimetre away from an endpoint.
-constexpr double kMinDistance = 0.018;      // ~11 mm visible height
+// The grid subdivides with the view, so the zoom floor only has to keep the
+// perspective near plane and the view height well-behaved. A millimetre of
+// distance still shows sub-millimetre detail, which is where close-up face
+// work happens.
+constexpr double kMinDistance = 0.001;      // ~0.6 mm visible height
 constexpr double kMaxDistance = 50000.0;
-constexpr double kMinOrthoHeight = 0.012;   // 12 mm visible height
+constexpr double kMinOrthoHeight = 0.001;   // 1 mm visible height
 constexpr double kMaxOrthoHeight = 100000.0;
 // A surface closer than this (or behind the eye) is not a usable zoom anchor,
 // so zoom falls back to the view plane instead of flipping the view.
@@ -133,6 +134,14 @@ void Camera::frame(const glm::dvec3& center, double radius)
 {
     target_ = center;
     radius = std::max(radius, 0.5);
+    distance_ = std::clamp(radius / std::tan(fovY_ * 0.5) * 1.3, kMinDistance, kMaxDistance);
+    orthoHeight_ = std::clamp(radius * 2.6, kMinOrthoHeight, kMaxOrthoHeight);
+}
+
+void Camera::focus(const glm::dvec3& center, double radius)
+{
+    target_ = center;
+    radius = std::max(radius, 1e-4);
     distance_ = std::clamp(radius / std::tan(fovY_ * 0.5) * 1.3, kMinDistance, kMaxDistance);
     orthoHeight_ = std::clamp(radius * 2.6, kMinOrthoHeight, kMaxOrthoHeight);
 }

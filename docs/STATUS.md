@@ -60,17 +60,19 @@ ray keeps its pixel at any depth. Parallel zoom keeps the translation method, wh
 Shift + wheel gives quarter-step zoom for fine placement. The status bar and other camera
 behaviour are unchanged.
 
-### Zoom floors follow the grid
+### Zoom floors and the close-range grid
 
-Session 16 floored the grid at a 1 mm cell. At the old perspective zoom floor the visible height
-was 6.3 mm, so only about six cells remained and the grid looked nearly blank; `render_smoke`'s
-minimum-cell check had been failing unseen because it could not get a GL context. The floors are
-now `kMinDistance = 0.018` m (~11 mm visible height) and `kMinOrthoHeight = 0.012` m, which keeps
-at least ten 1 mm cells on screen at maximum zoom. A millimetre spans roughly 80 screen pixels
-there, which is ample for placing a point 1 mm from an endpoint.
+Session 16 floored the grid at a 1 mm cell, and the first fix here raised the zoom floors to match
+it (`0.018` m and `0.012` m) so ten cells stayed visible. That gave up depth, which double-click
+framing and surface-pivoted zoom both need, so the grid now continues down the 1-2-5 ladder below
+a millimetre when the view itself is close: 0.5, 0.2, 0.1 mm cells. `Grid::spacingFor()` is unchanged
+above roughly a 20 mm view, so ordinary work still shows whole-millimetre cells. The floors are
+back down to `kMinDistance = 0.001` m (~0.6 mm visible height) and `kMinOrthoHeight = 0.001` m.
 
-This deliberately gives up some maximum zoom compared with the old 6.3 mm view. If deeper zoom is
-wanted later, the 1 mm grid floor has to be revisited at the same time, or the grid will go blank.
+This only changes what the grid draws; typed input and readouts still use whole millimetres, and
+geometry stays double precision. `render_smoke` now renders a 2 mm view and requires 10-60 cells and
+a non-blank frame, and its spacing sweep starts below a millimetre instead of demanding the 1 mm
+floor.
 
 ### Follow-up after user testing — stale snap and marker size
 
@@ -98,13 +100,24 @@ orbit target also moves toward that point, so the next orbit pivots where the us
 camera keeps the old view-plane behaviour when no geometry or ground is under the cursor, and
 orthographic zoom is unchanged because its translation is already exact at every depth.
 
+### Double-click zooms to a face
+
+With no tool or the Select tool active, double-clicking a face frames it without changing the orbit
+direction (`Camera::focus(centre, radius)`). The camera centres on the face loop and sets the view
+height to 2.6x its radius, leaving yaw and pitch alone. `focus()` deliberately has no half-metre
+minimum radius, unlike `frame()` which frames the whole model, so a 20 mm face fills the view.
+Drawing tools keep their own mouse handling and are not intercepted.
+
 ### Verification
 
 ```
 cmake --build build              -> succeeds without warnings
 camera_test                      -> PASS (new: nearby off-plane geometry stays under the cursor;
-                                    zoom pivots on a surface point and never passes it; both
-                                    projections reach a ~1 cm view height)
+                                    zoom pivots on a surface point and never passes it; focus
+                                    keeps the orbit direction and fills the view with a small
+                                    face; both projections reach a ~1 cm view height)
+render_smoke                     -> close-up 2 mm view: 20.8 cells, non-blank; all previous
+                                    grid and zoom cases pass
 ctest --output-on-failure        -> 5/5 passed, including render_smoke
 ```
 
@@ -114,7 +127,10 @@ ctest --output-on-failure        -> 5/5 passed, including render_smoke
   terms as you zoom in.
 - The overlay is rebuilt on camera and tool events, not every frame. Fine while the camera only
   moves in response to input.
-- Maximum zoom is now a ~11 mm perspective view and a 12 mm parallel view.
+- Maximum zoom is now a ~0.6 mm perspective view and a 1 mm parallel view; the grid subdivides to
+  stay readable there.
+- Double-click framing is limited to the Select tool and the no-tool state, so it cannot disturb a
+  half-finished drawing.
 - The cursor itself is the system crosshair; the app does not draw its own cursor dot.
 
 ## Session 16 — whole-millimetre units
@@ -128,6 +144,8 @@ interoperability; for example, `2.5cm` is accepted and resolves to 25 mm.
 
 The adaptive grid no longer descends below a one-millimetre cell size, keeping the visible working
 scale consistent with the default unit precision while retaining double-precision geometry.
+(Superseded in session 17: the grid subdivides below a millimetre at close range so it stays
+readable when zoomed onto a face. Typed input still uses whole millimetres.)
 
 ### Verification
 

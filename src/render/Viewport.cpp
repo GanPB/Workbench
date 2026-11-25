@@ -934,6 +934,41 @@ void Viewport::mouseReleaseEvent(QMouseEvent* event)
     QOpenGLWidget::mouseReleaseEvent(event);
 }
 
+void Viewport::mouseDoubleClickEvent(QMouseEvent* event)
+{
+    // Zoom to the face under the cursor without changing the view direction.
+    // Drawing tools keep their own double-click behaviour, and the pointer
+    // tools use it as a shortcut for "frame this face".
+    if (event->button() == Qt::LeftButton &&
+        (tool_ == ToolKind::None || tool_ == ToolKind::Select)) {
+        const wb::InferQuery query = inferQueryAt(event->position());
+        const int face = wb::pickFace(document_.mesh(), camera_, query.screen);
+        if (face >= 0) {
+            const std::vector<int> loop = document_.mesh().faceLoop(face);
+            if (!loop.empty()) {
+                glm::dvec3 centre(0.0);
+                for (int vertex : loop)
+                    centre += document_.mesh().vertices()[vertex].position;
+                centre /= static_cast<double>(loop.size());
+
+                double radius = 0.0;
+                for (int vertex : loop) {
+                    radius = std::max(radius, glm::length(
+                                                  document_.mesh().vertices()[vertex].position -
+                                                  centre));
+                }
+
+                camera_.focus(centre, radius);
+                refreshView();
+                event->accept();
+                return;
+            }
+        }
+    }
+
+    QOpenGLWidget::mouseDoubleClickEvent(event);
+}
+
 void Viewport::wheelEvent(QWheelEvent* event)
 {
     double steps = static_cast<double>(event->angleDelta().y()) / 120.0;

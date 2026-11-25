@@ -172,20 +172,20 @@ void testZoomReachesFineDetail()
 {
     const glm::dvec2 cursor{kWidth * 0.5, kHeight * 0.5};
 
-    // The floor is chosen so the 1 mm grid still shows at least ten cells; a
-    // one-centimetre view is what millimetre placement needs.
+    // The floors sit well below a millimetre of visible height now that the
+    // grid subdivides with the view instead of staying at 1 mm cells.
     Camera perspective;
     perspective.setViewport(kWidth, kHeight);
     for (int i = 0; i < 300; ++i) perspective.zoom(1.0, cursor);
-    check(perspective.viewHeight() <= 0.02,
-          "perspective zoom reaches a one-centimetre view height");
+    check(perspective.viewHeight() <= 0.002,
+          "perspective zoom reaches a sub-millimetre view height");
 
     Camera parallel;
     parallel.setViewport(kWidth, kHeight);
     parallel.setOrthographic(true);
     for (int i = 0; i < 300; ++i) parallel.zoom(1.0, cursor);
-    check(parallel.viewHeight() <= 0.02,
-          "parallel zoom reaches a one-centimetre view height");
+    check(parallel.viewHeight() <= 0.002,
+          "parallel zoom reaches a sub-millimetre view height");
 }
 
 void testZoomPivotsOnTheSurfaceUnderTheCursor()
@@ -251,6 +251,30 @@ void testProjectionSwitchKeepsTheCentre()
           "switching projection keeps the view centred on the target");
 }
 
+void testFocusKeepsTheViewDirection()
+{
+    Camera camera;
+    camera.setViewport(kWidth, kHeight);
+
+    const glm::dvec3 direction = glm::normalize(camera.eye() - camera.target());
+    const glm::dvec3 centre{1.0, -2.0, 0.5};
+    const double radius = 0.05;
+    camera.focus(centre, radius);
+
+    check(glm::length(camera.target() - centre) < 1e-12, "focus centres on the requested point");
+    check(glm::length(glm::normalize(camera.eye() - camera.target()) - direction) < 1e-12,
+          "focus keeps the orbit direction");
+    check(near(camera.viewHeight(), radius * 2.6, 1e-9),
+          "focus fits the requested radius on screen");
+
+    // A small face must be able to fill the view; frame()'s half-metre minimum
+    // radius would have left it a speck.
+    camera.setOrthographic(true);
+    camera.focus(centre, 0.001);
+    check(near(camera.viewHeight(), 0.0026, 1e-9),
+          "focus can fill the view with a millimetre-sized face");
+}
+
 void testFrameFitsTheRadius()
 {
     Camera camera;
@@ -282,6 +306,7 @@ int main()
     testZoomPivotsOnTheSurfaceUnderTheCursor();
     testZoomRepeatsAndRespectsLimits();
     testProjectionSwitchKeepsTheCentre();
+    testFocusKeepsTheViewDirection();
     testFrameFitsTheRadius();
 
     if (g_failures == 0) {

@@ -138,14 +138,15 @@ long drawnPixels(const QImage& rgb)
     return drawn;
 }
 
-/// The grid should always show a sane number of cells across the view.
+/// The grid should always show a sane number of cells across the view,
+/// including close-up views below one millimetre.
 bool spacingStaysUsable()
 {
-    if (std::abs(Grid::spacingFor(1e-6) - 0.001) > 1e-12) {
-        std::printf("render_smoke: grid spacing went below one millimetre\n");
+    if (!(Grid::spacingFor(0.002) < 0.001)) {
+        std::printf("render_smoke: grid did not subdivide for a close-up view\n");
         return false;
     }
-    for (double height = 0.03; height < 13000.0; height *= 1.7) {
+    for (double height = 0.001; height < 13000.0; height *= 1.7) {
         const double cells = height / Grid::spacingFor(height);
         if (cells < 10.0 || cells > 60.0) {
             std::printf("render_smoke: spacing %g for view height %g gives %g cells\n",
@@ -313,6 +314,28 @@ int main(int argc, char** argv)
                         enough ? "ok" : "BLANK");
             ok = ok && enough;
         }
+    }
+
+    // --- The grid must stay legible when the view is close to a face --------
+    // Close-up zoom can put the view height well below one millimetre. The
+    // grid has to subdivide with it instead of leaving only a couple of lines.
+    {
+        Camera closeCamera;
+        closeCamera.setViewport(kWidth, kHeight);
+        closeCamera.setOrthographic(true);
+        closeCamera.focus({0.0, 0.0, 0.0}, 0.0008);  // ~2 mm visible height
+
+        const double cells = closeCamera.viewHeight() / Grid::spacingFor(closeCamera.viewHeight());
+        renderFrame(gl, grid, closeCamera);
+
+        const QImage frame = fbo.toImage().convertToFormat(QImage::Format_RGB32);
+        frame.save(QString::fromLatin1("render_zoom_close.png"));
+
+        const long drawn = drawnPixels(frame);
+        const bool enough = drawn >= 20000 && cells >= 10.0 && cells <= 60.0;
+        std::printf("render_smoke: close to a face                view %.4g m, %.1f cells, %ld px: %s\n",
+                    closeCamera.viewHeight(), cells, drawn, enough ? "ok" : "BLANK");
+        ok = ok && enough;
     }
 
     // --- Solid rendering: faces lit, edges darker ---------------------------
