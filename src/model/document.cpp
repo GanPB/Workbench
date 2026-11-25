@@ -383,6 +383,65 @@ bool Document::addText(const Vec3& position, const std::string& text)
     return true;
 }
 
+bool Document::eraseText(int index)
+{
+    if (index < 0 || index >= static_cast<int>(texts_.size())) return false;
+
+    const Snapshot before = snapshot();
+    texts_.erase(texts_.begin() + index);
+    record(before);
+    touch();
+    return true;
+}
+
+bool Document::deleteSelection()
+{
+    if (selection_.empty()) return false;
+
+    const SelectionIds ids = selectionIds();
+    if (ids.faces.empty() && ids.edges.empty() && ids.vertices.empty()) return false;
+
+    const Snapshot before = snapshot();
+    bool changed = false;
+
+    // A vertex has no existence of its own: deleting it removes the faces that
+    // use it, which is what SketchUp does and what keeps the mesh consistent.
+    for (int vertexId : ids.vertices) {
+        const int vertex = mesh_.vertexIndexById(vertexId);
+        if (vertex < 0) continue;
+
+        std::vector<int> around;
+        for (int face = 0; face < mesh_.faceCount(); ++face) {
+            const std::vector<int> loop = mesh_.faceLoop(face);
+            if (std::find(loop.begin(), loop.end(), vertex) == loop.end()) continue;
+            around.push_back(mesh_.faceId(face));
+        }
+        for (int faceId : around) {
+            const int face = mesh_.faceIndexById(faceId);
+            if (face >= 0 && mesh_.removeFace(face)) changed = true;
+        }
+    }
+
+    // Faces go by id: every removal renumbers the faces that follow.
+    for (int faceId : ids.faces) {
+        const int face = mesh_.faceIndexById(faceId);
+        if (face >= 0 && mesh_.removeFace(face)) changed = true;
+    }
+
+    // Edges by id too, since erasing one can take faces with it.
+    for (int edgeId : ids.edges) {
+        const int halfEdge = mesh_.halfEdgeByEdgeId(edgeId);
+        if (halfEdge >= 0 && mesh_.eraseEdge(halfEdge)) changed = true;
+    }
+
+    if (!changed) return false;
+
+    reconcileEntities(ids);
+    record(before);
+    touch();
+    return true;
+}
+
 bool Document::eraseFace(int face)
 {
     const Snapshot before = snapshot();

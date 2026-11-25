@@ -696,6 +696,7 @@ void EraserTool::activate()
     hoveredMeshEdge_ = -1;
     hoveredLooseEdge_ = -1;
     hoveredGuide_ = -1;
+    hoveredText_ = -1;
     preview_.clear();
 }
 
@@ -707,6 +708,7 @@ void EraserTool::findTarget(const InferQuery& query)
     hoveredMeshEdge_ = -1;
     hoveredLooseEdge_ = -1;
     hoveredGuide_ = -1;
+    hoveredText_ = -1;
     preview_.clear();
     if (!query.camera || !query.mesh) return;
 
@@ -725,6 +727,20 @@ void EraserTool::findTarget(const InferQuery& query)
         }
         if (hoveredMeshEdge_ >= 0) return;
     }
+
+    // Text labels are drawn on top of everything, so they are checked before the
+    // face they sit on; otherwise a label could never be removed.
+    double bestText = 14.0;
+    for (std::size_t i = 0; i < document_.texts().size(); ++i) {
+        glm::dvec2 projected;
+        if (!query.camera->project(document_.texts()[i].position, projected)) continue;
+        const double distance = glm::distance(projected, query.screen);
+        if (distance <= bestText) {
+            bestText = distance;
+            hoveredText_ = static_cast<int>(i);
+        }
+    }
+    if (hoveredText_ >= 0) return;
 
     hoveredFace_ = pickFace(*query.mesh, *query.camera, query.screen);
     if (hoveredFace_ >= 0) return;
@@ -791,6 +807,11 @@ bool EraserTool::click(const InferQuery& query)
         activate();
         return changed;
     }
+    if (hoveredText_ >= 0) {
+        const bool changed = document_.eraseText(hoveredText_);
+        activate();
+        return changed;
+    }
     if (hoveredFace_ >= 0) {
         const bool changed = document_.eraseFace(hoveredFace_);
         activate();
@@ -811,7 +832,7 @@ bool EraserTool::click(const InferQuery& query)
 
 std::string EraserTool::prompt(Unit) const
 {
-    return "Eraser: click a face, edge, or drawn line to remove it";
+    return "Eraser: click a face, edge, drawn line, or label to remove it";
 }
 
 // ---------------------------------------------------------------------------

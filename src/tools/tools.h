@@ -479,6 +479,7 @@ public:
     int highlightFace() const { return hoveredMeshEdge_ >= 0 ? -1 : hoveredFace_; }
     int hoveredMeshEdge() const { return hoveredMeshEdge_; }
     int hoveredGuide() const { return hoveredGuide_; }
+    int hoveredText() const { return hoveredText_; }
     /// The edge the eraser would remove, drawn like a tool preview so the user
     /// can see what is about to go before clicking.
     const std::vector<Vec3>& previewLines() const { return preview_; }
@@ -492,6 +493,7 @@ private:
     int hoveredMeshEdge_ = -1;
     int hoveredLooseEdge_ = -1;
     int hoveredGuide_ = -1;
+    int hoveredText_ = -1;
     std::vector<Vec3> preview_;
 };
 

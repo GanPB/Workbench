@@ -80,6 +80,10 @@ public:
     bool undo();
     bool redo();
 
+    /// Deletes the current selection in one undo step, abandoning any
+    /// half-finished tool action first.
+    bool deleteSelection();
+
     /// Applies typed input from the measurements box. Returns true when the
     /// active tool consumed it; `error` explains a refusal otherwise.
     bool submitMeasurement(const QString& text, QString* error);

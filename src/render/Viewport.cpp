@@ -532,6 +532,19 @@ bool Viewport::undo()
     return true;
 }
 
+bool Viewport::deleteSelection()
+{
+    resetToolActions();
+    if (!document_.deleteSelection()) return false;
+
+    highlightedFaces_.clear();
+    rebuildModel();
+    updateOverlay();
+    emitToolStatus();
+    update();
+    return true;
+}
+
 bool Viewport::redo()
 {
     if (!document_.redo()) return false;

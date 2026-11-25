@@ -371,6 +371,18 @@ void MainWindow::createMenus()
     });
     viewport_->addAction(groupAct);
 
+    auto* deleteAct = editMenu->addAction(tr("&Delete"));
+    deleteAct->setShortcut(QKeySequence(QKeySequence::Delete));
+    deleteAct->setShortcutContext(Qt::WidgetWithChildrenShortcut);
+    connect(deleteAct, &QAction::triggered, this, [this] {
+        if (!viewport_->deleteSelection()) {
+            statusBar()->showMessage(tr("Select something to delete first."), 3000);
+            return;
+        }
+        statusBar()->showMessage(tr("Deleted the selection."), 2000);
+    });
+    viewport_->addAction(deleteAct);
+
     auto* ungroupAct = editMenu->addAction(tr("&Ungroup"));
     ungroupAct->setShortcut(QKeySequence(tr("Ctrl+Shift+G")));
     ungroupAct->setShortcutContext(Qt::WidgetWithChildrenShortcut);

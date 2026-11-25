@@ -51,7 +51,7 @@ more columns rather than hiding the ones at the bottom. The following shortcuts 
 | Tool | Shortcut | Use |
 |---|---:|---|
 | Select | Space | Select faces, edges, or vertices; drag a box for faces |
-| Eraser | E | Remove a face, an edge, or a drawn line |
+| Eraser | E | Remove a face, an edge, a drawn line, or a label |
 | Line | L | Draw connected segments; a closed loop becomes a face |
 | Rectangle | R | Draw a ground-plane rectangle |
 | Circle | C | Draw a 24-segment polygonal circle |
@@ -76,8 +76,8 @@ turning a solid inside out: pushing a box top past its bottom is refused and the
 
 ### Eraser
 
-Click a face to remove it. Hover an edge first: the edge under the cursor is highlighted, and
-clicking it removes the edge. Two coplanar faces that share that edge heal back into one face, so
+Click a face to remove it, or a text label to remove the annotation. Hover an edge first: the edge
+under the cursor is highlighted, and clicking it removes the edge. Two coplanar faces that share that edge heal back into one face, so
 the line that split a face can be erased again. A hard edge, such as the corner of a box, takes its
 two faces with it; a border edge takes the single face behind it. Every erase is one undo step.
 
@@ -86,6 +86,8 @@ two faces with it; a border edge takes the single face behind it. Every erase is
 - Click a face, edge, or vertex to replace the selection.
 - Shift-click adds or removes an entity.
 - Dragging a selection box selects face centres inside the box.
+- Press Delete to remove the selected faces, edges or vertices as one undo step. Deleting a vertex
+  takes the faces around it with it.
 - Select first, then press M to move the selection.
 - With nothing selected, Move selects the entity under the first click.
 - Move preserves planar faces. A move that would bend a connected face is refused and leaves the

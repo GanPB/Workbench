@@ -2,7 +2,7 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
-Last updated: 2026-11-25 (session 27: audit, then the fixes it found)
+Last updated: 2026-11-25 (session 28: Delete key, label erasing)
 Current milestone: **M1–M6 — done**, every toolbar tool works, plus push/pull-to-here
 Next milestone: arcs/fillets and hole support; scale handles
 
@@ -27,6 +27,32 @@ verification goes through `tests/render_smoke.cpp` rather than running the app.
 `render_smoke` needs a GL context. In session 18 it could create one, and the full suite passed
 6/6. In sessions where the platform plugin has no GL integration the run is 5/6; that is an
 environment failure, not a geometry or rendering assertion failure.
+
+## Session 28 — Delete key and removable labels
+
+`Document::deleteSelection` removes every selected face, edge and vertex as one undo step. Vertices
+have no existence of their own, so deleting one removes the faces around it (SketchUp's behaviour);
+faces and edges are looked up again by stable id after each removal, because every erase renumbers
+the mesh. `Viewport::deleteSelection` abandons any half-finished tool action first, and Edit ->
+Delete (the `Del` key, viewport-scoped) calls it.
+
+Text labels could previously only be removed by undoing the placement. `Document::eraseText` and a
+label hit test in `EraserTool::findTarget` (14 px around the projected anchor, checked before the
+face behind the label) make them erasable, with undo. The eraser's hover preview also covers loose
+edges and guides now, not just mesh edges.
+
+### Verification
+
+```
+cmake --build build           -> succeeds without warnings
+ctest --output-on-failure     -> 6/6 passed
+tools_test   deleting two selected faces clears the mesh in one undo step and undo restores both;
+             the eraser picks a label over its face and removes it, undo restores it
+```
+
+Still open from the audit: a shape drawn inside another face stacks a second face (coplanar split),
+a line spanning two coplanar faces stays loose, labels cannot be edited, guides do not snap, no
+flat colours or leader lines, no holes, no arcs.
 
 ## Session 27 — audit of the current build, and fixes
 
@@ -97,8 +123,8 @@ Items 1, 2, 3 (partly), 4, 5, 9 and 10 above are done:
   ignores any that remain, so Zoom Extents no longer frames erased geometry.
 
 Not fixed yet: coplanar overlap (drawing a face inside another face still stacks two faces), lines
-that span two coplanar faces, deleting or editing text labels, a Delete key, guide snapping, flat
-colours, leader lines, holes, arcs.
+that span two coplanar faces, editing text labels, guide snapping, flat colours, leader lines,
+holes, arcs. Deleting labels and a Delete key followed in session 28.
 
 ### Verification for the fixes
 

@@ -1305,6 +1305,44 @@ void groupingMovesFacesBetweenGroups()
         check(document.groups().front().name == "left", "the original group is back");
 }
 
+void deleteRemovesTheSelection()
+{
+    wb::Document document;
+    document.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(2.0, 0.0, 0.0),
+                      wb::Vec3(2.0, 2.0, 0.0), wb::Vec3(0.0, 2.0, 0.0)});
+    document.addFace({wb::Vec3(4.0, 0.0, 0.0), wb::Vec3(6.0, 0.0, 0.0),
+                      wb::Vec3(6.0, 2.0, 0.0), wb::Vec3(4.0, 2.0, 0.0)});
+    check(document.mesh().faceCount() == 2, "two faces exist");
+
+    document.selection().faces = {0, 1};
+    check(document.deleteSelection(), "the selection deletes");
+    check(document.mesh().faceCount() == 0, "both selected faces are gone");
+    check(document.deleteSelection() == false, "an empty mesh deletes nothing twice");
+
+    check(document.undo(), "deleting the selection is one undo step");
+    check(document.mesh().faceCount() == 2, "undo brings both faces back");
+}
+
+void eraserRemovesTextLabels()
+{
+    wb::Document document;
+    Camera camera = testCamera();
+    document.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(3.0, 0.0, 0.0),
+                      wb::Vec3(3.0, 3.0, 0.0), wb::Vec3(0.0, 3.0, 0.0)});
+    check(document.addText(wb::Vec3(1.0, 1.0, 0.0), "Door"), "a label is placed");
+
+    wb::EraserTool eraser(document);
+    eraser.activate();
+    const wb::InferQuery label = queryAt(camera, document, wb::Vec3(1.0, 1.0, 0.0));
+    eraser.hover(label);
+    check(eraser.hoveredText() == 0, "the label under the cursor is picked");
+    check(eraser.click(label), "clicking the label erases it");
+    check(document.texts().empty(), "the label is gone");
+
+    check(document.undo(), "erasing a label is undoable");
+    check(document.texts().size() == 1, "undo brings the label back");
+}
+
 void textToolPlacesALabel()
 {
     wb::Document document;
@@ -1485,6 +1523,8 @@ int main()
     circleSideCountCanBeSet();
     lineAlongAnEdgeChangesNothing();
     eraserErasesMeshEdges();
+    eraserRemovesTextLabels();
+    deleteRemovesTheSelection();
     groupingMovesFacesBetweenGroups();
     stableIdsKeepSelectionAndGroups();
     selectionSurvivesUndo();
