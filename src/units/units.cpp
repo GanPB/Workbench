@@ -30,21 +30,23 @@ bool endsWith(const std::string& text, const char* suffix)
     return text.compare(text.size() - tail.size(), tail.size(), tail) == 0;
 }
 
-/// Decimals needed for a readable number in this unit: millimetres get one
-/// (0.1 mm), metres and inches get three.
+/// Decimals needed for a readable number in this unit. The project uses whole
+/// millimetres, so a millimetre readout is rounded to the nearest millimetre.
 int decimalsFor(Unit unit)
 {
-    return unit == Unit::Millimeter ? 1 : 3;
+    return unit == Unit::Millimeter ? 0 : 3;
 }
 
 /// Splits a typed length into its number and its explicit scale. A bare number
 /// has no scale and is read in `current`.
-bool splitUnit(const std::string& text, Unit current, double* numeric, double* scale)
+bool splitUnit(const std::string& text, Unit current, double* numeric, double* scale,
+               bool* explicitUnit)
 {
     std::string body = lowered(trimmed(text));
     if (body.empty()) return false;
 
     *scale = unitInMeters(current);
+    *explicitUnit = false;
     // Longest suffixes first: "mm" must win over "m", and "in" over "n".
     struct Suffix {
         const char* text;
@@ -65,6 +67,7 @@ bool splitUnit(const std::string& text, Unit current, double* numeric, double* s
         body = trimmed(body.substr(0, body.size() - std::string(suffix.text).size()));
         if (body.empty()) return false;
         *scale = suffix.meters;
+        *explicitUnit = true;
         break;
     }
 
@@ -112,7 +115,8 @@ const char* unitName(Unit unit)
 
 std::string formatNumber(double meters, Unit unit)
 {
-    const double value = meters / unitInMeters(unit);
+    double value = meters / unitInMeters(unit);
+    if (unit == Unit::Millimeter) value = std::round(value);
     char buffer[64];
     std::snprintf(buffer, sizeof(buffer), "%.*f", decimalsFor(unit), value);
 
@@ -134,11 +138,21 @@ bool parseLength(const std::string& text, Unit current, bool allowNegative, doub
 {
     double numeric = 0.0;
     double scale = 1.0;
-    if (!splitUnit(text, current, &numeric, &scale)) return false;
+    bool explicitUnit = false;
+    if (!splitUnit(text, current, &numeric, &scale, &explicitUnit)) return false;
 
     const double value = numeric * scale;
     if (!std::isfinite(value)) return false;
     if (allowNegative ? value == 0.0 : value <= 0.0) return false;
+
+    // Millimetres are the default project unit and intentionally have no
+    // fractional input. Other explicit units remain available for import and
+    // interoperability; they may resolve to a fractional millimetre value.
+    if ((current == Unit::Millimeter && !explicitUnit) ||
+        (explicitUnit && scale == kMetersPerMillimeter)) {
+        const double millimetres = value / kMetersPerMillimeter;
+        if (std::abs(millimetres - std::round(millimetres)) > 1e-9) return false;
+    }
 
     if (meters) *meters = value;
     return true;

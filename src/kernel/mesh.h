@@ -91,6 +91,17 @@ public:
     /// Returns the moved face index, or -1.
     int extrudeFace(int face, double distance);
 
+    /// Translates the given vertices by `delta`. Connected faces are dragged
+    /// with them and the move is refused (and rolled back) when any face would
+    /// become non-planar.
+    bool moveVertices(const std::vector<int>& vertices, const Vec3& delta);
+
+    /// Translates every vertex used by `faces` by `delta`, dragging the
+    /// neighbours that share them. Refused (and rolled back) when a face would
+    /// be left non-planar, because that would need new geometry rather than a
+    /// move.
+    bool moveFaces(const std::vector<int>& faces, const Vec3& delta);
+
     void clear();
 
     int vertexCount() const { return static_cast<int>(vertices_.size()); }

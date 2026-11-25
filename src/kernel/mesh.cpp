@@ -501,20 +501,39 @@ int Mesh::extrudeFace(int face, double distance)
 
 bool Mesh::moveFaceAlongNormal(int face, double distance)
 {
-    const std::vector<int> loop = faceLoop(face);
-    if (loop.size() < 3) return false;
+    if (face < 0 || face >= faceCount()) return false;
+    return moveFaces({face}, faces_[face].normal * distance);
+}
+
+bool Mesh::moveFaces(const std::vector<int>& faces, const Vec3& delta)
+{
+    std::vector<int> moved;
+    for (int face : faces) {
+        if (face < 0 || face >= faceCount()) return false;
+        for (int index : faceLoop(face)) {
+            if (std::find(moved.begin(), moved.end(), index) == moved.end()) moved.push_back(index);
+        }
+    }
+    return moveVertices(moved, delta);
+}
+
+bool Mesh::moveVertices(const std::vector<int>& vertices, const Vec3& delta)
+{
+    if (vertices.empty() || glm::length(delta) <= kGeometryEpsilon) return false;
 
     std::vector<int> moved;
-    moved.reserve(loop.size());
-    for (int index : loop) {
+    moved.reserve(vertices.size());
+    for (int index : vertices) {
+        if (index < 0 || index >= vertexCount()) return false;
         if (std::find(moved.begin(), moved.end(), index) == moved.end()) moved.push_back(index);
     }
+    if (moved.empty()) return false;
 
     std::vector<Vec3> before;
     before.reserve(moved.size());
     for (int index : moved) before.push_back(vertices_[index].position);
 
-    const Vec3 offset = faces_[face].normal * distance;
+    const Vec3 offset = delta;
     for (int index : moved) vertices_[index].position += offset;
 
     const auto recomputeNormals = [this] {

@@ -38,6 +38,9 @@ struct InferQuery {
     const Vec3* anchor = nullptr;
     double tolerancePixels = 10.0;
     bool allowAxis = true;
+    /// Line drawing may extend an edge-bound anchor to the opposite face
+    /// boundary; other tools keep ordinary cursor inference.
+    bool allowOppositeEdge = false;
 };
 
 /// Finds the most specific piece of geometry under the cursor, falling back to
@@ -48,5 +51,15 @@ SnapHit infer(const InferQuery& query);
 /// Nearest face under the cursor, or -1. Used by selection and push/pull: the
 /// face you see is the one whose plane the ray meets first inside its boundary.
 int pickFace(const Mesh& mesh, const Camera& camera, const glm::dvec2& screen);
+
+/// Picks the nearest visible vertex within `tolerancePixels`, or -1. The
+/// returned index is the mesh vertex index.
+int pickVertex(const Mesh& mesh, const Camera& camera, const glm::dvec2& screen,
+               double tolerancePixels = 10.0);
+
+/// Picks the nearest visible undirected mesh edge within `tolerancePixels`, or
+/// -1. The returned index is one representative half-edge for that edge.
+int pickEdge(const Mesh& mesh, const Camera& camera, const glm::dvec2& screen,
+             double tolerancePixels = 10.0);
 
 }  // namespace wb

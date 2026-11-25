@@ -162,6 +162,19 @@ void inferenceHits()
     check(onEdge.kind == wb::SnapKind::OnEdge, "a point along an edge snaps on edge, got " +
                                                    std::string(wb::snapLabel(onEdge.kind)));
 
+    // Starting away from the midpoint, the cursor can approach the opposite
+    // boundary from inside the face and still land on that boundary.
+    wb::InferQuery across = queryAt(camera, document, wb::Vec3(3.5, 1.0, 0.0));
+    const wb::Vec3 edgeAnchor(0.0, 1.0, 0.0);
+    across.anchor = &edgeAnchor;
+    across.allowOppositeEdge = true;
+    const wb::SnapHit opposite = wb::infer(across);
+    check(opposite.kind == wb::SnapKind::OnEdge,
+          "an off-centre cross-face line finds the opposite edge, got " +
+              std::string(wb::snapLabel(opposite.kind)));
+    check(glm::distance(opposite.point, wb::Vec3(4.0, 1.0, 0.0)) < 1e-6,
+          "the opposite-edge inference lands at the boundary");
+
     // Along the X axis from the corner, with no geometry out there: axis lock.
     wb::InferQuery axisQuery = queryAt(camera, document, wb::Vec3(6.0, 0.0, 0.0));
     const wb::Vec3 anchor(0.0, 0.0, 0.0);
@@ -693,6 +706,140 @@ void selectionPicksAndBoxes()
     checkValid(document, "after selecting");
 }
 
+/// Edges and vertices can be selected independently and moved through the same
+/// kernel planarity guard as face moves.
+void selectionPicksEdgesAndVertices()
+{
+    wb::Document document;
+    Camera camera = testCamera();
+    document.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(1.0, 0.0, 0.0),
+                      wb::Vec3(1.0, 1.0, 0.0), wb::Vec3(0.0, 1.0, 0.0)});
+
+    wb::SelectTool select(document);
+    select.activate();
+
+    check(select.click(queryAt(camera, document, wb::Vec3(0.5, 0.0, 0.0)), false),
+          "clicking an edge selects it");
+    check(select.edgeSelection().size() == 1 && select.vertexSelection().empty() &&
+              select.selection().empty(),
+          "the edge selection is separate from face selection");
+    check(select.isSelected(wb::SelectionKind::Edge, select.edgeSelection().front()),
+          "the selected edge is reported");
+
+    check(select.click(queryAt(camera, document, wb::Vec3(0.0, 0.0, 0.0)), true),
+          "Shift-click adds a vertex");
+    check(select.vertexSelection().size() == 1 && select.edgeSelection().size() == 1,
+          "edge and vertex can be selected together");
+
+    const int vertex = select.vertexSelection().front();
+    check(select.click(queryAt(camera, document, wb::Vec3(0.5, 0.0, 0.0)), true),
+          "Shift-click removes the edge");
+    check(select.edgeSelection().empty() && select.vertexSelection().size() == 1,
+          "removing an edge keeps the vertex");
+
+    // Move the bottom edge upward in the face plane.
+    wb::SelectTool edgeSelect(document);
+    edgeSelect.activate();
+    edgeSelect.click(queryAt(camera, document, wb::Vec3(0.5, 0.0, 0.0)), false);
+    wb::MoveTool edgeMove(document);
+    edgeMove.activate();
+    edgeMove.setSelection(edgeSelect.selection(), edgeSelect.edgeSelection(),
+                          edgeSelect.vertexSelection());
+    check(edgeMove.edges().size() == 1 && edgeMove.vertices().empty(),
+          "Move receives the selected edge");
+    check(!edgeMove.click(queryAt(camera, document, wb::Vec3(0.5, 0.0, 0.0))),
+          "an edge move first click sets its base");
+    check(edgeMove.click(queryAt(camera, document, wb::Vec3(0.5, 0.25, 0.0))),
+          "the selected edge moves");
+    check(near(document.mesh().vertices()[0].position.y, 0.25, 1e-6) &&
+              near(document.mesh().vertices()[1].position.y, 0.25, 1e-6),
+          "moving an edge translates both endpoints");
+    checkValid(document, "after moving an edge");
+
+    check(document.undo(), "an edge move is one undo step");
+    check(near(document.mesh().vertices()[0].position.y, 0.0, 1e-6),
+          "undo restores the edge");
+
+    // A single vertex move stays valid when it remains in the face plane.
+    wb::SelectTool vertexSelect(document);
+    vertexSelect.activate();
+    vertexSelect.click(queryAt(camera, document, wb::Vec3(0.0, 0.0, 0.0)), false);
+    wb::MoveTool vertexMove(document);
+    vertexMove.activate();
+    vertexMove.setSelection(vertexSelect.selection(), vertexSelect.edgeSelection(),
+                            vertexSelect.vertexSelection());
+    check(vertexMove.vertices().size() == 1 && vertexMove.edges().empty(),
+          "Move receives the selected vertex");
+    check(!vertexMove.click(queryAt(camera, document, wb::Vec3(0.0, 0.0, 0.0))),
+          "a vertex move first click sets its base");
+    check(vertexMove.click(queryAt(camera, document, wb::Vec3(0.25, 0.0, 0.0))),
+          "the selected vertex moves");
+    check(document.mesh().vertices()[vertex].position.x > 0.2 &&
+              document.mesh().vertices()[vertex].position.x < 0.3 &&
+              near(document.mesh().vertices()[1].position.x, 1.0, 1e-6),
+          "moving a vertex translates only that vertex");
+    checkValid(document, "after moving a vertex");
+}
+
+/// Move: base point, then target point or typed distance, on the selection.
+void moveTranslatesFaces()
+{
+    wb::Document document;
+    Camera camera = testCamera();
+
+    document.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(2.0, 0.0, 0.0),
+                      wb::Vec3(2.0, 2.0, 0.0), wb::Vec3(0.0, 2.0, 0.0)});
+
+    wb::SelectTool select(document);
+    select.activate();
+    select.click(queryAt(camera, document, wb::Vec3(1.0, 1.0, 0.0)), false);
+    check(select.selection().size() == 1, "the face is selected before moving");
+
+    wb::MoveTool move(document);
+    move.activate();
+    move.setSelection(select.selection());
+    check(move.faces().size() == 1, "the selection reaches the move tool");
+
+    check(!move.click(queryAt(camera, document, wb::Vec3(1.0, 1.0, 0.0))),
+          "the first move click only sets a base point");
+    check(move.hasBase(), "the base point is held");
+
+    move.hover(queryAt(camera, document, wb::Vec3(2.0, 1.0, 0.0)));
+    check(!move.previewLines().empty(), "the move previews the translated outline");
+    check(near(document.mesh().faceCenter(0).x, 1.0, 1e-9), "previewing does not move anything");
+
+    check(move.click(queryAt(camera, document, wb::Vec3(2.0, 1.0, 0.0))),
+          "the second click moves the face");
+    check(!move.hasBase(), "the tool is ready for the next move");
+    check(near(document.mesh().faceCenter(0).x, 2.0, 1e-6), "the face moved one metre in X, at " +
+                                                                 std::to_string(document.mesh().faceCenter(0).x));
+    check(document.mesh().faceCount() == 1, "moving adds no geometry");
+    checkValid(document, "after a move");
+
+    check(document.undo(), "a move is one undo step");
+    check(near(document.mesh().faceCenter(0).x, 1.0, 1e-6), "undo puts the face back");
+
+    // Typed distance, along the direction the cursor established.
+    wb::MoveTool typed(document);
+    typed.activate();
+    typed.setSelection({0});
+    typed.click(queryAt(camera, document, wb::Vec3(1.0, 1.0, 0.0)));
+    typed.hover(queryAt(camera, document, wb::Vec3(2.0, 1.0, 0.0)));
+
+    check(typed.applyDistance(0.5), "a typed distance moves the selection");
+    check(near(document.mesh().faceCenter(0).x, 1.5, 1e-6),
+          "the face moved half a metre in X, at " +
+              std::to_string(document.mesh().faceCenter(0).x));
+    checkValid(document, "after a typed move");
+
+    // With nothing selected, the first click picks the face to move.
+    wb::MoveTool picker(document);
+    picker.activate();
+    check(!picker.click(queryAt(camera, document, wb::Vec3(1.5, 1.0, 0.0))),
+          "with nothing selected, the first click picks the face");
+    check(picker.faces().size() == 1, "the picked face becomes the moving set");
+}
+
 }  // namespace
 
 int main()
@@ -709,6 +856,8 @@ int main()
     typedLengthDrawsLooseEdge();
     typedValuesPreviewFirst();
     selectionPicksAndBoxes();
+    selectionPicksEdgesAndVertices();
+    moveTranslatesFaces();
 
     if (g_failures == 0) {
         std::printf("tools_test: all checks passed\n");

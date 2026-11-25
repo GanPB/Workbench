@@ -39,7 +39,7 @@ const ToolEntry kTools[] = {
     {"Circle", "", true, ToolKind::Circle},
     {"Polygon", "", true, ToolKind::Polygon},
     {"Push/Pull", "", true, ToolKind::PushPull},
-    {"Move", "M5", false, ToolKind::None},
+    {"Move", "", true, ToolKind::Move},
     {"Rotate", "M5", false, ToolKind::None},
     {"Scale", "M5", false, ToolKind::None},
     {"Tape Measure", "M5", false, ToolKind::None},
@@ -212,6 +212,15 @@ void MainWindow::createToolBar()
             } else if (kind == ToolKind::PushPull) {
                 pushPullAct_ = action;
                 action->setShortcut(QKeySequence(Qt::Key_P));
+            } else if (kind == ToolKind::Move) {
+                action->setShortcut(QKeySequence(Qt::Key_M));
+            }
+
+            // Tool keys are viewport-scoped: a letter typed into the
+            // measurements box ("250cm") must not switch tools.
+            if (kind != ToolKind::Select) {
+                action->setShortcutContext(Qt::WidgetWithChildrenShortcut);
+                viewport_->addAction(action);
             }
         } else {
             action->setEnabled(false);

@@ -21,6 +21,8 @@ public:
     void cancel();
 
     bool hasAnchor() const { return hasAnchor_; }
+    const Vec3& anchor() const { return anchor_; }
+    double distance() const { return hasAnchor_ && snap_.valid ? glm::length(snap_.point - anchor_) : 0.0; }
 
     /// Updates the point under the cursor and the rubber-band preview.
     void hover(const InferQuery& query);
@@ -58,6 +60,7 @@ public:
     void cancel();
 
     bool hasCorner() const { return hasCorner_; }
+    const Vec3& corner() const { return corner_; }
 
     void hover(const InferQuery& query);
     bool click(const InferQuery& query);
@@ -105,6 +108,7 @@ public:
     void cancel();
 
     bool hasCentre() const { return hasCentre_; }
+    const Vec3& centre() const { return centre_; }
     int segments() const { return segments_; }
     double radius() const { return radius_; }
 
@@ -132,22 +136,51 @@ private:
     std::vector<Vec3> preview_;
 };
 
-/// Selection: click a face to select it, drag a box to select several, Shift to
-/// add or remove. Faces only for now — edges and vertices arrive with Move.
+enum class SelectionKind { None, Face, Edge, Vertex };
+
+/// Selection: click a face, edge, or vertex; drag a box to select faces;
+/// Shift adds or removes an entity.
 class SelectTool {
 public:
     explicit SelectTool(Document& document) : document_(document) {}
 
+    /// Clears the hover but keeps the selection: switching tools must not lose
+    /// what the user picked.
     void activate();
     void cancel() { activate(); }
+    void clearSelection()
+    {
+        selection_.clear();
+        edgeSelection_.clear();
+        vertexSelection_.clear();
+    }
+    void setSelection(const std::vector<int>& faces)
+    {
+        selection_ = faces;
+        edgeSelection_.clear();
+        vertexSelection_.clear();
+    }
+    void setSelection(const std::vector<int>& faces, const std::vector<int>& edges,
+                      const std::vector<int>& vertices)
+    {
+        selection_ = faces;
+        edgeSelection_ = edges;
+        vertexSelection_ = vertices;
+    }
 
     const std::vector<int>& selection() const { return selection_; }
+    const std::vector<int>& edgeSelection() const { return edgeSelection_; }
+    const std::vector<int>& vertexSelection() const { return vertexSelection_; }
     int hoveredFace() const { return hoveredFace_; }
+    int hoveredEdge() const { return hoveredEdge_; }
+    int hoveredVertex() const { return hoveredVertex_; }
+    SelectionKind hoveredKind() const { return hoveredKind_; }
     bool isSelected(int face) const;
+    bool isSelected(SelectionKind kind, int index) const;
 
     void hover(const InferQuery& query);
 
-    /// Selects the face under the cursor. Without `additive` the previous
+    /// Selects the entity under the cursor. Without `additive` the previous
     /// selection is replaced; clicking empty space clears it either way.
     bool click(const InferQuery& query, bool additive);
 
@@ -158,11 +191,68 @@ public:
     std::string prompt() const;
 
 private:
-    static bool sameSelection(const std::vector<int>& a, const std::vector<int>& b);
+    bool sameSelection(const std::vector<int>& faces, const std::vector<int>& edges,
+                       const std::vector<int>& vertices) const;
+    void setHovered(SelectionKind kind, int index);
 
     Document& document_;
     std::vector<int> selection_;
+    std::vector<int> edgeSelection_;
+    std::vector<int> vertexSelection_;
     int hoveredFace_ = -1;
+    int hoveredEdge_ = -1;
+    int hoveredVertex_ = -1;
+    SelectionKind hoveredKind_ = SelectionKind::None;
+};
+
+/// Move: click a base point, then a target (or type a distance). Moves selected
+/// faces, edges, or vertices, otherwise selecting the entity under the cursor.
+class MoveTool {
+public:
+    explicit MoveTool(Document& document) : document_(document) {}
+
+    void activate();
+    void cancel() { activate(); }
+
+    void setSelection(const std::vector<int>& faces) { setSelection(faces, {}, {}); }
+    void setSelection(const std::vector<int>& faces, const std::vector<int>& edges,
+                      const std::vector<int>& vertices);
+    const std::vector<int>& faces() const { return faces_; }
+    const std::vector<int>& edges() const { return edges_; }
+    const std::vector<int>& vertices() const { return vertexIndices_; }
+
+    bool hasBase() const { return hasBase_; }
+    int hoveredFace() const { return hoveredFace_; }
+    int hoveredEdge() const { return hoveredEdge_; }
+    int hoveredVertex() const { return hoveredVertex_; }
+    SelectionKind hoveredKind() const { return hoveredKind_; }
+    double distance() const { return glm::length(target_ - base_); }
+
+    void hover(const InferQuery& query);
+    bool click(const InferQuery& query);
+    bool applyDistance(double distance);
+    bool previewDistance(double distance);
+
+    const std::vector<Vec3>& previewLines() const { return preview_; }
+    std::string prompt(Unit unit) const;
+
+private:
+    void updatePreview();
+
+    Document& document_;
+    std::vector<int> faces_;
+    std::vector<int> edges_;
+    std::vector<int> vertexIndices_;
+    std::vector<int> movingVertexIndices_;
+    std::vector<Vec3> boundary_;
+    Vec3 base_{0.0};
+    Vec3 target_{0.0};
+    bool hasBase_ = false;
+    int hoveredFace_ = -1;
+    int hoveredEdge_ = -1;
+    int hoveredVertex_ = -1;
+    SelectionKind hoveredKind_ = SelectionKind::None;
+    std::vector<Vec3> preview_;
 };
 
 /// Eraser: click a face or a line drawn in empty space to remove it. Faces lose

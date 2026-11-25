@@ -1,5 +1,7 @@
 #include "Grid.h"
 
+#include "units/units.h"
+
 #include <algorithm>
 #include <cmath>
 #include <vector>
@@ -117,7 +119,10 @@ double Grid::spacingFor(double viewHeight)
     // Aim for roughly 20 minor cells across the visible height, then snap to a
     // 1-2-5 ladder so the lines subdivide in steps instead of crawling. The
     // clamps cover deep zoom in either projection without losing precision.
-    const double ideal = std::clamp(0.05 * viewHeight, 1e-5, 1e6);
+    // Do not imply a sub-millimetre working scale in the default project unit.
+    // Geometry remains double precision, but the visible grid bottoms out at
+    // one whole millimetre.
+    const double ideal = std::clamp(0.05 * viewHeight, wb::kMetersPerMillimeter, 1e6);
     const double base = std::pow(10.0, std::floor(std::log10(ideal)));
     if (ideal / base >= 5.0) return base * 5.0;
     if (ideal / base >= 2.0) return base * 2.0;

@@ -13,6 +13,7 @@ constexpr int kRankOnEdge = 2;
 constexpr int kRankAxis = 3;
 constexpr int kRankOnFace = 4;
 constexpr int kRankNone = 5;
+constexpr double kOppositeEdgeTolerancePixels = 28.0;
 
 int dominantAxis(const Vec3& normal)
 {
@@ -48,6 +49,136 @@ bool insidePolygon(const Mesh& mesh, const std::vector<int>& loop, const Vec3& n
     return inside;
 }
 
+double distanceToSegment(const Vec3& a, const Vec3& b, const Vec3& point)
+{
+    const Vec3 ab = b - a;
+    const double lengthSquared = glm::dot(ab, ab);
+    const double t = lengthSquared > kGeometryEpsilon
+                         ? std::clamp(glm::dot(point - a, ab) / lengthSquared, 0.0, 1.0)
+                         : 0.0;
+    return glm::distance(a + ab * t, point);
+}
+
+double cross2(const glm::dvec2& a, const glm::dvec2& b)
+{
+    return a.x * b.y - a.y * b.x;
+}
+
+/// If the anchor is on a face boundary and the cursor is approaching the
+/// opposite boundary, return the boundary hit even when the cursor is still a
+/// few pixels inside the face. This makes an off-centre cross-face line as easy
+/// to draw as a midpoint-to-midpoint line without magnetising arbitrary points
+/// in the middle of a face.
+bool oppositeBoundaryHit(const Mesh& mesh, const Camera& camera, const InferQuery& query,
+                         SnapHit& result, double& distance)
+{
+    if (!query.anchor) return false;
+
+    const Ray ray = camera.rayThrough(query.screen);
+    for (int face = 0; face < mesh.faceCount(); ++face) {
+        const Vec3 normal = mesh.faceNormal(face);
+        const std::vector<int> loop = mesh.faceLoop(face);
+        if (loop.size() < 3) continue;
+
+        bool anchorOnBoundary = false;
+        for (std::size_t i = 0; i < loop.size(); ++i) {
+            const Vec3& a = mesh.vertices()[loop[i]].position;
+            const Vec3& b = mesh.vertices()[loop[(i + 1) % loop.size()]].position;
+            if (distanceToSegment(a, b, *query.anchor) <= kWeldTolerance) {
+                anchorOnBoundary = true;
+                break;
+            }
+        }
+        if (!anchorOnBoundary) continue;
+
+        const Vec3 origin = mesh.vertices()[loop.front()].position;
+        const double denom = glm::dot(ray.dir, normal);
+        if (std::abs(denom) < 1e-12) continue;
+        const double tPlane = glm::dot(origin - ray.origin, normal) / denom;
+        if (!(tPlane > 0.0)) continue;
+
+        const Vec3 cursorPoint = ray.origin + ray.dir * tPlane;
+        const int projectionAxis = dominantAxis(normal);
+        const glm::dvec2 anchor2 = dropAxis(*query.anchor, projectionAxis);
+        const glm::dvec2 cursor2 = dropAxis(cursorPoint, projectionAxis);
+        glm::dvec2 direction = cursor2 - anchor2;
+        if (glm::dot(direction, direction) <= kGeometryEpsilon) continue;
+
+        // If the cursor is following a world axis in the face plane, use that
+        // exact axis for the boundary ray. This keeps the inferred endpoint
+        // straight even when perspective makes the raw cursor ray slightly
+        // oblique.
+        if (query.allowAxis) {
+            const Vec3 worldAxes[3] = {Vec3(1.0, 0.0, 0.0), Vec3(0.0, 1.0, 0.0),
+                                       Vec3(0.0, 0.0, 1.0)};
+            for (const Vec3& worldAxis : worldAxes) {
+                if (std::abs(glm::dot(worldAxis, normal)) > 1e-7) continue;
+
+                const double along = glm::dot(cursorPoint - *query.anchor, worldAxis);
+                if (std::abs(along) <= kGeometryEpsilon) continue;
+
+                glm::dvec2 axisScreen;
+                if (!camera.project(*query.anchor + worldAxis * along, axisScreen)) continue;
+                if (glm::distance(axisScreen, query.screen) > query.tolerancePixels * 1.5)
+                    continue;
+
+                const Vec3 guided = worldAxis * (along < 0.0 ? -1.0 : 1.0);
+                const glm::dvec2 guidedDirection = dropAxis(guided, projectionAxis);
+                if (glm::dot(guidedDirection, direction) > 0.0) direction = guidedDirection;
+                break;
+            }
+        }
+
+        double nearestAlong = std::numeric_limits<double>::max();
+        int hitHalfEdge = -1;
+        Vec3 hitPoint{0.0};
+
+        const int start = mesh.faces()[face].halfEdge;
+        int halfEdge = start;
+        for (std::size_t guard = 0; guard <= mesh.halfEdges().size(); ++guard) {
+            const HalfEdge& edge = mesh.halfEdges()[halfEdge];
+            if (edge.next < 0) break;
+            const int destination = mesh.halfEdges()[edge.next].origin;
+            if (destination < 0) break;
+
+            const Vec3& a3 = mesh.vertices()[edge.origin].position;
+            const Vec3& b3 = mesh.vertices()[destination].position;
+            const glm::dvec2 a = dropAxis(a3, projectionAxis);
+            const glm::dvec2 edgeVector = dropAxis(b3, projectionAxis) - a;
+            const glm::dvec2 offset = a - anchor2;
+            const double denominator = cross2(direction, edgeVector);
+            if (std::abs(denominator) > 1e-12) {
+                const double along = cross2(offset, edgeVector) / denominator;
+                const double edgeParameter = cross2(offset, direction) / denominator;
+                if (along > 1e-7 && edgeParameter >= -1e-7 && edgeParameter <= 1.0 + 1e-7 &&
+                    along < nearestAlong) {
+                    nearestAlong = along;
+                    hitHalfEdge = halfEdge;
+                    hitPoint = a3 + (b3 - a3) * edgeParameter;
+                }
+            }
+
+            halfEdge = edge.next;
+            if (halfEdge == start) break;
+        }
+
+        if (hitHalfEdge < 0) continue;
+
+        glm::dvec2 hitScreen;
+        if (!camera.project(hitPoint, hitScreen)) continue;
+        distance = glm::distance(hitScreen, query.screen);
+        if (distance > kOppositeEdgeTolerancePixels) continue;
+
+        result = SnapHit{};
+        result.valid = true;
+        result.kind = SnapKind::OnEdge;
+        result.point = hitPoint;
+        result.edge = hitHalfEdge;
+        return true;
+    }
+    return false;
+}
+
 }  // namespace
 
 const char* snapLabel(SnapKind kind)
@@ -76,8 +207,9 @@ SnapHit infer(const InferQuery& query)
     int bestRank = kRankNone;
     double bestDistance = std::numeric_limits<double>::max();
 
-    const auto consider = [&](const SnapHit& hit, int rank, double distance) {
-        if (!(distance <= tolerance)) return;
+    const auto consider = [&](const SnapHit& hit, int rank, double distance,
+                              double allowedTolerance) {
+        if (!(distance <= allowedTolerance)) return;
         if (rank > bestRank) return;
         if (rank == bestRank && distance >= bestDistance) return;
         bestRank = rank;
@@ -101,7 +233,7 @@ SnapHit infer(const InferQuery& query)
             hit.kind = SnapKind::Endpoint;
             hit.point = mesh->vertices()[vertex].position;
             hit.vertex = vertex;
-            consider(hit, kRankEndpoint, distance);
+            consider(hit, kRankEndpoint, distance, tolerance);
         }
 
         // One pass per undirected edge, for both midpoints and on-edge points.
@@ -133,14 +265,15 @@ SnapHit infer(const InferQuery& query)
                 hit.kind = SnapKind::Midpoint;
                 hit.point = midpoint;
                 hit.edge = h;
-                consider(hit, kRankMidpoint, glm::distance(midpointScreen, query.screen));
+                consider(hit, kRankMidpoint, glm::distance(midpointScreen, query.screen),
+                         tolerance);
             }
 
             SnapHit onEdge;
             onEdge.kind = SnapKind::OnEdge;
             onEdge.point = a + (b - a) * t;
             onEdge.edge = h;
-            consider(onEdge, kRankOnEdge, distance);
+            consider(onEdge, kRankOnEdge, distance, tolerance);
         }
     }
 
@@ -158,7 +291,7 @@ SnapHit infer(const InferQuery& query)
                 hit.kind = SnapKind::Endpoint;
                 hit.point = point;
                 hit.segment = static_cast<int>(&segment - query.segments->data());
-                consider(hit, kRankEndpoint, distance);
+                consider(hit, kRankEndpoint, distance, tolerance);
             }
 
             glm::dvec2 screenA;
@@ -182,15 +315,25 @@ SnapHit infer(const InferQuery& query)
                 hit.kind = SnapKind::Midpoint;
                 hit.point = midpoint;
                 hit.segment = index;
-                consider(hit, kRankMidpoint, glm::distance(midpointScreen, query.screen));
+                consider(hit, kRankMidpoint, glm::distance(midpointScreen, query.screen),
+                         tolerance);
             }
 
             SnapHit onEdge;
             onEdge.kind = SnapKind::OnEdge;
             onEdge.point = segment.a + (segment.b - segment.a) * t;
             onEdge.segment = index;
-            consider(onEdge, kRankOnEdge, distance);
+            consider(onEdge, kRankOnEdge, distance, tolerance);
         }
+    }
+
+    // A boundary-to-boundary line can end slightly inside the target edge. The
+    // direct edge snap above still wins when the cursor is actually on it.
+    if (mesh && query.anchor && query.allowOppositeEdge && bestRank > kRankOnEdge) {
+        SnapHit hit;
+        double distance = 0.0;
+        if (oppositeBoundaryHit(*mesh, camera, query, hit, distance))
+            consider(hit, kRankOnEdge, distance, kOppositeEdgeTolerancePixels);
     }
 
     // Axis lock from the current anchor, which is what makes a line snap to the
@@ -216,7 +359,7 @@ SnapHit infer(const InferQuery& query)
             hit.kind = SnapKind::Axis;
             hit.point = point;
             hit.axis = axis;
-            consider(hit, kRankAxis, glm::distance(screen, query.screen));
+            consider(hit, kRankAxis, glm::distance(screen, query.screen), tolerance);
         }
     }
 
@@ -245,7 +388,7 @@ SnapHit infer(const InferQuery& query)
             hit.kind = SnapKind::OnFace;
             hit.point = point;
             hit.face = face;
-            consider(hit, kRankOnFace, glm::distance(screen, query.screen));
+            consider(hit, kRankOnFace, glm::distance(screen, query.screen), tolerance);
         }
     }
 
@@ -291,6 +434,79 @@ int pickFace(const Mesh& mesh, const Camera& camera, const glm::dvec2& screen)
         closest = t;
     }
 
+    return picked;
+}
+
+int pickVertex(const Mesh& mesh, const Camera& camera, const glm::dvec2& screen,
+               double tolerancePixels)
+{
+    const Ray ray = camera.rayThrough(screen);
+    int picked = -1;
+    double bestDistance = tolerancePixels;
+    double bestDepth = std::numeric_limits<double>::max();
+
+    for (int vertex = 0; vertex < mesh.vertexCount(); ++vertex) {
+        glm::dvec2 projected;
+        if (!camera.project(mesh.vertices()[vertex].position, projected)) continue;
+
+        const double distance = glm::distance(projected, screen);
+        if (distance > tolerancePixels) continue;
+
+        const double depth = glm::dot(mesh.vertices()[vertex].position - ray.origin, ray.dir);
+        if (!(depth > 0.0)) continue;
+
+        if (distance < bestDistance - 1e-9 ||
+            (std::abs(distance - bestDistance) <= 1e-9 && depth < bestDepth)) {
+            picked = vertex;
+            bestDistance = distance;
+            bestDepth = depth;
+        }
+    }
+    return picked;
+}
+
+int pickEdge(const Mesh& mesh, const Camera& camera, const glm::dvec2& screen,
+             double tolerancePixels)
+{
+    const Ray ray = camera.rayThrough(screen);
+    int picked = -1;
+    double bestDistance = tolerancePixels;
+    double bestDepth = std::numeric_limits<double>::max();
+
+    for (int h = 0; h < mesh.halfEdgeCount(); ++h) {
+        const HalfEdge& edge = mesh.halfEdges()[h];
+        if (edge.twin >= 0 && edge.twin < h) continue;
+        if (edge.origin < 0 || edge.next < 0) continue;
+
+        const Vec3& a = mesh.vertices()[edge.origin].position;
+        const int destination = mesh.halfEdges()[edge.next].origin;
+        if (destination < 0) continue;
+        const Vec3& b = mesh.vertices()[destination].position;
+
+        glm::dvec2 screenA;
+        glm::dvec2 screenB;
+        if (!camera.project(a, screenA) || !camera.project(b, screenB)) continue;
+
+        const glm::dvec2 ab = screenB - screenA;
+        const double lengthSquared = glm::dot(ab, ab);
+        double t = lengthSquared > 1e-12
+                       ? glm::dot(screen - screenA, ab) / lengthSquared
+                       : 0.0;
+        t = std::clamp(t, 0.0, 1.0);
+        const double distance = glm::distance(screenA + ab * t, screen);
+        if (distance > tolerancePixels) continue;
+
+        const Vec3 closest = a + (b - a) * t;
+        const double depth = glm::dot(closest - ray.origin, ray.dir);
+        if (!(depth > 0.0)) continue;
+
+        if (distance < bestDistance - 1e-9 ||
+            (std::abs(distance - bestDistance) <= 1e-9 && depth < bestDepth)) {
+            picked = h;
+            bestDistance = distance;
+            bestDepth = depth;
+        }
+    }
     return picked;
 }
 

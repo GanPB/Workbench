@@ -25,8 +25,9 @@ const char* unitSuffix(Unit unit);
 /// Full name, for menus and messages: "Millimeters".
 const char* unitName(Unit unit);
 
-/// `meters` expressed in `unit`, without a suffix, with trailing zeros trimmed:
-/// formatNumber(0.02, Millimeter) == "20".
+/// `meters` expressed in `unit`, without a suffix, with trailing zeros trimmed.
+/// Millimetre values are rounded to whole millimetres:
+/// formatNumber(0.0205, Millimeter) == "21".
 std::string formatNumber(double meters, Unit unit);
 
 /// `meters` expressed in `unit` with its suffix: "20 mm".
@@ -35,6 +36,8 @@ std::string formatLength(double meters, Unit unit);
 /// Parses a typed length into metres. A trailing unit overrides the project's
 /// current one (mm, cm, m, in or ", ft or '), so "2m" means two metres even
 /// while the project is in millimetres. Bare numbers are read in `current`.
+/// Bare millimetre values and explicit `mm` values must be whole millimetres;
+/// other explicit units may still express fractional millimetres.
 /// Returns false for anything that is not a finite number, or for zero (and,
 /// unless `allowNegative`, negative) values.
 bool parseLength(const std::string& text, Unit current, bool allowNegative, double* meters);

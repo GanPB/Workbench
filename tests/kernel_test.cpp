@@ -304,6 +304,68 @@ void testPushingAStitchedFace()
     }
 }
 
+void testMovingFacesFreely()
+{
+    // Move is push/pull without the normal: the same vertices travel, the
+    // neighbours stretch, and the faces must stay planar.
+    wb::Mesh box = wb::makeBox(wb::Vec3(-0.5, -0.5, 0.0), wb::Vec3(0.5, 0.5, 1.0));
+
+    int top = -1;
+    int side = -1;
+    int other = -1;
+    for (int face = 0; face < box.faceCount(); ++face) {
+        if (box.faceNormal(face).z > 0.99) top = face;
+        if (box.faceNormal(face).x > 0.99) side = face;
+        if (box.faceNormal(face).y > 0.99) other = face;
+    }
+    check(top >= 0 && side >= 0 && other >= 0, "the box has a top and two walls");
+
+    const double unit = volumeOf(wb::triangulate(box));
+
+    // Shearing the box sideways keeps every face planar and the volume intact.
+    check(box.moveFaces({top}, wb::Vec3(0.5, 0.0, 0.0)), "a face can be moved sideways");
+    check(box.faceCount() == 6, "moving adds no faces, got " + topology(box));
+    check(near(box.faceCenter(top).x, 0.5, 1e-9), "the moved face followed the delta, at " +
+                                                      std::to_string(box.faceCenter(top).x));
+    check(near(volumeOf(wb::triangulate(box)), unit, 1e-6),
+          "shearing preserves volume, got " + std::to_string(volumeOf(wb::triangulate(box))));
+    checkValid(box, "after moving the top face sideways");
+
+    // Moving a whole wall along its plane shears it; moving it out of plane
+    // would bend the faces above it, so it has to be refused.
+    check(box.moveFaces({side}, wb::Vec3(0.0, 0.25, 0.0)), "a wall can slide along its plane");
+    checkValid(box, "after sliding a wall");
+
+    check(near(box.faceCenter(side).y, 0.25, 1e-9) &&
+              near(volumeOf(wb::triangulate(box)), unit, 1e-6),
+          "sliding a wall keeps the volume and moves the wall");
+    checkValid(box, "after sliding the wall");
+
+    // Two walls share a corner of the top face. Lifting both leaves that face
+    // with one moved corner, which the half-edge structure cannot store, so the
+    // move is refused instead of bending it.
+    const wb::Vec3 topCentre = box.faceCenter(top);
+    check(!box.moveFaces({side, other}, wb::Vec3(0.0, 0.0, 0.5)),
+          "moving two walls that would bend the top face is refused");
+    check(near(box.faceCenter(top).z, topCentre.z, 1e-9) &&
+              near(volumeOf(wb::triangulate(box)), unit, 1e-6),
+          "a refused move changes nothing");
+    checkValid(box, "after a refused move");
+
+    // A face with no neighbours moves freely in any direction.
+    wb::Mesh sheet;
+    check(sheet.addFaceWelded({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(1.0, 0.0, 0.0),
+                               wb::Vec3(1.0, 1.0, 0.0), wb::Vec3(0.0, 1.0, 0.0)}) >= 0,
+          "a free face is built");
+    check(sheet.moveFaces({0}, wb::Vec3(0.0, 0.0, 1.0)), "a free face moves up");
+    check(near(sheet.faceCenter(0).z, 1.0, 1e-9), "the free face is a metre higher");
+    check(sheet.faceCount() == 1, "moving leaves the face count alone");
+
+    check(!box.moveFaces({box.faceCount()}, wb::Vec3(1.0, 0.0, 0.0)),
+          "an out-of-range face is refused");
+    check(!box.moveFaces({top}, wb::Vec3(0.0, 0.0, 0.0)), "a zero move is refused");
+}
+
 }  // namespace
 
 int main()
@@ -316,6 +378,7 @@ int main()
     testDegenerateInput();
     testExtrusion();
     testPushingAStitchedFace();
+    testMovingFacesFreely();
 
     if (g_failures == 0) {
         std::printf("kernel_test: PASS\n");

@@ -45,13 +45,15 @@ int main()
 {
     // --- Bare numbers follow the project unit ------------------------------
     expectParses("20", wb::Unit::Millimeter, 0.02);
-    expectParses("20.5", wb::Unit::Millimeter, 0.0205);
+    expectRejects("20.5", wb::Unit::Millimeter);
+    expectParses("20.0", wb::Unit::Millimeter, 0.02);
     expectParses("20", wb::Unit::Meter, 20.0);
     expectParses("2", wb::Unit::Inch, 0.0508);
     expectParses("  20  ", wb::Unit::Millimeter, 0.02);
 
     // --- An explicit suffix always wins ------------------------------------
     expectParses("20mm", wb::Unit::Meter, 0.02);
+    expectRejects("20.5mm", wb::Unit::Meter);
     expectParses("2m", wb::Unit::Millimeter, 2.0);
     expectParses("2.5cm", wb::Unit::Millimeter, 0.025);
     expectParses("3in", wb::Unit::Millimeter, 0.0762);
@@ -119,8 +121,8 @@ int main()
 
     // --- Formatting --------------------------------------------------------
     check(wb::formatLength(0.02, wb::Unit::Millimeter) == "20 mm", "20 mm reads back as \"20 mm\"");
-    check(wb::formatLength(0.0205, wb::Unit::Millimeter) == "20.5 mm",
-          "half-millimetre precision survives");
+    check(wb::formatLength(0.0205, wb::Unit::Millimeter) == "21 mm",
+          "millimetre readouts are whole numbers");
     check(wb::formatLength(0.02, wb::Unit::Meter) == "0.02 m", "2 cm reads as \"0.02 m\"");
     check(wb::formatLength(0.0254, wb::Unit::Inch) == "1 in", "25.4 mm reads as \"1 in\"");
     check(wb::formatLength(0.0, wb::Unit::Millimeter) == "0 mm", "zero formats cleanly");
@@ -134,10 +136,13 @@ int main()
             double back = 0.0;
             const bool ok = wb::parseLength(text, unit, false, &back);
             check(ok, "displayed value parses back: " + text);
-            // Display precision is a thousandth of a unit, so anything inside
-            // that is a rounding artefact rather than a value change.
+            // Millimetres display at whole-unit precision; other units display
+            // to a thousandth of a unit.
             if (ok)
-                check(std::abs(back - meters) <= 0.001 * wb::unitInMeters(unit) + 1e-12,
+                check(std::abs(back - meters) <=
+                          (unit == wb::Unit::Millimeter ? 0.5 : 0.001) *
+                                  wb::unitInMeters(unit) +
+                              1e-12,
                       "round trip differs only by display rounding: " + text);
         }
     }

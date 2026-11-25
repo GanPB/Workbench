@@ -4,6 +4,7 @@
 #include <QKeyEvent>
 #include <QMouseEvent>
 #include <QOpenGLContext>
+#include <QPainter>
 #include <QWheelEvent>
 
 #include <algorithm>
@@ -49,11 +50,38 @@ void appendLine(std::vector<float>& data, const wb::Vec3& a, const wb::Vec3& b,
     }
 }
 
+void appendCircle(std::vector<float>& data, const wb::Vec3& center, double radius,
+                  const wb::Vec3& normal, const glm::vec3& color)
+{
+    constexpr int kSegments = 24;
+    const wb::Vec3 helper = std::abs(normal.z) < 0.9 ? wb::Vec3(0.0, 0.0, 1.0)
+                                                     : wb::Vec3(0.0, 1.0, 0.0);
+    const wb::Vec3 u = glm::normalize(glm::cross(normal, helper));
+    const wb::Vec3 v = glm::normalize(glm::cross(normal, u));
+
+    for (int i = 0; i < kSegments; ++i) {
+        const double first = 6.2831853071795864769 * static_cast<double>(i) /
+                             static_cast<double>(kSegments);
+        const double second = 6.2831853071795864769 * static_cast<double>(i + 1) /
+                              static_cast<double>(kSegments);
+        const wb::Vec3 a = center + radius * (std::cos(first) * u + std::sin(first) * v);
+        const wb::Vec3 b = center + radius * (std::cos(second) * u + std::sin(second) * v);
+        appendLine(data, a, b, color);
+    }
+}
+
+QColor snapQColor(wb::SnapKind kind, const wb::Vec3& axis)
+{
+    const glm::vec3 color = snapColor(kind, axis);
+    return QColor::fromRgbF(color.r, color.g, color.b);
+}
+
 }  // namespace
 
 Viewport::Viewport(QWidget* parent)
     : QOpenGLWidget(parent),
       selectTool_(document_),
+      moveTool_(document_),
       lineTool_(document_),
       rectangleTool_(document_),
       circleTool_(document_, 24, "Circle"),
@@ -67,6 +95,13 @@ Viewport::Viewport(QWidget* parent)
     setFocusPolicy(Qt::StrongFocus);
     setMouseTracking(true);
     setMinimumSize(320, 240);
+
+    snapLabelTimer_.setSingleShot(true);
+    snapLabelTimer_.setInterval(350);
+    connect(&snapLabelTimer_, &QTimer::timeout, this, [this] {
+        snapLabelVisible_ = true;
+        update();
+    });
 }
 
 Viewport::~Viewport()
@@ -138,6 +173,38 @@ void Viewport::paintGL()
     const glm::mat4 viewProjection = camera_.viewProjection();
     meshRenderer_.draw(this, viewProjection);
     meshRenderer_.drawOverlay(this, viewProjection);
+
+    const wb::SnapHit& snap = activeSnap();
+    const bool showLineMeasurement = tool_ == ToolKind::Line && lineTool_.hasAnchor();
+    const bool showSnapName = snapLabelVisible_ && snap.valid &&
+                              (snap.kind == wb::SnapKind::Endpoint ||
+                               snap.kind == wb::SnapKind::Midpoint ||
+                               snap.kind == wb::SnapKind::OnEdge);
+    if (tool_ != ToolKind::None && snap.valid && (showLineMeasurement || showSnapName)) {
+        glm::dvec2 projected;
+        if (camera_.project(snap.point, projected)) {
+            const glm::dvec2 viewport = camera_.viewportSize();
+            const double scaleX = viewport.x > 0.0 ? width() / viewport.x : 1.0;
+            const double scaleY = viewport.y > 0.0 ? height() / viewport.y : 1.0;
+            const QPointF point(projected.x * scaleX, projected.y * scaleY);
+
+            QPainter painter(this);
+            painter.setRenderHint(QPainter::Antialiasing, true);
+            const QString label = showLineMeasurement
+                                      ? QString::fromStdString(
+                                            wb::formatLength(lineTool_.distance(), unit_))
+                                      : QString::fromLatin1(wb::snapLabel(snap.kind));
+            const QFontMetrics metrics(painter.font());
+            const QRectF box = metrics.boundingRect(label).translated(point.x() + 10.0,
+                                                                       point.y() - 12.0)
+                                   .adjusted(-5.0, -3.0, 5.0, 3.0);
+            painter.setPen(QPen(snapQColor(snap.kind, snap.axis), 1.0));
+            painter.setBrush(QColor(24, 29, 38, 220));
+            painter.drawRoundedRect(box, 3.0, 3.0);
+            painter.setPen(Qt::white);
+            painter.drawText(box, Qt::AlignCenter, label);
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -190,6 +257,7 @@ void Viewport::zoomExtents()
 const wb::SnapHit& Viewport::activeSnap() const
 {
     static const wb::SnapHit kNone;
+    if (tool_ == ToolKind::Select || tool_ == ToolKind::Move) return hoverSnap_;
     if (tool_ == ToolKind::Line) return lineTool_.snap();
     if (tool_ == ToolKind::Rectangle) return rectangleTool_.snap();
     if (tool_ == ToolKind::Circle) return circleTool_.snap();
@@ -205,13 +273,18 @@ const std::vector<wb::Vec3>& Viewport::activePreview() const
     if (tool_ == ToolKind::Circle) return circleTool_.previewLines();
     if (tool_ == ToolKind::Polygon) return polygonTool_.previewLines();
     if (tool_ == ToolKind::PushPull) return pushPullTool_.previewLines();
+    if (tool_ == ToolKind::Move) return moveTool_.previewLines();
     return kNone;
 }
 
 void Viewport::resetToolActions()
 {
     emit measurementReset();
+    hoverSnap_ = wb::SnapHit{};
+    snapLabelTimer_.stop();
+    snapLabelVisible_ = false;
     selectTool_.activate();
+    moveTool_.activate();
     lineTool_.activate();
     rectangleTool_.activate();
     circleTool_.activate();
@@ -222,22 +295,23 @@ void Viewport::resetToolActions()
 
 std::vector<int> Viewport::highlightFaces() const
 {
-    if (tool_ == ToolKind::Select) {
-        std::vector<int> faces = selectTool_.selection();
-        const int hovered = selectTool_.hoveredFace();
-        if (hovered >= 0 &&
-            std::find(faces.begin(), faces.end(), hovered) == faces.end())
-            faces.push_back(hovered);
-        return faces;
-    }
+    // The selection stays tinted whichever tool is running.
+    std::vector<int> faces = selectTool_.selection();
+    const auto add = [&faces](int face) {
+        if (face >= 0 && std::find(faces.begin(), faces.end(), face) == faces.end())
+            faces.push_back(face);
+    };
 
-    int face = -1;
-    if (tool_ == ToolKind::PushPull)
-        face = pushPullTool_.highlightFace();
+    if (tool_ == ToolKind::Select)
+        add(selectTool_.hoveredFace());
+    else if (tool_ == ToolKind::Move)
+        add(moveTool_.hoveredFace());
+    else if (tool_ == ToolKind::PushPull)
+        add(pushPullTool_.highlightFace());
     else if (tool_ == ToolKind::Eraser)
-        face = eraserTool_.highlightFace();
+        add(eraserTool_.highlightFace());
 
-    return face >= 0 ? std::vector<int>{face} : std::vector<int>{};
+    return faces;
 }
 
 void Viewport::updateHighlight()
@@ -252,6 +326,11 @@ void Viewport::setTool(ToolKind tool)
 {
     resetToolActions();
     tool_ = tool;
+    // Move works on the current selection; picking it up front means the user
+    // can select, hit M, and click a base point without re-picking anything.
+    if (tool_ == ToolKind::Move)
+        moveTool_.setSelection(selectTool_.selection(), selectTool_.edgeSelection(),
+                               selectTool_.vertexSelection());
     highlightedFaces_.clear();
     const bool arrow = tool_ == ToolKind::None || tool_ == ToolKind::Select;
     setCursor(arrow ? Qt::ArrowCursor : Qt::CrossCursor);
@@ -274,6 +353,7 @@ void Viewport::setUnit(wb::Unit unit)
 void Viewport::cancelTool()
 {
     resetToolActions();
+    selectTool_.clearSelection();
     updateHighlight();
     updateOverlay();
     emitToolStatus();
@@ -285,6 +365,8 @@ bool Viewport::undo()
     if (!document_.undo()) return false;
 
     resetToolActions();
+    // Face indices may no longer mean the same thing after a rebuild.
+    selectTool_.clearSelection();
     highlightedFaces_.clear();
 
     rebuildModel();
@@ -298,6 +380,7 @@ bool Viewport::redo()
     if (!document_.redo()) return false;
 
     resetToolActions();
+    selectTool_.clearSelection();
     highlightedFaces_.clear();
 
     rebuildModel();
@@ -327,8 +410,11 @@ void Viewport::hoverTool(const QPointF& position)
     if (tool_ == ToolKind::None) return;
 
     const wb::InferQuery query = inferQueryAt(position);
+    if (tool_ == ToolKind::Select || tool_ == ToolKind::Move)
+        hoverSnap_ = wb::infer(query);
     switch (tool_) {
         case ToolKind::Select: selectTool_.hover(query); break;
+        case ToolKind::Move: moveTool_.hover(query); break;
         case ToolKind::Line: lineTool_.hover(query); break;
         case ToolKind::Rectangle: rectangleTool_.hover(query); break;
         case ToolKind::Circle: circleTool_.hover(query); break;
@@ -338,10 +424,24 @@ void Viewport::hoverTool(const QPointF& position)
         case ToolKind::None: break;
     }
 
+    scheduleSnapLabel();
+
     updateHighlight();
     updateOverlay();
     emitToolStatus();
     update();
+}
+
+void Viewport::scheduleSnapLabel()
+{
+    snapLabelTimer_.stop();
+    snapLabelVisible_ = false;
+
+    const wb::SnapHit& snap = activeSnap();
+    if (snap.valid && (snap.kind == wb::SnapKind::Endpoint ||
+                       snap.kind == wb::SnapKind::Midpoint ||
+                       snap.kind == wb::SnapKind::OnEdge))
+        snapLabelTimer_.start();
 }
 
 void Viewport::applyBoxSelect(const QPointF& to)
@@ -371,7 +471,73 @@ void Viewport::updateOverlay()
     if (!ready_) return;
 
     std::vector<float> overlay;
+
+    const glm::vec3 selectedColor(0.18f, 0.34f, 0.78f);
+    const glm::vec3 hoveredColor(0.02f, 0.62f, 0.72f);
+    const double vertexSize = 6.0 * camera_.worldPerPixel();
+    const auto appendVertex = [&overlay, vertexSize](const wb::Vec3& point,
+                                                     const glm::vec3& color) {
+        appendLine(overlay, point - wb::Vec3(vertexSize, 0.0, 0.0),
+                   point + wb::Vec3(vertexSize, 0.0, 0.0), color);
+        appendLine(overlay, point - wb::Vec3(0.0, vertexSize, 0.0),
+                   point + wb::Vec3(0.0, vertexSize, 0.0), color);
+        appendLine(overlay, point - wb::Vec3(0.0, 0.0, vertexSize),
+                   point + wb::Vec3(0.0, 0.0, vertexSize), color);
+    };
+    const auto appendEdge = [&overlay](const wb::Mesh& mesh, int halfEdge,
+                                       const glm::vec3& color) {
+        if (halfEdge < 0 || halfEdge >= mesh.halfEdgeCount()) return;
+        const wb::HalfEdge& edge = mesh.halfEdges()[halfEdge];
+        if (edge.origin < 0 || edge.next < 0) return;
+        const int destination = mesh.halfEdges()[edge.next].origin;
+        if (destination < 0) return;
+        appendLine(overlay, mesh.vertices()[edge.origin].position,
+                   mesh.vertices()[destination].position, color);
+    };
+
+    const wb::SelectTool& selection = selectTool_;
+    for (int edge : selection.edgeSelection()) appendEdge(document_.mesh(), edge, selectedColor);
+    for (int vertex : selection.vertexSelection()) {
+        if (vertex >= 0 && vertex < document_.mesh().vertexCount())
+            appendVertex(document_.mesh().vertices()[vertex].position, selectedColor);
+    }
+
+    if (tool_ == ToolKind::Move) {
+        for (int edge : moveTool_.edges()) appendEdge(document_.mesh(), edge, selectedColor);
+        for (int vertex : moveTool_.vertices()) {
+            if (vertex >= 0 && vertex < document_.mesh().vertexCount())
+                appendVertex(document_.mesh().vertices()[vertex].position, selectedColor);
+        }
+        if (!moveTool_.hasBase()) {
+            appendEdge(document_.mesh(), moveTool_.hoveredEdge(), hoveredColor);
+            if (moveTool_.hoveredVertex() >= 0 &&
+                moveTool_.hoveredVertex() < document_.mesh().vertexCount())
+                appendVertex(document_.mesh().vertices()[moveTool_.hoveredVertex()].position,
+                             hoveredColor);
+        }
+    } else if (tool_ == ToolKind::Select) {
+        appendEdge(document_.mesh(), selection.hoveredEdge(), hoveredColor);
+        if (selection.hoveredVertex() >= 0 &&
+            selection.hoveredVertex() < document_.mesh().vertexCount())
+            appendVertex(document_.mesh().vertices()[selection.hoveredVertex()].position,
+                         hoveredColor);
+    }
+
     if (tool_ != ToolKind::None) {
+        const wb::Vec3 viewNormal = glm::normalize(camera_.eye() - camera_.target());
+        const double pointSize = 6.0 * camera_.worldPerPixel();
+        const glm::vec3 pointColor(0.06f, 0.62f, 0.24f);
+        if (tool_ == ToolKind::Line && lineTool_.hasAnchor())
+            appendCircle(overlay, lineTool_.anchor(), pointSize, viewNormal, pointColor);
+        if (tool_ == ToolKind::Rectangle && rectangleTool_.hasCorner())
+            appendCircle(overlay, rectangleTool_.corner(), pointSize, viewNormal, pointColor);
+        if ((tool_ == ToolKind::Circle && circleTool_.hasCentre()) ||
+            (tool_ == ToolKind::Polygon && polygonTool_.hasCentre())) {
+            const wb::Vec3 centre = tool_ == ToolKind::Circle ? circleTool_.centre()
+                                                               : polygonTool_.centre();
+            appendCircle(overlay, centre, pointSize, viewNormal, pointColor);
+        }
+
         const wb::SnapHit& snap = activeSnap();
         const std::vector<wb::Vec3>& preview = activePreview();
 
@@ -382,16 +548,25 @@ void Viewport::updateOverlay()
             appendLine(overlay, preview[i], preview[i + 1], color);
 
         if (snap.valid) {
-            // A screen-sized cross on the snap point, coloured by what it is.
+            // Edge-related snaps use a camera-facing circle: green endpoints,
+            // blue midpoints, and red points elsewhere along an edge. Axis and
+            // face inference keeps the cross because it communicates a line or
+            // plane rather than a point on an edge.
             const double size = 5.0 * camera_.worldPerPixel();
             const glm::vec3 marker = snapColor(snap.kind, snap.axis);
             const wb::Vec3 point = snap.point;
-            appendLine(overlay, point - wb::Vec3(size, 0.0, 0.0),
-                       point + wb::Vec3(size, 0.0, 0.0), marker);
-            appendLine(overlay, point - wb::Vec3(0.0, size, 0.0),
-                       point + wb::Vec3(0.0, size, 0.0), marker);
-            appendLine(overlay, point - wb::Vec3(0.0, 0.0, size),
-                       point + wb::Vec3(0.0, 0.0, size), marker);
+            if (snap.kind == wb::SnapKind::Endpoint || snap.kind == wb::SnapKind::Midpoint ||
+                snap.kind == wb::SnapKind::OnEdge) {
+                const wb::Vec3 normal = glm::normalize(camera_.eye() - camera_.target());
+                appendCircle(overlay, point, size, normal, marker);
+            } else {
+                appendLine(overlay, point - wb::Vec3(size, 0.0, 0.0),
+                           point + wb::Vec3(size, 0.0, 0.0), marker);
+                appendLine(overlay, point - wb::Vec3(0.0, size, 0.0),
+                           point + wb::Vec3(0.0, size, 0.0), marker);
+                appendLine(overlay, point - wb::Vec3(0.0, 0.0, size),
+                           point + wb::Vec3(0.0, 0.0, size), marker);
+            }
         }
     }
 
@@ -426,6 +601,7 @@ void Viewport::emitToolStatus()
     std::string prompt;
     switch (tool_) {
         case ToolKind::Select: prompt = selectTool_.prompt(); break;
+        case ToolKind::Move: prompt = moveTool_.prompt(unit_); break;
         case ToolKind::Line: prompt = lineTool_.prompt(unit_); break;
         case ToolKind::Rectangle: prompt = rectangleTool_.prompt(unit_); break;
         case ToolKind::Circle: prompt = circleTool_.prompt(unit_); break;
@@ -437,7 +613,8 @@ void Viewport::emitToolStatus()
     QString status = QString::fromStdString(prompt);
 
     const wb::SnapHit& snap = activeSnap();
-    if (snap.valid) {
+    const bool lineHasDistance = tool_ == ToolKind::Line && lineTool_.hasAnchor();
+    if (snap.valid && !lineHasDistance) {
         status += tr("  ·  %1").arg(QString::fromLatin1(wb::snapLabel(snap.kind)));
         status += tr(" (inferred)");
     }
@@ -476,6 +653,9 @@ bool Viewport::previewMeasurement(const QString& text)
             break;
         case ToolKind::PushPull:
             previewed = values.size() == 1 && pushPullTool_.previewDistance(values.front());
+            break;
+        case ToolKind::Move:
+            previewed = values.size() == 1 && moveTool_.previewDistance(values.front());
             break;
         case ToolKind::Select:
         case ToolKind::Eraser:
@@ -533,6 +713,10 @@ bool Viewport::submitMeasurement(const QString& text, QString* error)
         wb::CircleTool& shape = tool_ == ToolKind::Circle ? circleTool_ : polygonTool_;
         if (!shape.hasCentre()) return fail(tr("Click the centre first."));
         changed = shape.applyRadius(values.front());
+    } else if (tool_ == ToolKind::Move) {
+        if (values.size() != 1) return fail(tr("Move takes a single distance."));
+        if (!moveTool_.hasBase()) return fail(tr("Click a base point first."));
+        changed = moveTool_.applyDistance(values.front());
     } else if (tool_ == ToolKind::Eraser || tool_ == ToolKind::Select) {
         return fail(tr("This tool takes no typed input."));
     } else {
@@ -584,6 +768,7 @@ void Viewport::mousePressEvent(QMouseEvent* event)
         bool changed = false;
         switch (tool_) {
             case ToolKind::Select: break;  // handled on release, to allow a box drag
+            case ToolKind::Move: changed = moveTool_.click(query); break;
             case ToolKind::Line: changed = lineTool_.click(query); break;
             case ToolKind::Rectangle: changed = rectangleTool_.click(query); break;
             case ToolKind::Circle: changed = circleTool_.click(query); break;

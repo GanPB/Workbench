@@ -23,6 +23,14 @@ public:
     /// or -1 when the face is stitched to neighbours (see `Mesh::extrudeFace`).
     int extrudeFace(int face, double distance);
 
+    /// Move: translates the given faces by `delta` as one undo step. False when
+    /// the kernel refuses it (a neighbour would be left non-planar).
+    bool moveFaces(const std::vector<int>& faces, const Vec3& delta);
+
+    /// Move: translates the given mesh vertices by `delta` as one undo step.
+    /// Connected faces are kept planar or the edit is refused.
+    bool moveVertices(const std::vector<int>& vertices, const Vec3& delta);
+
     /// Eraser. A face takes its private edges with it; a loose edge is dropped
     /// on its own.
     bool eraseFace(int face);

@@ -152,6 +152,26 @@ int Document::extrudeFace(int face, double distance)
     return top;
 }
 
+bool Document::moveFaces(const std::vector<int>& faces, const Vec3& delta)
+{
+    const Snapshot before = snapshot();
+    if (!mesh_.moveFaces(faces, delta)) return false;
+
+    record(before);
+    touch();
+    return true;
+}
+
+bool Document::moveVertices(const std::vector<int>& vertices, const Vec3& delta)
+{
+    const Snapshot before = snapshot();
+    if (!mesh_.moveVertices(vertices, delta)) return false;
+
+    record(before);
+    touch();
+    return true;
+}
+
 bool Document::eraseFace(int face)
 {
     const Snapshot before = snapshot();

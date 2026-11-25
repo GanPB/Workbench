@@ -2,9 +2,9 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
-Last updated: 2026-11-24 (session 10: face selection — click, Shift toggle, box drag)
-Current milestone: **M1–M4 — done**, selection started (faces only)
-Next milestone: **M5 (Move)** on top of the selection, plus edge selection
+Last updated: 2026-11-25 (session 16: whole-millimetre units)
+Current milestone: **M1–M4 — done**, M5 started (selection, Move)
+Next milestone: **M5** — Rotate/Scale, Tape Measure, Text
 
 ---
 
@@ -24,6 +24,124 @@ platform plugin has no GL integration, so `paintGL` used to run with null 3.3-co
 pointers and segfaulted. `QOpenGLContext` + `QOffscreenSurface` **do** work. That is why
 verification goes through `tests/render_smoke.cpp` rather than running the app.
 
+The latest headless checks pass `camera_test`, `kernel_test`, `tools_test`, and `units_test`;
+`render_smoke` cannot create its GL context under the current session, so the run is 4/5 rather
+than a complete pass. This is an environment failure, not a reported geometry or rendering
+assertion failure.
+
+## Session 16 — whole-millimetre units
+
+### What is now in
+
+Millimetre readouts now use whole numbers, rounded to the nearest millimetre. Bare millimetre
+inputs and explicit `mm` inputs must resolve to a whole millimetre, so fractional values such as
+`20.5` are rejected in the default project unit. Explicit non-mm suffixes remain supported for
+interoperability; for example, `2.5cm` is accepted and resolves to 25 mm.
+
+The adaptive grid no longer descends below a one-millimetre cell size, keeping the visible working
+scale consistent with the default unit precision while retaining double-precision geometry.
+
+### Verification
+
+```
+cmake --build build                         -> succeeds without warnings
+camera_test, kernel_test, tools_test,
+units_test                                  -> passed
+ctest --output-on-failure                   -> 4/5 passed; render_smoke could not create a GL
+                                               context in this headless session
+```
+
+## Session 15 — snap feedback refinement
+
+### What is now in
+
+Snap-name popups are delayed until the cursor rests for 350 ms and are limited to meaningful edge
+inferences: `Endpoint`, `Midpoint`, and `On Edge`. Ground-plane and face labels no longer appear as
+cursor popups. The status bar still reports the active inference.
+
+The latest created point remains visible as a green camera-facing circle while a drawing tool waits
+for the next point. Line, rectangle, and circle/polygon anchors are marked.
+
+After the Line tool has an anchor, its cursor popup shows the live formatted distance to the current
+endpoint instead of repeatedly showing `On Edge`. The status prompt follows the same distance-first
+behavior.
+
+Opposite-boundary inference now uses the exact world-axis direction when the cursor is following an
+axis in the face plane. When the cursor reaches the opposite boundary, the endpoint snaps there as
+an `On Edge` result, including for off-centre cross-face lines.
+
+### Verification
+
+```
+cmake --build build                         -> succeeds without warnings
+camera_test, kernel_test, tools_test,
+units_test                                  -> passed
+tools_test                                  -> opposite-boundary and axis-guided inference passed
+render_smoke                                -> not runnable here; no headless GL context
+```
+
+## Session 14 — inference feedback and user documentation
+
+### What is now in
+
+Snap feedback is now explicit in the viewport as well as the status bar. Endpoint, midpoint, and
+on-edge snaps use a camera-facing circle; endpoints are green, midpoints blue, and points elsewhere
+along an edge red. Axis and face snaps retain a cross. Every active snap also gets a nearby label:
+`Endpoint`, `Midpoint`, `On Edge`, `On Axis`, `On Face`, or `Ground Plane`.
+
+The Line tool has a guarded opposite-boundary inference. When its anchor is on a face boundary and
+the cursor approaches the opposite boundary, the inferred point extends to that boundary even when
+the cursor is still slightly inside the face. This makes off-centre cross-face lines as easy to draw
+as midpoint-to-midpoint lines. The behavior is limited to Line so Move and other tools do not become
+overly magnetic.
+
+Added [docs/USER_GUIDE.md](USER_GUIDE.md), covering navigation, tools, selection, inference labels,
+units, typed measurements, drawing across faces, and current limitations.
+
+### Verification
+
+```
+cmake --build build                         -> succeeds without warnings
+camera_test, kernel_test, tools_test,
+units_test                                  -> passed
+tools_test                                  -> opposite-boundary inference and all previous checks
+                                               passed
+ctest --output-on-failure                   -> 4/5 passed; render_smoke could not create a GL
+                                               context in this headless session
+```
+
+## Session 13 — edge and vertex selection
+
+### What is now in
+
+`SelectTool` can now pick and select vertices and mesh edges as well as faces. Plain clicks replace
+the selection, Shift-click toggles an entity, and the existing face box selection remains intact.
+The viewport draws selected and hovered edges/vertices as overlay cues.
+
+`MoveTool` now accepts face, edge, and vertex selections. The model and kernel gained a shared
+vertex-translation path, so moving an edge translates both endpoints and moving a vertex translates
+only that vertex. The existing whole-face planarity guard and one-step undo behavior apply to all
+three selection types. Move now infers targets on existing geometry as well as the ground plane.
+
+### Verification
+
+```
+cmake --build build                         -> succeeds without warnings
+camera_test, kernel_test, tools_test,
+units_test                                  -> passed
+tools_test                                  -> edge selection, vertex selection, edge Move,
+                                               vertex Move, undo, and mesh validity passed
+render_smoke                                -> could not create a GL context in this headless
+                                               session; no render assertion was reached
+```
+
+### Limits
+
+- Box selection still selects faces only; edge and vertex selection is click-based.
+- Loose edges are still not part of the selectable mesh-edge set and do not move with mesh edges.
+- Selection remains index-based; undo/redo clear it, while stable IDs and reconciliation after
+  topology-changing edits are still needed.
+
 ## How to build and verify
 
 ```bash
@@ -31,6 +149,62 @@ cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug
 cmake --build build
 (cd build && ctest --output-on-failure)
 ```
+
+## Session 11 — Move
+
+### Kernel
+
+`Mesh::moveFaces(faces, delta)` translates **every vertex used by the given faces** and lets the
+neighbours stretch with them. `extrudeFace`'s stitched-face branch now delegates to it, so push/pull
+and move share one implementation and one safety rule: after the move every face is re-checked for
+planarity, and the whole thing is rolled back if any face would be left bent.
+
+That rule fires less often than expected, and that is worth knowing: translating a *whole* face drags
+its neighbour's shared edge as a rigid line, and a quad whose opposite edges stay parallel remains
+planar. So moving one face never bends a neighbour. The refusal needs a neighbour with **two**
+moved edges that are not parallel — e.g. lifting two walls of a box that meet at one corner of the
+top face. `kernel_test` asserts exactly that pair, plus a refused move leaving positions, faces and
+volume untouched.
+
+### Tool
+
+`MoveTool`: the first click sets a **base point** (inference and axis locks apply, so moves lock to
+X/Y/Z like SketchUp), the second click moves the selection by the difference. A typed distance moves
+along the direction the cursor established. With nothing selected, the first click picks the face to
+move. The preview draws the moving faces' outline at the offset. `Document::moveFaces` records one
+undo step.
+
+Selection now **survives a tool switch** (`SelectTool::activate` only clears the hover); Esc, undo and
+redo clear it, because face indices may no longer mean the same thing after those.
+
+### A latent bug this exposed
+
+Tool shortcuts were window-wide, so pressing `c` while typing `250cm` in the measurements box could
+switch to the Circle tool (`m` for metres would hit Move the same way). Every tool action's shortcut
+is now `WidgetWithChildrenShortcut` on the viewport, so letters typed into the box are safe and the
+keys still work over the canvas.
+
+### Verification
+
+```
+ctest --output-on-failure   -> 5/5 passed, zero warnings
+kernel_test a box's top face slides 0.5 m sideways: 6 faces, volume unchanged, every face planar,
+            valid; a wall slides 0.25 m along its plane; lifting two corner-sharing walls is
+            refused and changes nothing; a free face moves 1 m up; out-of-range and zero moves
+            are refused
+tools_test  select a face, Move: first click sets the base (no change), the preview follows the
+            cursor without moving geometry, the second click moves the face 1 m in X with no new
+            faces, undo restores it; a typed 0.5 m moves it along the cursor direction; with
+            nothing selected the first click picks the face to move
+```
+
+### Limits
+
+- **Edges and vertices still cannot be selected or moved** — faces only.
+- Moving a face into another face does not split or intersect anything; the geometry simply overlaps
+  until a later heal pass exists.
+- Loose edges do not move with a face, because they are not part of the mesh.
+- Rotate and Scale are not implemented; the selection machinery they need now exists.
 
 ## Session 10 — selection
 
@@ -584,6 +758,7 @@ projected pixels. Frame inspected: correct occlusion, clean 1px edges, grid and 
 | `tests/tools_test.cpp` | Inference, both tools, face splitting, typed dimensions |
 | `AGENTS.md` | Entry point for AI sessions; rules |
 | `docs/PROJECT_GUIDE.md` | Vision, stack, architecture, decisions |
+| `docs/USER_GUIDE.md` | User-facing workflow, tools, snapping, units, and limitations |
 
 Not yet present (by design): `src/io/` (M6). Selection and push/pull are the next milestones.
 `CMakeLists.txt` builds the app plus four test executables.
@@ -689,17 +864,17 @@ MSAA interaction with 1px lines — both need a machine with a display to confir
 - Tool bar entries are present but disabled (they document the scope).
 - `File ▸ New/Open/Save` are present but disabled until M6.
 
-## Next up — Move, then the rest of M5
+## Next up — the rest of M5
 
 In order:
 
-1. **Move**: move the selected faces (or, with nothing selected, the geometry under the cursor)
-   along an inference direction, by click, or by typed distance. Selection already exists for faces.
-2. **Edge and vertex selection** in `SelectTool`, reusing the eraser's screen-distance picking, so
+1. **Edge and vertex selection** in `SelectTool`, reusing the eraser's screen-distance picking, so
    Move works on single edges too.
-3. **Rotate / Scale** on the same selection machinery.
-4. Undoable selection, and stable entity ids (currently faces are referred to by index, which the
-   document keeps valid across edits but not across undo).
+2. **Rotate / Scale** on the same selection machinery (both are `moveFaces`-style vertex transforms
+   with a planarity check).
+3. **Tape Measure** and **Text**, the last two M5 tools.
+4. Undoable selection, and stable entity ids (faces are referred to by index, which the document
+   keeps valid across edits but not across undo).
 5. Circle segment count: let the user type `24s` (SketchUp's side count) before the radius.
 6. Groups and file I/O (M6).
 

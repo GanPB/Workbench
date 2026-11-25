@@ -141,6 +141,10 @@ long drawnPixels(const QImage& rgb)
 /// The grid should always show a sane number of cells across the view.
 bool spacingStaysUsable()
 {
+    if (std::abs(Grid::spacingFor(1e-6) - 0.001) > 1e-12) {
+        std::printf("render_smoke: grid spacing went below one millimetre\n");
+        return false;
+    }
     for (double height = 0.03; height < 13000.0; height *= 1.7) {
         const double cells = height / Grid::spacingFor(height);
         if (cells < 10.0 || cells > 60.0) {

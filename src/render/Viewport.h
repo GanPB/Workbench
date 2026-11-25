@@ -4,6 +4,7 @@
 #include <QOpenGLWidget>
 #include <QPoint>
 #include <QString>
+#include <QTimer>
 
 #include <vector>
 
@@ -14,7 +15,7 @@
 #include "tools/tools.h"
 
 /// Which tool the viewport is running.
-enum class ToolKind { None, Select, Eraser, Line, Rectangle, Circle, Polygon, PushPull };
+enum class ToolKind { None, Select, Move, Eraser, Line, Rectangle, Circle, Polygon, PushPull };
 
 /// The 3D viewport: owns the GL context, the camera, the document and the tool
 /// state machines, and turns mouse input into geometry.
@@ -107,6 +108,7 @@ private:
 
     void hoverTool(const QPointF& position);
     void updateOverlay();
+    void scheduleSnapLabel();
     /// Re-uploads the document to the GPU. Requires a current context.
     void rebuildModel();
     /// Re-uploads only when the set of highlighted faces changed.
@@ -130,6 +132,7 @@ private:
     MeshRenderer meshRenderer_;
     wb::Document document_;
     wb::SelectTool selectTool_;
+    wb::MoveTool moveTool_;
     wb::LineTool lineTool_;
     wb::RectangleTool rectangleTool_;
     wb::CircleTool circleTool_;
@@ -138,7 +141,10 @@ private:
     wb::PushPullTool pushPullTool_;
     wb::Unit unit_ = wb::Unit::Millimeter;
     ToolKind tool_ = ToolKind::None;
+    wb::SnapHit hoverSnap_;
     std::vector<int> highlightedFaces_;
+    QTimer snapLabelTimer_;
+    bool snapLabelVisible_ = false;
 
     bool ready_ = false;
     QString glVersion_;

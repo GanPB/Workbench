@@ -176,6 +176,11 @@ Implemented in M4 (`Mesh::extrudeFace`) with two cases:
 There is no vertex splitting yet, so a push that would need new geometry (dragging an edge through
 another face) is refused instead of half-done.
 
+Move reuses the same primitive: `Mesh::moveFaces(faces, delta)` translates the vertices of the moving
+faces and lets neighbours stretch. Note the consequence of the planarity rule — a single face move
+drags its neighbour's shared edge rigidly, so quad neighbours always stay planar; the refusal only
+bites when a face has two moved, non-parallel edges (lifting two corner-sharing walls of a box).
+
 ### 7.3 Coplanar work happens in 2D
 
 Face splitting, offsetting, and overlapping-face resolution are 2D problems in the face's plane.
@@ -236,6 +241,9 @@ Qt-free so it can be tested directly. Consequences:
   status bar must never print a raw metre value.
 - The **default project unit is millimetres**, and the default camera framing (1.5 m of ground
   visible) matches that scale. Adding a new template/unit means revisiting the camera default.
+- The default millimetre workflow uses whole numbers: bare millimetre input and explicit `mm`
+  input must resolve to an integer millimetre, and millimetre readouts are rounded to the nearest
+  whole millimetre. Explicit non-mm suffixes remain available for interoperability.
 
 ### 7.10 No `.skp` support
 
@@ -269,6 +277,7 @@ Requirements already established:
 | Zoom (cursor-anchored) | wheel |
 | Activate tool | toolbar / shortcut (Space selects) |
 | Select a face | click (Shift to add/remove), drag a box |
+| Move | M, click a base point, click the target or type a distance |
 | Commit a point | left click |
 | Numeric entry | type anywhere over the canvas, Enter (in the active unit; no need to click the box) |
 | Cancel | Esc |
@@ -323,7 +332,7 @@ GL code behind it, via the harness. See `docs/STATUS.md`.
 | M2 | Kernel v1 **— done except splitting** | Half-edge mesh; welded face creation, coplanar merge (heal), triangulation; solids render with depth-biased edges. `splitFaceByLine` deferred to M3, where drawing first needs it |
 | M3 | Draw **— done** | Inference (endpoint/midpoint/on-edge/axis/on-face/ground, mesh and loose edges), Line + Rectangle, face splitting on draw, loop closing into faces, typed dimensions over the canvas |
 | M4 | Push/Pull **— done** | Face picking + highlight, `extrudeFace` (free faces get walls, connected faces move), drag or typed distance (negative pushes), undo/redo, Circle, Polygon, Eraser, millimetre-first units (mm / m / in selector, typed `20,20`) |
-| M5 | Move | Face selection **— done** (click, Shift toggle, box drag); still missing: edge selection, Move/copy, Rotate, Scale, Tape Measure, Text, undoable selection |
+| M5 | Move **— in progress** | Face selection (click, Shift toggle, box drag) and Move (base point, target, typed distance) are done; still missing: edge/vertex selection, Rotate, Scale, Tape Measure, Text, undoable selection |
 | M6 | Document | Save/load, groups, flat colors, Zoom Extents on real bounds |
 
 M2 is the gate: if the box renders and push/pull works on a self-drawn rectangle at M4, the

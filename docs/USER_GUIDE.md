@@ -1,0 +1,134 @@
+# Workbench User Guide
+
+Workbench is a native desktop 3D sketching tool for making planar, polyhedral models. Its main
+workflow is:
+
+```
+draw -> split faces -> push/pull -> assemble
+```
+
+It stores geometry in metres internally, while the project unit controls typed values and readouts.
+The default project unit is millimetres.
+
+## Starting the application
+
+Build and launch from the repository root:
+
+```bash
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug
+cmake --build build
+./build/workbench
+```
+
+The application needs a display server and an OpenGL 3.3-capable context. The automated render
+check uses a separate offscreen OpenGL harness; it does not launch the widget application.
+
+## Navigation
+
+| Action | Input |
+|---|---|
+| Orbit | Drag with the middle mouse button |
+| Pan | Shift + middle-drag |
+| Zoom | Mouse wheel; zoom is anchored under the cursor |
+| Perspective/parallel | View menu |
+| Frame model | View -> Zoom Extents |
+| Cancel the current tool action | Right-click or Esc |
+
+## Tools
+
+The toolbar and the following shortcuts select tools:
+
+| Tool | Shortcut | Use |
+|---|---:|---|
+| Select | Space | Select faces, edges, or vertices; drag a box for faces |
+| Eraser | E | Remove a face or a loose line |
+| Line | L | Draw connected segments; a closed loop becomes a face |
+| Rectangle | R | Draw a ground-plane rectangle |
+| Circle | C | Draw a 24-segment polygonal circle |
+| Polygon | G | Draw a six-sided polygon |
+| Push/Pull | P | Extrude a planar face or move a connected face |
+| Move | M | Move selected faces, edges, or vertices |
+
+Most tools use the same interaction pattern: click points, watch the preview, type a measurement
+if needed, then click or press Enter to commit. Tool shortcuts are scoped to the viewport, so
+letters typed into the Measurements box do not change tools.
+
+## Selection and Move
+
+- Click a face, edge, or vertex to replace the selection.
+- Shift-click adds or removes an entity.
+- Dragging a selection box selects face centres inside the box.
+- Select first, then press M to move the selection.
+- With nothing selected, Move selects the entity under the first click.
+- Move preserves planar faces. A move that would bend a connected face is refused and leaves the
+  document unchanged.
+
+Selection is currently based on mesh indices. Undo/redo clears it because topology edits can change
+those indices.
+
+## Inference and snap labels
+
+The status bar and the viewport label the active inference:
+
+| Label | Meaning | Marker |
+|---|---|---|
+| Endpoint | A mesh or loose-line endpoint | Green circle |
+| Midpoint | The centre of an edge or loose line | Blue circle |
+| On Edge | A point along an edge | Red circle |
+| On Axis | The cursor is aligned to the active X, Y, or Z axis | Axis-coloured cross |
+| On Face | The cursor is on a face interior | Blue cross |
+| Ground Plane | The fallback XY drawing plane | Neutral cross |
+
+Snap tolerance is measured in screen pixels, so inference remains usable while zooming. Endpoint
+and midpoint snaps have priority over an ordinary point along the same edge. Snap names appear only
+after the cursor rests briefly on an endpoint, midpoint, or edge; ground-plane and face labels are
+not shown as cursor popups.
+
+Once a drawing tool has created a point, that point remains marked with a green circle while the
+tool waits for the next point. This makes the current line anchor, rectangle corner, or circle
+centre easy to find while moving the cursor.
+
+For the Line tool, after the first point is placed the cursor label becomes the live distance from
+the anchor to the current endpoint. The distance updates while the cursor moves and remains visible
+until the next point is committed.
+
+### Drawing across a face
+
+When a line starts on a face boundary, follow the desired X, Y, or Z axis toward the opposite
+boundary. As the cursor reaches that boundary, Workbench extends the axis direction to the edge and
+reports `On Edge`. This works for off-centre lines as well as midpoint-to-midpoint lines; the cursor
+does not need to hit the exact middle.
+
+The extension is enabled for the Line tool only. Other tools retain ordinary cursor inference so
+they do not unexpectedly magnetize interior points to a boundary.
+
+## Measurements and units
+
+The Measurements box accepts bare numbers in the active project unit:
+
+```text
+20       20 mm by default
+2m       two metres
+3in      three inches
+20,30    rectangle width and depth
+```
+
+The default millimetre workflow uses whole millimetres: `0`, `1`, `2`, and so on. Bare
+millimetre values such as `20.5` are rejected, and millimetre readouts are rounded to the nearest
+whole millimetre. Explicit non-mm suffixes remain available when importing or entering dimensions
+in another scale, for example `2.5cm`.
+
+The unit selector is in the bottom bar. Changing it never changes existing geometry. Explicit
+suffixes override the active unit; supported suffixes include `mm`, `cm`, `m`, `in`, `"`, `ft`, and
+`'`. Negative lengths are accepted for Push/Pull so a face can be pushed inward.
+
+## Current limits
+
+- Rectangles, circles, and polygons are currently drawn on the ground plane.
+- Loose lines are inferable and can close into faces, but are not yet part of edge/vertex selection.
+- Face box selection does not yet select edges or vertices.
+- Rotate, Scale, Tape Measure, Text, groups, and file I/O are planned work.
+- There is no SketchUp file compatibility, parametric history, materials, or web stack.
+
+For architecture and design constraints, see [PROJECT_GUIDE.md](PROJECT_GUIDE.md). For the current
+implementation handoff, see [STATUS.md](STATUS.md).
