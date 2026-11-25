@@ -49,6 +49,14 @@ focus out of the viewport and the single-key shortcuts plus measurements typing 
 button wraps the same `QAction` as before, so shortcuts, the exclusive check group and the disabled
 "planned" entries are unchanged.
 
+The buttons sit in a `QGridLayout` that reflows with the window. `layoutToolPalette` works out how
+many 38 px rows fit in the viewport (minus the 22 px edge gaps); when there are fewer rows than
+tools, it folds the tools into two or more side-by-side columns, so a small, non-maximised window
+shows every tool instead of clipping the bottom ones off the card. 13 tools at 800/600 px of
+viewport height stay in one column, 500 px gives two columns of 7 and 6, and 300 px gives three
+columns of 5. The reflow only rebuilds the grid when the column or row count actually changes, so
+ordinary resizes do not churn the layout.
+
 ### Verification
 
 ```

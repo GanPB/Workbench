@@ -9,6 +9,7 @@
 #include <QFileDialog>
 #include <QFrame>
 #include <QGraphicsDropShadowEffect>
+#include <QGridLayout>
 #include <QInputDialog>
 #include <QFileInfo>
 #include <QHBoxLayout>
@@ -428,12 +429,12 @@ void MainWindow::createToolBar()
     shadow->setColor(QColor(28, 38, 58, 80));
     toolPalette_->setGraphicsEffect(shadow);
 
-    auto* column = new QVBoxLayout(toolPalette_);
-    column->setContentsMargins(8, 12, 8, 12);
-    column->setSpacing(4);
-    // The stretches keep the tools centred if the card ever grows past its
-    // content (a short window, where the height is clamped).
-    column->addStretch(1);
+    // A grid, not a column: a short window folds the tools into two or more
+    // columns rather than letting the bottom ones fall outside the card.
+    paletteLayout_ = new QGridLayout(toolPalette_);
+    paletteLayout_->setContentsMargins(8, 12, 8, 12);
+    paletteLayout_->setHorizontalSpacing(4);
+    paletteLayout_->setVerticalSpacing(4);
 
     auto* toolGroup = new QActionGroup(this);
     toolGroup->setExclusive(true);
@@ -524,10 +525,8 @@ void MainWindow::createToolBar()
         // single-key shortcuts and the measurements typing would stop working.
         button->setFocusPolicy(Qt::NoFocus);
         button->setCursor(Qt::PointingHandCursor);
-        column->addWidget(button, 0, Qt::AlignHCenter);
+        paletteButtons_.append(button);
     }
-
-    column->addStretch(1);
 
     // The palette floats over a resizing viewport, so it is repositioned by an
     // event filter rather than by the window layout.
@@ -539,18 +538,48 @@ void MainWindow::layoutToolPalette()
 {
     if (!toolPalette_ || !viewport_ || viewport_->width() <= 0 || viewport_->height() <= 0)
         return;
+    if (paletteButtons_.isEmpty()) return;
 
-    constexpr int kEdge = 22;      // gap from the left edge and the bottom
+    constexpr int kEdge = 22;      // gap from the window edge
     constexpr int kTopGap = 48;    // clear air under the menu bar
+    constexpr int kButton = 34;
+    constexpr int kSpace = 4;
+    constexpr int kPadY = 12;
+    constexpr int kPadX = 8;
+    constexpr int kBorder = 2;
+
+    // The card may never grow past the viewport, so a short window splits the
+    // tools into side-by-side columns instead of pushing the bottom ones out of
+    // reach. One column is the normal case.
+    const int room =
+        std::max(viewport_->height() - 2 * kEdge, kButton + 2 * kPadY + kBorder);
+    const int maxRows =
+        std::max(1, (room - 2 * kPadY - kBorder + kSpace) / (kButton + kSpace));
+    const int byWidth = std::max(
+        1, (viewport_->width() - 2 * kEdge) / (kButton + 2 * kPadX + kSpace));
+
+    const int count = static_cast<int>(paletteButtons_.size());
+    const int columns = std::min((count + maxRows - 1) / maxRows, byWidth);
+    const int rows = (count + columns - 1) / columns;
+
+    if (columns != paletteColumns_ || rows != paletteRows_) {
+        for (QToolButton* button : paletteButtons_) paletteLayout_->removeWidget(button);
+        for (int i = 0; i < count; ++i)
+            paletteLayout_->addWidget(paletteButtons_[i], i % rows, i / rows, Qt::AlignCenter);
+        paletteColumns_ = columns;
+        paletteRows_ = rows;
+    }
 
     const QSize hint = toolPalette_->sizeHint();
     const int width = hint.width();
-    const int height = std::min(hint.height(), std::max(viewport_->height() - 2 * kEdge, 80));
+    const int height = std::min(hint.height(), room);
 
-    // Vertically centred, but never so high that it crowds the menu bar.
+    // Vertically centred, but with clear air under the menu bar when the card
+    // has room to move down (a short window keeps it centred instead).
     int y = (viewport_->height() - height) / 2;
-    y = std::max(y, kTopGap);
-    y = std::min(y, std::max(viewport_->height() - height - kEdge, 0));
+    if (y < kTopGap && viewport_->height() - height - kEdge >= kTopGap) y = kTopGap;
+    y = std::min(y, std::max(viewport_->height() - height - kEdge, kEdge));
+    y = std::max(y, kEdge);
 
     toolPalette_->setGeometry(kEdge, y, width, height);
     toolPalette_->raise();

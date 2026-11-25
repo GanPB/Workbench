@@ -9,8 +9,10 @@ class QAction;
 class QComboBox;
 class QEvent;
 class QFrame;
+class QGridLayout;
 class QLabel;
 class QLineEdit;
+class QToolButton;
 
 enum class ToolKind;
 
@@ -57,6 +59,12 @@ private:
     /// The floating tool palette, a child of the viewport so it overlays the
     /// scene instead of taking a column of its own.
     QFrame* toolPalette_ = nullptr;
+    QGridLayout* paletteLayout_ = nullptr;
+    QList<QToolButton*> paletteButtons_;
+    /// Column count the palette is currently arranged in, so a resize only
+    /// rebuilds the grid when the arrangement actually has to change.
+    int paletteColumns_ = 0;
+    int paletteRows_ = 0;
     QString currentPath_;
     QLineEdit* measurements_ = nullptr;
     QComboBox* units_ = nullptr;
