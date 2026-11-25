@@ -2,7 +2,7 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
-Last updated: 2026-11-25 (session 24: group inspector)
+Last updated: 2026-11-25 (session 25: left icon tool bar)
 Current milestone: **M1–M6 — done**, every toolbar tool works, plus push/pull-to-here
 Next milestone: arcs/fillets and hole support; scale handles
 
@@ -27,6 +27,30 @@ verification goes through `tests/render_smoke.cpp` rather than running the app.
 `render_smoke` needs a GL context. In session 18 it could create one, and the full suite passed
 6/6. In sessions where the platform plugin has no GL integration the run is 5/6; that is an
 environment failure, not a geometry or rendering assertion failure.
+
+## Session 25 — left icon tool bar
+
+The tools moved from a horizontal text bar at the top to a vertical bar on the left (`Qt::LeftToolBarArea`).
+Buttons are icon-only (`Qt::ToolButtonIconOnly`, 24 px); hovering shows the tool name and its shortcut
+(`Line (L)`, `Select (Space)`). A disabled entry still shows its planned milestone.
+
+The icons are drawn with QPainter at 48 px with a 2x device-pixel ratio, not loaded from a resource
+bundle: an arrow for Select, a tilted rubber for Eraser, a segment for Line, a rectangle, circle and
+hexagon for the shape tools, a box with an arrow for Push/Pull, four-way arrows for Move, an arc for
+Rotate, nested squares for Scale and Offset, a ruler for Tape Measure, and an "A" for Text. Keeping
+them code-drawn means no missing-icon fallback on other systems. Shortcuts, tool grouping and the
+text in menus are unchanged.
+
+### Verification
+
+```
+cmake --build build           -> succeeds without warnings
+ctest --output-on-failure     -> 6/6 passed
+QT_QPA_PLATFORM=offscreen timeout 3 ./workbench -> stays up until killed (exit 124), no crash
+```
+
+Not seen on a display: icon legibility at different themes/sizes is unverified; the geometry is a
+plain dark ink colour rather than a theme-aware palette.
 
 ## Session 24 — group inspector
 

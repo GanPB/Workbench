@@ -43,7 +43,8 @@ snap marker, so the same point you see highlighted is the point the view closes 
 
 ## Tools
 
-The toolbar and the following shortcuts select tools:
+The tool bar sits on the left edge and shows icons. Hover an icon to see the tool's name and
+shortcut. The following shortcuts also select tools:
 
 | Tool | Shortcut | Use |
 |---|---:|---|

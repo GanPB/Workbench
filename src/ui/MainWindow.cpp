@@ -14,8 +14,14 @@
 #include <QLineEdit>
 #include <QListWidget>
 #include <QMenu>
+#include <QFont>
+#include <QIcon>
 #include <QMenuBar>
 #include <QMessageBox>
+#include <QPainter>
+#include <QPainterPath>
+#include <QPixmap>
+#include <QPolygonF>
 #include <QPushButton>
 #include <QStatusBar>
 #include <QTimer>
@@ -25,6 +31,7 @@
 #include <QWidget>
 
 #include <algorithm>
+#include <cmath>
 #include <functional>
 
 #include "io/document_io.h"
@@ -57,6 +64,134 @@ const ToolEntry kTools[] = {
     {"Offset", "", true, ToolKind::Offset},
     {"Text", "", true, ToolKind::Text},
 };
+
+/// Icons drawn from simple geometry rather than loaded from files, so the tool
+/// bar looks the same on every system and needs no resource bundle.
+QIcon toolIcon(ToolKind kind)
+{
+    constexpr int logical = 24;
+    QPixmap pixmap(logical * 2, logical * 2);
+    pixmap.setDevicePixelRatio(2.0);
+    pixmap.fill(Qt::transparent);
+
+    QPainter painter(&pixmap);
+    painter.setRenderHint(QPainter::Antialiasing, true);
+    const QColor ink(52, 58, 70);
+    painter.setPen(QPen(ink, 1.7, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+    painter.setBrush(Qt::NoBrush);
+
+    switch (kind) {
+        case ToolKind::Select: {
+            QPainterPath arrow;
+            arrow.moveTo(6, 3);
+            arrow.lineTo(6, 19);
+            arrow.lineTo(10, 15);
+            arrow.lineTo(13, 22);
+            arrow.lineTo(16, 20.5);
+            arrow.lineTo(13, 13.5);
+            arrow.lineTo(18, 13.5);
+            arrow.closeSubpath();
+            painter.setBrush(ink);
+            painter.drawPath(arrow);
+            break;
+        }
+        case ToolKind::Eraser:
+            painter.save();
+            painter.translate(12, 11);
+            painter.rotate(-35);
+            painter.drawRoundedRect(QRectF(-7, -4, 14, 8), 1.5, 1.5);
+            painter.restore();
+            painter.drawLine(4, 20, 20, 20);
+            break;
+        case ToolKind::Line:
+            painter.drawLine(4, 19, 20, 5);
+            painter.setBrush(ink);
+            painter.drawEllipse(QPointF(4, 19), 1.8, 1.8);
+            painter.drawEllipse(QPointF(20, 5), 1.8, 1.8);
+            break;
+        case ToolKind::Rectangle:
+            painter.drawRect(4, 6, 16, 12);
+            break;
+        case ToolKind::Circle:
+            painter.drawEllipse(QPointF(12, 12), 8, 8);
+            break;
+        case ToolKind::Polygon: {
+            QPolygonF polygon;
+            for (int i = 0; i < 6; ++i) {
+                const double angle = 3.14159265358979323846 / 3.0 * i - 1.57079632679489661923;
+                polygon << QPointF(12.0 + 8.0 * std::cos(angle), 12.0 + 8.0 * std::sin(angle));
+            }
+            painter.drawPolygon(polygon);
+            break;
+        }
+        case ToolKind::PushPull:
+            painter.drawRect(4, 12, 8, 8);
+            painter.drawLine(12, 12, 19, 5);
+            painter.setBrush(ink);
+            {
+                QPainterPath head;
+                head.moveTo(20, 4);
+                head.lineTo(14, 5);
+                head.lineTo(19, 10);
+                head.closeSubpath();
+                painter.drawPath(head);
+            }
+            break;
+        case ToolKind::Move:
+            painter.drawLine(12, 4, 12, 20);
+            painter.drawLine(4, 12, 20, 12);
+            painter.drawLine(12, 4, 9, 7);
+            painter.drawLine(12, 4, 15, 7);
+            painter.drawLine(12, 20, 9, 17);
+            painter.drawLine(12, 20, 15, 17);
+            painter.drawLine(4, 12, 7, 9);
+            painter.drawLine(4, 12, 7, 15);
+            painter.drawLine(20, 12, 17, 9);
+            painter.drawLine(20, 12, 17, 15);
+            break;
+        case ToolKind::Rotate:
+            painter.drawArc(QRectF(4, 4, 16, 16), 30 * 16, 280 * 16);
+            painter.setBrush(ink);
+            {
+                QPainterPath head;
+                head.moveTo(20, 9);
+                head.lineTo(15, 8);
+                head.lineTo(18, 13);
+                head.closeSubpath();
+                painter.drawPath(head);
+            }
+            break;
+        case ToolKind::Scale:
+            painter.drawRect(3, 13, 8, 8);
+            painter.drawRect(11, 3, 10, 10);
+            painter.drawLine(12, 12, 19, 5);
+            painter.drawLine(19, 5, 15, 5);
+            painter.drawLine(19, 5, 19, 9);
+            break;
+        case ToolKind::TapeMeasure:
+            painter.drawRect(3, 8, 18, 7);
+            for (int x = 6; x <= 18; x += 3) painter.drawLine(x, 8, x, 11);
+            break;
+        case ToolKind::Offset:
+            painter.drawRect(3, 3, 18, 18);
+            painter.drawRect(7, 7, 10, 10);
+            break;
+        case ToolKind::Text: {
+            QFont font = painter.font();
+            font.setBold(true);
+            font.setPixelSize(17);
+            painter.setFont(font);
+            painter.drawText(QRectF(0, 0, 24, 24), Qt::AlignCenter, QStringLiteral("A"));
+            break;
+        }
+        case ToolKind::None:
+            painter.drawRect(5, 5, 14, 14);
+            break;
+    }
+
+    painter.end();
+    return QIcon(pixmap);
+}
 
 }  // namespace
 
@@ -242,17 +377,39 @@ void MainWindow::createMenus()
 
 void MainWindow::createToolBar()
 {
-    auto* toolBar = addToolBar(tr("Tools"));
+    // Tools live on the left edge. Icons only; the tool name is the tooltip.
+    auto* toolBar = new QToolBar(tr("Tools"), this);
     toolBar->setMovable(false);
+    toolBar->setToolButtonStyle(Qt::ToolButtonIconOnly);
+    toolBar->setIconSize(QSize(24, 24));
+    addToolBar(Qt::LeftToolBarArea, toolBar);
 
     auto* toolGroup = new QActionGroup(this);
     toolGroup->setExclusive(true);
 
     for (const ToolEntry& entry : kTools) {
         auto* action = new QAction(QString::fromUtf8(entry.name), this);
+        action->setIcon(toolIcon(entry.kind));
         if (entry.implemented) {
             action->setCheckable(true);
-            action->setToolTip(tr("%1").arg(QString::fromUtf8(entry.name)));
+            const char* shortcut = entry.kind == ToolKind::Select     ? "Space"
+                                   : entry.kind == ToolKind::Line     ? "L"
+                                   : entry.kind == ToolKind::Rectangle ? "R"
+                                   : entry.kind == ToolKind::Eraser   ? "E"
+                                   : entry.kind == ToolKind::Circle   ? "C"
+                                   : entry.kind == ToolKind::Polygon  ? "G"
+                                   : entry.kind == ToolKind::PushPull ? "P"
+                                   : entry.kind == ToolKind::Move     ? "M"
+                                   : entry.kind == ToolKind::Rotate   ? "Q"
+                                   : entry.kind == ToolKind::Scale    ? "S"
+                                   : entry.kind == ToolKind::TapeMeasure ? "T"
+                                   : entry.kind == ToolKind::Offset      ? "F"
+                                   : entry.kind == ToolKind::Text        ? "X"
+                                                                         : "";
+            action->setToolTip(*shortcut ? tr("%1 (%2)")
+                                               .arg(QString::fromUtf8(entry.name),
+                                                    QString::fromLatin1(shortcut))
+                                         : QString::fromUtf8(entry.name));
             toolGroup->addAction(action);
             const ToolKind kind = entry.kind;
             connect(action, &QAction::triggered, this, [this, kind] { activateTool(kind); });
