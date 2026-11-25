@@ -82,6 +82,18 @@ public:
     /// shared with neighbours stay, so the surface is left open.
     bool removeFace(int face);
 
+    /// Offset: replaces `face` with an inner face plus a ring of quads between
+    /// the old and new boundary, all in the face plane. Positive moves the
+    /// boundary outward, negative inward. The inner face keeps the original
+    /// face's id. Returns the inner face index, or -1 when the offset is
+    /// degenerate or self-intersecting.
+    int offsetFace(int face, double distance);
+
+    /// The offset polygon for a planar closed loop, in its own plane. Empty when
+    /// the loop is degenerate, the offset collapses, or the result would cross
+    /// itself. Positive moves outward. Shared by offsetFace and the tool preview.
+    static std::vector<Vec3> offsetLoop(const std::vector<Vec3>& loop, double distance);
+
     /// Push/pull: moves `face` along its normal by `distance` (negative pushes
     /// in). Two cases, because they are different operations:
     ///

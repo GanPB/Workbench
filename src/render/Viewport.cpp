@@ -137,7 +137,8 @@ Viewport::Viewport(QWidget* parent)
       circleTool_(document_, 24, "Circle"),
       polygonTool_(document_, 6, "Polygon"),
       eraserTool_(document_),
-      pushPullTool_(document_)
+      pushPullTool_(document_),
+      offsetTool_(document_)
 {
     // Repaint the whole widget every frame: no partial-update bookkeeping
     // while the renderer is still simple.
@@ -396,6 +397,7 @@ const std::vector<wb::Vec3>& Viewport::activePreview() const
     if (tool_ == ToolKind::Polygon) return polygonTool_.previewLines();
     if (tool_ == ToolKind::PushPull) return pushPullTool_.previewLines();
     if (tool_ == ToolKind::Move) return moveTool_.previewLines();
+    if (tool_ == ToolKind::Offset) return offsetTool_.previewLines();
     if (tool_ == ToolKind::Rotate) return rotateTool_.previewLines();
     if (tool_ == ToolKind::Scale) return scaleTool_.previewLines();
     if (tool_ == ToolKind::TapeMeasure) return tapeTool_.previewLines();
@@ -420,6 +422,7 @@ void Viewport::resetToolActions()
     polygonTool_.activate();
     eraserTool_.activate();
     pushPullTool_.activate();
+    offsetTool_.activate();
 }
 
 std::vector<int> Viewport::highlightFaces() const
@@ -441,6 +444,8 @@ std::vector<int> Viewport::highlightFaces() const
         add(scaleTool_.hoveredFace());
     else if (tool_ == ToolKind::PushPull)
         add(pushPullTool_.highlightFace());
+    else if (tool_ == ToolKind::Offset)
+        add(offsetTool_.highlightFace());
     else if (tool_ == ToolKind::Eraser)
         add(eraserTool_.highlightFace());
 
@@ -562,6 +567,7 @@ void Viewport::hoverTool(const QPointF& position)
         case ToolKind::Polygon: polygonTool_.hover(query); break;
         case ToolKind::Eraser: eraserTool_.hover(query); break;
         case ToolKind::PushPull: pushPullTool_.hover(query); break;
+        case ToolKind::Offset: offsetTool_.hover(query); break;
         case ToolKind::TapeMeasure: tapeTool_.hover(query); break;
         case ToolKind::Text: textTool_.hover(query); break;
         case ToolKind::None: break;
@@ -838,6 +844,7 @@ void Viewport::emitToolStatus()
         case ToolKind::Polygon: prompt = polygonTool_.prompt(unit_); break;
         case ToolKind::Eraser: prompt = eraserTool_.prompt(unit_); break;
         case ToolKind::PushPull: prompt = pushPullTool_.prompt(unit_); break;
+        case ToolKind::Offset: prompt = offsetTool_.prompt(unit_); break;
         case ToolKind::TapeMeasure: prompt = tapeTool_.prompt(unit_); break;
         case ToolKind::Text: prompt = textTool_.prompt(); break;
         case ToolKind::None: break;
@@ -885,6 +892,9 @@ bool Viewport::previewMeasurement(const QString& text)
             break;
         case ToolKind::PushPull:
             previewed = values.size() == 1 && pushPullTool_.previewDistance(values.front());
+            break;
+        case ToolKind::Offset:
+            previewed = values.size() == 1 && offsetTool_.previewDistance(values.front());
             break;
         case ToolKind::Move:
             previewed = values.size() == 1 && moveTool_.previewDistance(values.front());
@@ -980,7 +990,7 @@ bool Viewport::submitMeasurement(const QString& text, QString* error)
     const std::vector<std::string> parts = wb::splitMeasurement(text.toStdString());
     if (parts.empty()) return fail(tr("Type a number first."));
 
-    const bool signedInput = tool_ == ToolKind::PushPull;
+    const bool signedInput = tool_ == ToolKind::PushPull || tool_ == ToolKind::Offset;
     std::vector<double> values;
     for (const std::string& part : parts) {
         double value = 0.0;
@@ -1013,6 +1023,11 @@ bool Viewport::submitMeasurement(const QString& text, QString* error)
         if (values.size() != 1) return fail(tr("Move takes a single distance."));
         if (!moveTool_.hasBase()) return fail(tr("Click a base point first."));
         changed = moveTool_.applyDistance(values.front());
+    } else if (tool_ == ToolKind::Offset) {
+        if (values.size() != 1)
+            return fail(tr("Offset takes a single distance - negative goes inward."));
+        if (!offsetTool_.hasFace()) return fail(tr("Click a face first."));
+        changed = offsetTool_.applyDistance(values.front());
     } else if (tool_ == ToolKind::Eraser || tool_ == ToolKind::Select) {
         return fail(tr("This tool takes no typed input."));
     } else {
@@ -1078,6 +1093,7 @@ void Viewport::mousePressEvent(QMouseEvent* event)
             case ToolKind::Polygon: changed = polygonTool_.click(query); break;
             case ToolKind::Eraser: changed = eraserTool_.click(query); break;
             case ToolKind::PushPull: changed = pushPullTool_.click(query); break;
+            case ToolKind::Offset: changed = offsetTool_.click(query); break;
             case ToolKind::None: break;
         }
         if (changed) rebuildModel();

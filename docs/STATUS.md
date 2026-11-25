@@ -2,11 +2,9 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
-Last updated: 2026-11-25 (session 20: arbitrary-axis Rotate, infinite guides,
-parallel/perpendicular inference)
-Current milestone: **M1–M6 — done** (draw, modify, measure, annotate, selection, file I/O,
-groups)
-Next milestone: **Offset tool**, then a group inspector and push/pull to another face
+Last updated: 2026-11-25 (session 21: Offset tool)
+Current milestone: **M1–M6 — done**, plus Offset, so every tool in the toolbar works
+Next milestone: non-uniform Scale, push/pull to another face, and a group inspector
 
 ---
 
@@ -29,6 +27,49 @@ verification goes through `tests/render_smoke.cpp` rather than running the app.
 `render_smoke` needs a GL context. In session 18 it could create one, and the full suite passed
 6/6. In sessions where the platform plugin has no GL integration the run is 5/6; that is an
 environment failure, not a geometry or rendering assertion failure.
+
+## Session 21 — Offset
+
+### Kernel
+
+`Mesh::offsetLoop(loop, distance)` projects the loop into its own plane (Newell normal plus a
+`u`/`v` basis), offsets each edge line outward by `distance`, and miters consecutive lines into a
+new loop. Positive is outward. It refuses a loop that is degenerate, whose offset collapses or
+inverts (every offset edge must still point the same way as its source), or whose result crosses
+itself (O(n²) segment test), which is what an over-large inward offset on a concave boundary would
+do.
+
+`Mesh::offsetFace` turns that into geometry without needing holes: the face becomes the *smaller*
+boundary (original loop when offsetting outward, new loop when inward) and a ring of quads tiles
+the space between it and the outer loop. The plane therefore stays covered exactly once, the solid
+stays closed when the face is stitched to walls, and the face keeps its stable id. Ring quads get
+new ids. The operation is one undo step through `Document::offsetFace`; a refusal records nothing.
+
+### Tool
+
+`OffsetTool` picks the face under the first click, measures along the outward normal of the
+boundary edge nearest that click (the edge you would have grabbed), previews the offset outline,
+and commits on the second click or a typed distance. Typed distances accept negatives, like
+push/pull. **F** selects it; the toolbar entry is no longer disabled.
+
+### Verification
+
+```
+cmake --build build           -> succeeds without warnings
+ctest --output-on-failure     -> 6/6 passed
+tools_test  2x2 face offset outward 0.5: 5 faces, 8 vertices, total area 9, inner face keeps the
+            original id, preview adds nothing; inward 0.5: 5 faces, area still 4, inner face
+            1x1; inward 1.5: refused, face count and revision unchanged; top of a closed box
+            offset inward 0.25: 10 faces, surface area unchanged at 16, top faces tile 2x2,
+            mesh valid
+```
+
+### Limits
+
+- The offset is a single loop offset with miter joins; there is no arc/fillet option and no
+  offset of an inner loop with holes (holes are still unsupported in the kernel).
+- A self-intersecting result is refused rather than repaired.
+- Offset works on one face at a time; it does not apply to every face of a group at once.
 
 ## Session 20 — polish: axis-aware Rotate, infinite guides, direction inference
 
@@ -1142,10 +1183,10 @@ MSAA interaction with 1px lines — both need a machine with a display to confir
 
 In order:
 
-1. **Offset** tool (the last disabled toolbar entry): offset a boundary loop in the face plane.
-2. Non-uniform Scale.
-3. Push/pull to another face ("push/pull to here").
-4. Groups in the UI: a list or inspector, rename, and an explicit group-level transform.
+1. Non-uniform Scale (per-axis handles or a `x,y,z` factor entry).
+2. Push/pull to another face ("push/pull to here").
+3. Groups in the UI: a list or inspector, rename, and an explicit group-level transform.
+4. Offset for arcs/fillets and for loops with holes, once hole triangulation exists.
 5. Undo stack as command deltas if snapshot size ever becomes a problem.
 
 Known gaps worth remembering: no parallel/perpendicular inference, no push/pull onto another face

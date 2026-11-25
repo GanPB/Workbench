@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <limits>
 
 namespace wb {
 namespace {
@@ -1028,6 +1029,150 @@ std::string PushPullTool::prompt(Unit unit) const
 
     return "Push/Pull: " + formatLength(offset_, unit) +
            " - click to finish, or type a distance";
+}
+
+// ---------------------------------------------------------------------------
+// Offset
+// ---------------------------------------------------------------------------
+
+void OffsetTool::activate()
+{
+    hoveredFace_ = -1;
+    activeFace_ = -1;
+    boundary_.clear();
+    distance_ = 0.0;
+    preview_.clear();
+}
+
+void OffsetTool::selectFace(const InferQuery& query)
+{
+    if (!query.mesh || !query.camera || hoveredFace_ < 0) return;
+
+    activeFace_ = hoveredFace_;
+    boundary_.clear();
+    Vec3 sum(0.0);
+    for (int vertex : query.mesh->faceLoop(activeFace_)) {
+        const Vec3& position = query.mesh->vertices()[vertex].position;
+        boundary_.push_back(position);
+        sum += position;
+    }
+    if (boundary_.empty()) return;
+
+    const Vec3 normal = query.mesh->faceNormal(activeFace_);
+    origin_ = sum / static_cast<double>(boundary_.size());
+
+    // Measure along the outward normal of the boundary edge nearest the click,
+    // the way dragging that edge would feel. The face centre is the fallback.
+    double best = std::numeric_limits<double>::max();
+    outward_ = Vec3(0.0);
+    for (std::size_t i = 0; i < boundary_.size(); ++i) {
+        const Vec3& a = boundary_[i];
+        const Vec3& b = boundary_[(i + 1) % boundary_.size()];
+        glm::dvec2 screenA;
+        glm::dvec2 screenB;
+        if (!query.camera->project(a, screenA) || !query.camera->project(b, screenB)) continue;
+
+        const glm::dvec2 ab = screenB - screenA;
+        const double lengthSquared = glm::dot(ab, ab);
+        double t = lengthSquared > 1e-12
+                       ? glm::dot(query.screen - screenA, ab) / lengthSquared
+                       : 0.0;
+        t = std::clamp(t, 0.0, 1.0);
+        const double distance = glm::distance(screenA + ab * t, query.screen);
+        if (distance >= best) continue;
+
+        best = distance;
+        origin_ = a + (b - a) * t;
+        const Vec3 direction = glm::cross(b - a, normal);
+        if (glm::length(direction) > kGeometryEpsilon)
+            outward_ = glm::normalize(direction);
+    }
+    if (glm::length(outward_) <= kGeometryEpsilon) outward_ = normal;
+
+    distance_ = 0.0;
+    updatePreview();
+}
+
+void OffsetTool::hover(const InferQuery& query)
+{
+    if (!query.camera || !query.mesh) return;
+
+    if (activeFace_ < 0) {
+        hoveredFace_ = pickFace(*query.mesh, *query.camera, query.screen);
+        preview_.clear();
+        return;
+    }
+
+    measure(query);
+    updatePreview();
+}
+
+void OffsetTool::measure(const InferQuery& query)
+{
+    glm::dvec2 centre;
+    glm::dvec2 outward;
+    if (!query.camera->project(origin_, centre) ||
+        !query.camera->project(origin_ + outward_, outward)) {
+        return;
+    }
+
+    const glm::dvec2 axis = outward - centre;
+    const double lengthSquared = glm::dot(axis, axis);
+    if (lengthSquared < 1e-12) return;
+    distance_ = glm::dot(query.screen - centre, axis) / lengthSquared;
+}
+
+void OffsetTool::updatePreview()
+{
+    preview_.clear();
+    if (activeFace_ < 0 || boundary_.size() < 3) return;
+    if (std::abs(distance_) <= kGeometryEpsilon) return;
+
+    const std::vector<Vec3> inner = Mesh::offsetLoop(boundary_, distance_);
+    if (inner.size() != boundary_.size()) return;
+
+    for (std::size_t i = 0; i < inner.size(); ++i) {
+        preview_.push_back(inner[i]);
+        preview_.push_back(inner[(i + 1) % inner.size()]);
+    }
+}
+
+bool OffsetTool::click(const InferQuery& query)
+{
+    hover(query);
+
+    if (activeFace_ < 0) {
+        if (hoveredFace_ < 0) return false;
+        selectFace(query);
+        return false;
+    }
+
+    if (std::abs(distance_) <= kGeometryEpsilon) return false;
+    return applyDistance(distance_);
+}
+
+bool OffsetTool::applyDistance(double distance)
+{
+    if (activeFace_ < 0 || std::abs(distance) <= kGeometryEpsilon) return false;
+
+    const bool changed = document_.offsetFace(activeFace_, distance) >= 0;
+    activate();
+    return changed;
+}
+
+bool OffsetTool::previewDistance(double distance)
+{
+    if (activeFace_ < 0 || std::abs(distance) <= kGeometryEpsilon) return false;
+    distance_ = distance;
+    updatePreview();
+    return true;
+}
+
+std::string OffsetTool::prompt(Unit unit) const
+{
+    if (activeFace_ < 0) return "Offset: click a face to offset";
+    return "Offset: " + formatLength(distance_, unit) +
+           " - click to finish, or type a distance (negative goes inward)";
 }
 
 // ---------------------------------------------------------------------------

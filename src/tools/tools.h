@@ -248,6 +248,44 @@ private:
     std::vector<Vec3> preview_;
 };
 
+/// Offset: click a face, then drag its boundary in or out. The result is an
+/// inner face plus a ring of quads between the two boundaries, all in the same
+/// plane. Positive distances move the boundary outward.
+class OffsetTool {
+public:
+    explicit OffsetTool(Document& document) : document_(document) {}
+
+    void activate();
+    void cancel() { activate(); }
+
+    bool hasFace() const { return activeFace_ >= 0; }
+    int highlightFace() const { return activeFace_ >= 0 ? activeFace_ : hoveredFace_; }
+    int hoveredFace() const { return hoveredFace_; }
+    double distance() const { return distance_; }
+
+    void hover(const InferQuery& query);
+    bool click(const InferQuery& query);
+    bool applyDistance(double distance);
+    bool previewDistance(double distance);
+
+    const std::vector<Vec3>& previewLines() const { return preview_; }
+    std::string prompt(Unit unit) const;
+
+private:
+    void selectFace(const InferQuery& query);
+    void measure(const InferQuery& query);
+    void updatePreview();
+
+    Document& document_;
+    int hoveredFace_ = -1;
+    int activeFace_ = -1;
+    std::vector<Vec3> boundary_;
+    Vec3 origin_{0.0};
+    Vec3 outward_{0.0};
+    double distance_ = 0.0;
+    std::vector<Vec3> preview_;
+};
+
 /// Rotate: pivot point, then an angle around the vertical axis (typed in
 /// degrees), applied to the selected faces, edges, or vertices.
 class RotateTool {

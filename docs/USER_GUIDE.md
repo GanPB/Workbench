@@ -58,6 +58,7 @@ The toolbar and the following shortcuts select tools:
 | Rotate | Q | Turn the selection around the vertical axis through a pivot |
 | Scale | S | Scale the selection uniformly about a pivot |
 | Tape Measure | T | Measure between two points and leave a guide line |
+| Offset | F | Shrink or grow a face's boundary, keeping the plane covered |
 | Text | X | Place a screen-facing text label |
 
 Most tools use the same interaction pattern: click points, watch the preview, type a measurement
@@ -106,6 +107,14 @@ selection; with nothing selected, the first click picks the entity under the cur
 
 Both tools keep connected faces planar; an edit that would bend one is refused and changes
 nothing. Each committed rotation or scale is one undo step.
+
+### Offset
+
+Click a face, then move the cursor in or out and click again, or type a distance. Positive distances
+move the boundary outward, negative inward (for example `-10`). The face is retiled: the smaller
+boundary stays one face and a ring of quads fills the space out to the original or new boundary, so
+a face that is part of a box keeps the solid closed. An offset that would collapse the face, turn
+it inside out, or make the boundary cross itself is refused and changes nothing.
 
 ### Tape Measure
 
@@ -207,8 +216,10 @@ readable during close-up work. Typed values and readouts still use whole millime
 - Loose lines are inferable and can close into faces, but are not yet part of edge/vertex selection.
 - Face box selection does not yet select edges or vertices.
 - Rotate turns about an edge, a face normal, or the vertical axis; Scale is always uniform.
+- Offset works on one face at a time and uses straight miters; there are no arcs or fillets.
 - Groups are flat and have no inspector, rename dialog or nesting yet.
 - Grouped geometry is not isolated from its neighbours during push/pull.
+- Push/pull to another face, non-uniform scale, and arcs are not implemented.
 - There is no SketchUp file compatibility, parametric history, materials, or web stack.
 
 For architecture and design constraints, see [PROJECT_GUIDE.md](PROJECT_GUIDE.md). For the current

@@ -56,6 +56,10 @@ public:
     /// or -1 when the face is stitched to neighbours (see `Mesh::extrudeFace`).
     int extrudeFace(int face, double distance);
 
+    /// Offset: replaces `face` with an inner face and a ring of quads between
+    /// the old and new boundary, as one undo step.
+    int offsetFace(int face, double distance);
+
     /// Move: translates the given faces by `delta` as one undo step. False when
     /// the kernel refuses it (a neighbour would be left non-planar).
     bool moveFaces(const std::vector<int>& faces, const Vec3& delta);

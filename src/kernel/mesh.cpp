@@ -8,6 +8,11 @@
 namespace wb {
 namespace {
 
+double cross2(const glm::dvec2& a, const glm::dvec2& b)
+{
+    return a.x * b.y - a.y * b.x;
+}
+
 /// Newell's method: stable for non-convex and slightly non-planar loops, and it
 /// gives the right-hand-rule normal for a counter-clockwise loop.
 Vec3 loopNormal(const std::vector<Vertex>& vertices, const std::vector<int>& loop)
@@ -490,6 +495,188 @@ bool Mesh::removeFace(int face)
         if (i != face) faceIds.push_back(faces_[i].id);
     }
     return rebuildFromLoops(loops, faceIds);
+}
+
+std::vector<Vec3> Mesh::offsetLoop(const std::vector<Vec3>& loop, double distance)
+{
+    const std::size_t count = loop.size();
+    if (count < 3 || std::abs(distance) <= kGeometryEpsilon) return {};
+
+    // Newell normal of the loop.
+    Vec3 normal(0.0);
+    for (std::size_t i = 0; i < count; ++i) {
+        const Vec3& current = loop[i];
+        const Vec3& next = loop[(i + 1) % count];
+        normal.x += (current.y - next.y) * (current.z + next.z);
+        normal.y += (current.z - next.z) * (current.x + next.x);
+        normal.z += (current.x - next.x) * (current.y + next.y);
+    }
+    if (glm::length(normal) <= kGeometryEpsilon) return {};
+    normal = glm::normalize(normal);
+
+    // In-plane basis (u, v), with normal = u x v, so a CCW loop in this basis is
+    // the same winding as the face.
+    Vec3 u(0.0);
+    for (std::size_t i = 0; i < count && glm::length(u) <= kGeometryEpsilon; ++i)
+        u = loop[(i + 1) % count] - loop[i];
+    if (glm::length(u) <= kGeometryEpsilon) return {};
+    u = glm::normalize(u);
+    const Vec3 v = glm::cross(normal, u);
+    const Vec3 origin = loop.front();
+
+    std::vector<glm::dvec2> points;
+    points.reserve(count);
+    for (const Vec3& point : loop) {
+        const Vec3 relative = point - origin;
+        points.emplace_back(glm::dot(relative, u), glm::dot(relative, v));
+    }
+
+    const auto signedArea = [](const std::vector<glm::dvec2>& polygon) {
+        double total = 0.0;
+        for (std::size_t i = 0; i < polygon.size(); ++i) {
+            const glm::dvec2& a = polygon[i];
+            const glm::dvec2& b = polygon[(i + 1) % polygon.size()];
+            total += a.x * b.y - b.x * a.y;
+        }
+        return 0.5 * total;
+    };
+    if (signedArea(points) <= kGeometryEpsilon) return {};
+
+    std::vector<glm::dvec2> directions(count);
+    std::vector<glm::dvec2> shifted(count);
+    for (std::size_t i = 0; i < count; ++i) {
+        const glm::dvec2 edge = points[(i + 1) % count] - points[i];
+        const double length = glm::length(edge);
+        if (length <= kGeometryEpsilon) return {};
+        directions[i] = edge / length;
+
+        // Outward normal of a CCW edge is its right-hand normal.
+        const glm::dvec2 outward(directions[i].y, -directions[i].x);
+        shifted[i] = points[i] + outward * distance;
+    }
+
+    // Each corner is the intersection of the two offset edge lines that meet
+    // there: a miter join.
+    std::vector<glm::dvec2> result(count);
+    for (std::size_t i = 0; i < count; ++i) {
+        const std::size_t previous = (i + count - 1) % count;
+        const double denominator = cross2(directions[previous], directions[i]);
+        if (std::abs(denominator) <= 1e-12) {
+            // Collinear edges: their offset lines coincide.
+            result[i] = shifted[i];
+            continue;
+        }
+        const double along =
+            cross2(shifted[i] - shifted[previous], directions[i]) / denominator;
+        result[i] = shifted[previous] + directions[previous] * along;
+    }
+
+    if (signedArea(result) <= kGeometryEpsilon) return {};
+
+    // Refuse an offset past the middle of the polygon: every edge must still
+    // point the way it did, otherwise the boundary has turned inside out (the
+    // classic over-large inward offset, which can keep its winding).
+    for (std::size_t i = 0; i < count; ++i) {
+        const glm::dvec2 offsetEdge = result[(i + 1) % count] - result[i];
+        if (glm::dot(offsetEdge, directions[i]) <= 1e-12) return {};
+    }
+
+    // Refuse an offset that folds through itself (typical of over-large inward
+    // offsets on a concave boundary).
+    const auto orientation = [](const glm::dvec2& a, const glm::dvec2& b, const glm::dvec2& c) {
+        return cross2(b - a, c - a);
+    };
+    const auto onSegment = [&orientation](const glm::dvec2& a, const glm::dvec2& b,
+                                          const glm::dvec2& point) {
+        if (std::abs(orientation(a, b, point)) > 1e-12) return false;
+        return point.x >= std::min(a.x, b.x) - 1e-12 && point.x <= std::max(a.x, b.x) + 1e-12 &&
+               point.y >= std::min(a.y, b.y) - 1e-12 && point.y <= std::max(a.y, b.y) + 1e-12;
+    };
+    const auto segmentsCross = [&](const glm::dvec2& a, const glm::dvec2& b,
+                                   const glm::dvec2& c, const glm::dvec2& d) {
+        const double o1 = orientation(a, b, c);
+        const double o2 = orientation(a, b, d);
+        const double o3 = orientation(c, d, a);
+        const double o4 = orientation(c, d, b);
+        if (((o1 > 1e-12 && o2 < -1e-12) || (o1 < -1e-12 && o2 > 1e-12)) &&
+            ((o3 > 1e-12 && o4 < -1e-12) || (o3 < -1e-12 && o4 > 1e-12)))
+            return true;
+        return onSegment(a, b, c) || onSegment(a, b, d) || onSegment(c, d, a) ||
+               onSegment(c, d, b);
+    };
+
+    for (std::size_t i = 0; i < count; ++i) {
+        for (std::size_t j = i + 1; j < count; ++j) {
+            if (j == i + 1 || (i == 0 && j == count - 1)) continue;
+            if (segmentsCross(result[i], result[(i + 1) % count], result[j],
+                              result[(j + 1) % count]))
+                return {};
+        }
+    }
+
+    std::vector<Vec3> offsetPoints;
+    offsetPoints.reserve(count);
+    for (const glm::dvec2& point : result) offsetPoints.push_back(origin + u * point.x + v * point.y);
+    return offsetPoints;
+}
+
+int Mesh::offsetFace(int face, double distance)
+{
+    if (face < 0 || face >= faceCount()) return -1;
+    if (std::abs(distance) <= kGeometryEpsilon) return -1;
+
+    const std::vector<int> loop = faceLoop(face);
+    const int count = static_cast<int>(loop.size());
+    if (count < 3) return -1;
+
+    std::vector<Vec3> outer;
+    outer.reserve(static_cast<std::size_t>(count));
+    for (int vertex : loop) outer.push_back(vertices_[vertex].position);
+
+    const std::vector<Vec3> offsetPositions = offsetLoop(outer, distance);
+    if (offsetPositions.size() != outer.size()) return -1;
+
+    std::vector<int> offset;
+    offset.reserve(offsetPositions.size());
+    for (const Vec3& position : offsetPositions) offset.push_back(addVertexWelded(position));
+
+    // A collapsed offset welds the new boundary onto itself or onto the old
+    // boundary; that is a refusal, not a new face.
+    for (int vertex : offset) {
+        if (std::find(loop.begin(), loop.end(), vertex) != loop.end()) return -1;
+    }
+    for (std::size_t i = 0; i < offset.size(); ++i) {
+        for (std::size_t j = i + 1; j < offset.size(); ++j) {
+            if (offset[i] == offset[j]) return -1;
+        }
+    }
+
+    // The face always ends up on the smaller boundary: the original loop for an
+    // outward offset, the new loop for an inward one. The ring tiles the space
+    // between that inner boundary and the outer one, so the plane stays covered
+    // exactly once.
+    const bool outward = distance > 0.0;
+    const std::vector<int>& inner = outward ? loop : offset;
+    const std::vector<int>& outerLoop = outward ? offset : loop;
+
+    std::vector<std::vector<int>> loops = allLoops();
+    std::vector<int> faceIds;
+    faceIds.reserve(faces_.size() + static_cast<std::size_t>(count));
+    for (const Face& existing : faces_) faceIds.push_back(existing.id);
+
+    // The face keeps the original id, whichever boundary it now sits on.
+    loops[face] = inner;
+    for (int i = 0; i < count; ++i) {
+        const int j = (i + 1) % count;
+        loops.push_back({inner[static_cast<std::size_t>(i)],
+                         outerLoop[static_cast<std::size_t>(i)],
+                         outerLoop[static_cast<std::size_t>(j)],
+                         inner[static_cast<std::size_t>(j)]});
+        faceIds.push_back(nextFaceId_++);
+    }
+
+    if (!rebuildFromLoops(loops, faceIds)) return -1;
+    return face;
 }
 
 int Mesh::extrudeFace(int face, double distance)

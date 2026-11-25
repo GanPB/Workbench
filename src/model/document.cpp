@@ -259,6 +259,19 @@ int Document::extrudeFace(int face, double distance)
     return top;
 }
 
+int Document::offsetFace(int face, double distance)
+{
+    const Snapshot before = snapshot();
+    const SelectionIds selected = selectionIds();
+    const int inner = mesh_.offsetFace(face, distance);
+    if (inner < 0) return -1;
+
+    reconcileEntities(selected);
+    record(before);
+    touch();
+    return inner;
+}
+
 bool Document::moveFaces(const std::vector<int>& faces, const Vec3& delta)
 {
     const Snapshot before = snapshot();

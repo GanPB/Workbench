@@ -49,7 +49,7 @@ const ToolEntry kTools[] = {
     {"Rotate", "", true, ToolKind::Rotate},
     {"Scale", "", true, ToolKind::Scale},
     {"Tape Measure", "", true, ToolKind::TapeMeasure},
-    {"Offset", "M6", false, ToolKind::None},
+    {"Offset", "", true, ToolKind::Offset},
     {"Text", "", true, ToolKind::Text},
 };
 
@@ -278,6 +278,8 @@ void MainWindow::createToolBar()
                 action->setShortcut(QKeySequence(Qt::Key_S));
             } else if (kind == ToolKind::TapeMeasure) {
                 action->setShortcut(QKeySequence(Qt::Key_T));
+            } else if (kind == ToolKind::Offset) {
+                action->setShortcut(QKeySequence(Qt::Key_F));
             } else if (kind == ToolKind::Text) {
                 action->setShortcut(QKeySequence(Qt::Key_X));
             }

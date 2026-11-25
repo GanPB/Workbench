@@ -877,6 +877,133 @@ void moveTranslatesFaces()
     check(picker.faces().size() == 1, "the picked face becomes the moving set");
 }
 
+/// Offset replaces a face with an inner face plus a ring, in the same plane.
+void offsetKeepsThePlaneTiled()
+{
+    {
+        wb::Document document;
+        Camera camera = testCamera();
+        document.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(2.0, 0.0, 0.0),
+                          wb::Vec3(2.0, 2.0, 0.0), wb::Vec3(0.0, 2.0, 0.0)});
+        const int originalId = document.mesh().faceId(0);
+
+        wb::OffsetTool offset(document);
+        offset.activate();
+        offset.hover(queryAt(camera, document, wb::Vec3(1.0, 1.0, 0.0)));
+        check(offset.hoveredFace() == 0, "the face under the cursor is picked");
+        check(!offset.click(queryAt(camera, document, wb::Vec3(1.0, 1.0, 0.0))),
+              "the first offset click only selects the face");
+        check(offset.hasFace(), "the face is ready to offset");
+
+        check(offset.previewDistance(0.5), "a typed distance previews the offset");
+        check(document.mesh().faceCount() == 1, "previewing adds no geometry");
+        check(offset.previewLines().size() == 8, "the preview is the offset outline");
+
+        check(offset.applyDistance(0.5), "a 0.5 outward offset commits");
+        check(document.mesh().faceCount() == 5, "inner face plus four ring quads, got " +
+                                                    std::to_string(document.mesh().faceCount()));
+        check(document.mesh().vertexCount() == 8, "four new corners, got " +
+                                                      std::to_string(document.mesh().vertexCount()));
+        check(near(area(document), 9.0, 1e-9), "the outer 3x3 region is 9, got " +
+                                                    std::to_string(area(document)));
+        check(document.mesh().faceId(0) == originalId, "the inner face keeps the original id");
+        check(near(document.mesh().faceCenter(0).x, 1.0, 1e-9) &&
+                  near(document.mesh().faceCenter(0).y, 1.0, 1e-9),
+              "the inner face is centred");
+        check(document.mesh().faceLoop(0).size() == 4, "the inner face is still a quad");
+        checkValid(document, "after an outward offset");
+
+        check(document.undo(), "an offset is one undo step");
+        check(document.mesh().faceCount() == 1 && near(area(document), 4.0, 1e-9),
+              "undo restores the single face");
+    }
+
+    {
+        wb::Document document;
+        Camera camera = testCamera();
+        document.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(2.0, 0.0, 0.0),
+                          wb::Vec3(2.0, 2.0, 0.0), wb::Vec3(0.0, 2.0, 0.0)});
+
+        wb::OffsetTool offset(document);
+        offset.activate();
+        offset.click(queryAt(camera, document, wb::Vec3(1.0, 1.0, 0.0)));
+        check(offset.applyDistance(-0.5), "a negative offset moves inward");
+        check(document.mesh().faceCount() == 5, "an inward offset also makes a ring");
+        check(near(area(document), 4.0, 1e-9),
+              "the ring and inner face still tile the original square, got " +
+                  std::to_string(area(document)));
+
+        bool oneByOne = false;
+        for (int face = 0; face < document.mesh().faceCount(); ++face) {
+            const double side = glm::length(
+                document.mesh().vertices()[document.mesh().faceLoop(face).front()].position -
+                document.mesh().vertices()[document.mesh().faceLoop(face)[1]].position);
+            if (document.mesh().faceLoop(face).size() == 4 && near(side, 1.0, 1e-9) &&
+                near(document.mesh().faceCenter(face).x, 1.0, 1e-9))
+                oneByOne = true;
+        }
+        check(oneByOne, "the inner face is 1 x 1");
+        checkValid(document, "after an inward offset");
+    }
+
+    {
+        wb::Document document;
+        Camera camera = testCamera();
+        document.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(2.0, 0.0, 0.0),
+                          wb::Vec3(2.0, 2.0, 0.0), wb::Vec3(0.0, 2.0, 0.0)});
+
+        const std::uint64_t revision = document.revision();
+        wb::OffsetTool offset(document);
+        offset.activate();
+        offset.click(queryAt(camera, document, wb::Vec3(1.0, 1.0, 0.0)));
+        check(!offset.applyDistance(-1.5), "an offset larger than the face is refused");
+        check(document.mesh().faceCount() == 1, "a refused offset changes nothing");
+        check(document.revision() == revision, "a refused offset records no revision");
+    }
+
+    // A face that is stitched to walls can be offset too: the ring shares the
+    // old boundary with the walls, so the solid stays closed.
+    {
+        wb::Document document;
+        Camera camera = testCamera();
+        document.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(2.0, 0.0, 0.0),
+                          wb::Vec3(2.0, 2.0, 0.0), wb::Vec3(0.0, 2.0, 0.0)});
+        check(document.extrudeFace(0, 1.0) >= 0, "the square is pulled into a box");
+
+        wb::OffsetTool offset(document);
+        offset.activate();
+        offset.hover(queryAt(camera, document, wb::Vec3(1.0, 1.0, 1.0)));
+        check(offset.hoveredFace() >= 0, "the box top is picked");
+        offset.click(queryAt(camera, document, wb::Vec3(1.0, 1.0, 1.0)));
+        check(offset.applyDistance(-0.25), "the box top offsets inward");
+        check(document.mesh().faceCount() == 10, "six faces become ten, got " +
+                                                     std::to_string(document.mesh().faceCount()));
+        check(near(area(document), 16.0, 1e-9),
+              "the top plane is retiled, not added to, got " +
+                  std::to_string(area(document)));
+
+        // The inner face plus the ring must tile the original 2 x 2 top exactly.
+        double topArea = 0.0;
+        for (int face = 0; face < document.mesh().faceCount(); ++face) {
+            if (near(document.mesh().faceNormal(face).z, 1.0, 1e-9) &&
+                near(document.mesh().faceCenter(face).z, 1.0, 1e-9)) {
+                const std::vector<int> loop = document.mesh().faceLoop(face);
+                double faceArea = 0.0;
+                for (std::size_t i = 1; i + 1 < loop.size(); ++i) {
+                    const wb::Vec3 a = document.mesh().vertices()[loop[0]].position;
+                    const wb::Vec3 b = document.mesh().vertices()[loop[i]].position;
+                    const wb::Vec3 c = document.mesh().vertices()[loop[i + 1]].position;
+                    faceArea += 0.5 * glm::length(glm::cross(b - a, c - a));
+                }
+                topArea += faceArea;
+            }
+        }
+        check(near(topArea, 4.0, 1e-9), "the top faces tile the original top, got " +
+                                             std::to_string(topArea));
+        checkValid(document, "after offsetting the top of a box");
+    }
+}
+
 /// Rotate and Scale work on the same selection machinery as Move, keep faces
 /// planar, and each edit is one undo step.
 void rotateAndScaleSelection()
@@ -1164,6 +1291,7 @@ int main()
     selectionPicksAndBoxes();
     selectionPicksEdgesAndVertices();
     moveTranslatesFaces();
+    offsetKeepsThePlaneTiled();
     rotateAndScaleSelection();
     tapeMeasureLeavesAGuide();
     textToolPlacesALabel();

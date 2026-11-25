@@ -27,6 +27,7 @@ enum class ToolKind {
     Circle,
     Polygon,
     PushPull,
+    Offset,
     TapeMeasure,
     Text
 };
@@ -172,6 +173,7 @@ private:
     wb::CircleTool polygonTool_;
     wb::EraserTool eraserTool_;
     wb::PushPullTool pushPullTool_;
+    wb::OffsetTool offsetTool_;
     wb::Unit unit_ = wb::Unit::Millimeter;
     ToolKind tool_ = ToolKind::None;
     wb::SnapHit hoverSnap_;
