@@ -31,6 +31,18 @@ glm::dvec2 dropAxis(const Vec3& point, int axis)
     return {point.x, point.y};
 }
 
+bool pointOnSegment(const Vec3& a, const Vec3& b, const Vec3& point)
+{
+    const Vec3 edge = b - a;
+    const double lengthSquared = glm::dot(edge, edge);
+    if (lengthSquared <= kGeometryEpsilon) return glm::distance(a, point) <= kWeldTolerance;
+
+    const double parameter = glm::dot(point - a, edge) / lengthSquared;
+    if (parameter < -1e-9 || parameter > 1.0 + 1e-9) return false;
+    return glm::distance(a + edge * std::clamp(parameter, 0.0, 1.0), point) <=
+           kWeldTolerance;
+}
+
 bool insidePolygon(const Mesh& mesh, const std::vector<int>& loop, const Vec3& normal,
                    const Vec3& point)
 {
@@ -42,6 +54,9 @@ bool insidePolygon(const Mesh& mesh, const std::vector<int>& loop, const Vec3& n
     for (std::size_t i = 0, j = count - 1; i < count; j = i++) {
         const glm::dvec2 a = dropAxis(mesh.vertices()[loop[i]].position, axis);
         const glm::dvec2 b = dropAxis(mesh.vertices()[loop[j]].position, axis);
+        if (pointOnSegment(mesh.vertices()[loop[i]].position,
+                           mesh.vertices()[loop[j]].position, point))
+            return true;
         if ((a.y > cursor.y) != (b.y > cursor.y)) {
             const double x = a.x + (cursor.y - a.y) / (b.y - a.y) * (b.x - a.x);
             if (cursor.x < x) inside = !inside;

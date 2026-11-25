@@ -172,20 +172,21 @@ void testZoomReachesFineDetail()
 {
     const glm::dvec2 cursor{kWidth * 0.5, kHeight * 0.5};
 
-    // The floors sit well below a millimetre of visible height now that the
-    // grid subdivides with the view instead of staying at 1 mm cells.
+    // The floor deliberately keeps a few millimetres visible. That is still
+    // more than enough scale for 1 mm edits, while keeping picking and depth
+    // precision usable instead of allowing an unstable extreme close-up.
     Camera perspective;
     perspective.setViewport(kWidth, kHeight);
     for (int i = 0; i < 300; ++i) perspective.zoom(1.0, cursor);
-    check(perspective.viewHeight() <= 0.002,
-          "perspective zoom reaches a sub-millimetre view height");
+    check(perspective.viewHeight() >= 0.004 && perspective.viewHeight() <= 0.006,
+          "perspective zoom stops at a usable millimetre-scale view height");
 
     Camera parallel;
     parallel.setViewport(kWidth, kHeight);
     parallel.setOrthographic(true);
     for (int i = 0; i < 300; ++i) parallel.zoom(1.0, cursor);
-    check(parallel.viewHeight() <= 0.002,
-          "parallel zoom reaches a sub-millimetre view height");
+    check(near(parallel.viewHeight(), 0.005, 1e-12),
+          "parallel zoom stops at a five-millimetre view height");
 }
 
 void testZoomPivotsOnTheSurfaceUnderTheCursor()
@@ -213,6 +214,21 @@ void testZoomPivotsOnTheSurfaceUnderTheCursor()
     check(glm::length(toSurface) > 1e-4, "the camera keeps a standoff from the surface");
 }
 
+void testZoomDoesNotDiscardAVeryCloseSurfaceAnchor()
+{
+    Camera camera;
+    camera.setViewport(kWidth, kHeight);
+    camera.setDistance(0.1);
+
+    const glm::dvec3 forward = glm::normalize(camera.target() - camera.eye());
+    const glm::dvec3 surface = camera.eye() + forward * 0.00011;
+    for (int i = 0; i < 2; ++i) camera.zoom(1.0, {kWidth * 0.5, kHeight * 0.5}, &surface);
+
+    const glm::dvec3 toSurface = surface - camera.eye();
+    check(glm::dot(toSurface, forward) > 0.0,
+          "a very close surface anchor stays in front of the camera");
+}
+
 void testZoomRepeatsAndRespectsLimits()
 {
     Camera camera;
@@ -230,8 +246,8 @@ void testZoomRepeatsAndRespectsLimits()
 
     // Rolling past the clamp must not produce nonsense.
     for (int i = 0; i < 100; ++i) camera.zoom(1.0, cursor);
-    check(camera.distance() > 0.0 && std::isfinite(camera.distance()),
-          "zoom clamps to a positive finite distance");
+    check(camera.distance() >= 0.008 && std::isfinite(camera.distance()),
+          "zoom clamps to the safe perspective distance floor");
 
     for (int i = 0; i < 400; ++i) camera.zoom(-1.0, cursor);
     check(std::isfinite(camera.distance()), "zooming out stays finite");
@@ -277,6 +293,21 @@ void testFinePerspectiveProjectionKeepsMillimetresDistinct()
           "equal millimetre moves keep equal perspective spacing");
 }
 
+void testClosePerspectiveKeepsOrdinaryGeometryInRange()
+{
+    Camera camera;
+    camera.setViewport(kWidth, kHeight);
+    camera.setDistance(0.008);
+
+    // The close-up near plane is small enough for thin faces, but the far
+    // plane must still contain a normal-sized square or cube.
+    const glm::dvec3 forward = glm::normalize(camera.target() - camera.eye());
+    const glm::dvec3 point = camera.eye() + forward * 1.0;
+    const glm::vec4 clip = camera.viewProjection() * glm::vec4(point, 1.0);
+    check(clip.w > 0.0f && clip.z > -clip.w && clip.z < clip.w,
+          "close perspective keeps one metre of ordinary geometry in depth range");
+}
+
 void testFocusKeepsTheViewDirection()
 {
     Camera camera;
@@ -297,8 +328,8 @@ void testFocusKeepsTheViewDirection()
     // radius would have left it a speck.
     camera.setOrthographic(true);
     camera.focus(centre, 0.001);
-    check(near(camera.viewHeight(), 0.0026, 1e-9),
-          "focus can fill the view with a millimetre-sized face");
+    check(near(camera.viewHeight(), 0.005, 1e-12),
+          "focus keeps a millimetre-sized face inside the safe close-up floor");
 }
 
 void testFrameFitsTheRadius()
@@ -330,9 +361,11 @@ int main()
     testZoomKeepsNearbyGeometryUnderTheCursor();
     testZoomReachesFineDetail();
     testZoomPivotsOnTheSurfaceUnderTheCursor();
+    testZoomDoesNotDiscardAVeryCloseSurfaceAnchor();
     testZoomRepeatsAndRespectsLimits();
     testProjectionSwitchKeepsTheCentre();
     testFinePerspectiveProjectionKeepsMillimetresDistinct();
+    testClosePerspectiveKeepsOrdinaryGeometryInRange();
     testFocusKeepsTheViewDirection();
     testFrameFitsTheRadius();
 

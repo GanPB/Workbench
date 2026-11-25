@@ -2,9 +2,45 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
-Last updated: 2026-11-25 (session 38: floating properties, measurement labels, and collections)
+Last updated: 2026-11-25 (session 41: prevent zooming through close geometry)
 Current milestone: **M1–M6 — done**, every toolbar tool works, plus push/pull-to-here
 Next milestone: arcs/fillets and hole support; scale handles
+
+## Session 41 — prevent zooming through close geometry
+
+Zooming no longer abandons a valid face anchor merely because the remaining distance is below
+0.1 mm. That fallback could switch to the ground plane and move the camera through the object;
+very close positive anchors now remain active until the zoom floor is reached. Face picking treats
+face boundaries as inclusive, and zoom anchoring can also use active snap points or nearby vertices
+when the cursor is on a corner or loose edge.
+
+Camera coverage includes the very-close-anchor case, and tools coverage verifies that a face corner
+is still picked for zoom anchoring. Build, camera, tools, and kernel tests pass; the known offscreen
+`render_smoke` limitation remains.
+
+## Session 40 — close-up clipping and marker scale
+
+Close perspective views no longer reduce the far plane to a few tenths of a metre just because
+the near plane is small enough for thin-face work. A 10 m minimum far range keeps ordinary squares
+and cubes visible while preserving the close-up depth range. Camera coverage now checks that one
+metre of geometry remains inside the projection at the zoom floor.
+
+Point markers now size themselves from the represented point's perspective depth instead of always
+using the orbit target depth, keeping endpoint, midpoint, and anchor dots visually stable while
+zooming. Build, camera, tools, and kernel tests pass; the known offscreen `render_smoke` limitation
+is recorded below.
+
+## Session 39 — bounded close-up zoom and millimetre push/pull coverage
+
+The camera now stops at approximately 5 mm of visible world height in both perspective and
+parallel projection. This keeps 1 mm edits precise without allowing the extreme close-up state
+that caused unreliable drawing and picking. Perspective near/far planes and the orthographic depth
+range now scale with the close-up view, preserving depth precision for thin faces.
+
+The kernel test suite now exercises repeated push/pull on a 1 mm solid, including a top push followed
+by a side push. The mesh remains valid, keeps its caps, preserves the expected volume, and does not
+collapse any edges. Build, camera, kernel, tools, IO, and units tests pass; `render_smoke` remains
+unavailable here because Qt's offscreen platform cannot create a GL context without a display.
 
 ## Session 38 — floating properties, measurement labels, and collections
 

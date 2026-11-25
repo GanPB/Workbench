@@ -47,6 +47,11 @@ place and the camera stops before reaching it, so the view does not pass through
 inspected. In empty space the pivot is the ground plane. Over the canvas the cursor also drives the
 snap marker, so the same point you see highlighted is the point the view closes in on.
 
+The closest zoom keeps roughly 5 mm of world height visible. This is intentional: at that scale a
+1 mm edit is large and precise on screen, while the camera still has enough depth and picking range
+to draw and push/pull thin geometry reliably. Shift + wheel remains useful for approaching that
+limit in smaller steps.
+
 ## Tools
 
 The tools live on a rounded panel with a light background that floats over the canvas on the left,

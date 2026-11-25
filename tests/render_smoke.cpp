@@ -317,13 +317,14 @@ int main(int argc, char** argv)
     }
 
     // --- The grid must stay legible when the view is close to a face --------
-    // Close-up zoom can put the view height well below one millimetre. The
-    // grid has to subdivide with it instead of leaving only a couple of lines.
+    // The camera keeps a few millimetres visible at its close-up floor. The
+    // grid still has to subdivide with that view instead of leaving only a
+    // couple of lines.
     {
         Camera closeCamera;
         closeCamera.setViewport(kWidth, kHeight);
         closeCamera.setOrthographic(true);
-        closeCamera.focus({0.0, 0.0, 0.0}, 0.0008);  // ~2 mm visible height
+        closeCamera.focus({0.0, 0.0, 0.0}, 0.0008);  // clamped to the close-up floor
 
         const double cells = closeCamera.viewHeight() / Grid::spacingFor(closeCamera.viewHeight());
         renderFrame(gl, grid, closeCamera);

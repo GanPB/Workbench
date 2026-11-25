@@ -305,6 +305,46 @@ void testPushingAStitchedFace()
     }
 }
 
+void testMillimetreSolidPushPull()
+{
+    // A 1 mm solid is small in model units but comfortably above the kernel's
+    // 1 micron weld tolerance. Push/pull must not collapse its topology or
+    // lose a cap when the same figure is edited more than once.
+    constexpr double millimetre = 0.001;
+    wb::Mesh box = wb::makeBox(millimetre);
+    const double unit = volumeOf(wb::triangulate(box));
+
+    int top = -1;
+    int side = -1;
+    for (int face = 0; face < box.faceCount(); ++face) {
+        if (box.faceNormal(face).z > 0.99) top = face;
+        if (box.faceNormal(face).x > 0.99) side = face;
+    }
+    check(top >= 0 && side >= 0, "the millimetre solid has top and side faces");
+
+    check(box.extrudeFace(top, millimetre) >= 0,
+          "a 1 mm solid accepts a 1 mm top push");
+    checkValid(box, "after the millimetre top push");
+    check(near(volumeOf(wb::triangulate(box)), unit * 2.0, 1e-15),
+          "the millimetre top push doubles the volume");
+
+    check(box.extrudeFace(side, millimetre) >= 0,
+          "the same 1 mm solid accepts a side push after the top push");
+    checkValid(box, "after the millimetre side push");
+    check(near(volumeOf(wb::triangulate(box)), unit * 4.0, 1e-15),
+          "the millimetre side push preserves the expected volume");
+
+    for (int face = 0; face < box.faceCount(); ++face) {
+        const std::vector<int> loop = box.faceLoop(face);
+        for (std::size_t i = 0; i < loop.size(); ++i) {
+            const wb::Vec3 a = box.vertices()[loop[i]].position;
+            const wb::Vec3 b = box.vertices()[loop[(i + 1) % loop.size()]].position;
+            check(glm::distance(a, b) > 1e-9,
+                  "millimetre push/pull does not collapse an edge");
+        }
+    }
+}
+
 void testErasingEdges()
 {
     // Two coplanar halves sharing a seam are one surface. Erasing the seam has
@@ -632,6 +672,7 @@ int main()
     testDegenerateInput();
     testExtrusion();
     testPushingAStitchedFace();
+    testMillimetreSolidPushPull();
     testErasingEdges();
     testSplittingASharedEdge();
     testPushingThroughTheFarSide();

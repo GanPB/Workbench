@@ -202,6 +202,11 @@ The default framing is millimetre-scale (1.5 m visible height: distance 2.4 m in
 `orthoHeight_` 1.5 m in parallel), because that is the scale the project unit makes people work at.
 Tests that draw metre-scale geometry should frame their own camera rather than rely on this.
 
+The camera has a deliberate close-up floor of about 5 mm visible height. It keeps 1 mm edits
+comfortable while preventing extreme near-plane, depth-buffer, and pixel-picking failures. The
+orthographic depth range scales with the view as well; a fixed kilometre-scale range would waste
+precision and make thin faces flicker at close zoom.
+
 ### 7.6 The grid is procedural, not geometry
 
 The ground grid is computed per fragment with `fwidth` antialiasing and a spacing that snaps to a

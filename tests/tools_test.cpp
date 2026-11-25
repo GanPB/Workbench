@@ -201,6 +201,21 @@ void inferenceHits()
           "axis inference stays on the axis line");
 }
 
+void facePickingIncludesItsBoundary()
+{
+    Camera camera = testCamera();
+    wb::Mesh mesh;
+    check(mesh.addFaceWelded({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(4.0, 0.0, 0.0),
+                              wb::Vec3(4.0, 4.0, 0.0), wb::Vec3(0.0, 4.0, 0.0)}) >= 0,
+          "the boundary-pick test face is built");
+
+    glm::dvec2 screen;
+    check(camera.project(wb::Vec3(0.0, 0.0, 0.0), screen),
+          "the boundary vertex projects in front of the camera");
+    check(wb::pickFace(mesh, camera, screen) == 0,
+          "a cursor on a face corner still finds the face for zoom anchoring");
+}
+
 /// Line drawing infers directions parallel and perpendicular to an existing
 /// edge, not just the world axes.
 void directionInference()
@@ -1654,6 +1669,7 @@ int main()
     rectangleWithTypedSize();
     rectangleByClicks();
     inferenceHits();
+    facePickingIncludesItsBoundary();
     directionInference();
     lineSplitsFace();
     triangleClosesIntoFace();

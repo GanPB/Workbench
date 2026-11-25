@@ -37,8 +37,9 @@ public:
     /// Point the camera at `center` so a sphere of `radius` comfortably fits.
     void frame(const glm::dvec3& center, double radius);
     /// Centre the view on `center` while keeping the current orbit direction.
-    /// Unlike frame(), there is no minimum radius, so a small face can fill
-    /// the view when it is double-clicked.
+    /// Unlike frame(), there is no half-metre minimum radius, so a small face
+    /// can fill the view when it is double-clicked. The camera's close-up
+    /// safety floor still applies.
     void focus(const glm::dvec3& center, double radius);
 
     glm::dvec3 eye() const;
@@ -61,6 +62,10 @@ public:
     /// World size of one pixel at the target depth. Used to size screen-
     /// constant decoration such as snap markers.
     double worldPerPixel() const;
+    /// World size of one pixel at a specific point. Perspective overlays use
+    /// this so markers remain screen-sized even when the point is not at the
+    /// orbit target depth.
+    double worldPerPixelAt(const glm::dvec3& world) const;
 
     /// Visible world height at the target. The grid uses this as its scale
     /// reference, so it subdivides in parallel projection too (where the orbit

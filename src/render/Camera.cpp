@@ -12,17 +12,20 @@ constexpr double kPi = std::numbers::pi;
 constexpr double kOrbitRadiansPerPixel = 0.006;
 constexpr double kZoomFactorPerNotch = 0.88;
 constexpr double kMaxPitch = 89.0 * kPi / 180.0;
-// The grid subdivides with the view, so the zoom floor only has to keep the
-// perspective near plane and the view height well-behaved. A millimetre of
-// distance still shows sub-millimetre detail, which is where close-up face
-// work happens.
-constexpr double kMinDistance = 0.001;      // ~0.6 mm visible height
+// Keep a few millimetres visible at the closest zoom. At the default 800-pixel
+// viewport this still gives several pixels per hundredth of a millimetre, but
+// avoids the unstable projection and unusable picking that occur at extreme
+// close-up distances.
+constexpr double kMinDistance = 0.008;      // ~5 mm visible height
 constexpr double kMaxDistance = 50000.0;
-constexpr double kMinOrthoHeight = 0.001;   // 1 mm visible height
+constexpr double kMinOrthoHeight = 0.005;   // 5 mm visible height
 constexpr double kMaxOrthoHeight = 100000.0;
-// A surface closer than this (or behind the eye) is not a usable zoom anchor,
-// so zoom falls back to the view plane instead of flipping the view.
-constexpr double kMinAnchorDepth = 1e-4;
+constexpr double kMinNearPlane = 1.0e-5;    // 0.01 mm, so thin faces are not clipped
+constexpr double kMinPerspectiveFarPlane = 10.0;
+// Only a surface behind the eye is an invalid zoom anchor. Do not reject a
+// very close positive anchor: falling back to the view plane at that moment
+// would let the next wheel step carry the camera through the surface.
+constexpr double kMinAnchorDepth = 1e-9;
 
 }  // namespace
 
@@ -156,6 +159,16 @@ double Camera::worldPerPixel() const
     return 2.0 * halfHeightAtTarget() / static_cast<double>(std::max(1, height_));
 }
 
+double Camera::worldPerPixelAt(const glm::dvec3& world) const
+{
+    if (ortho_) return worldPerPixel();
+
+    const double depth = glm::dot(world - eye(), forward());
+    if (!(depth > 0.0)) return worldPerPixel();
+    return 2.0 * depth * std::tan(fovY_ * 0.5) /
+           static_cast<double>(std::max(1, height_));
+}
+
 double Camera::aspect() const
 {
     return static_cast<double>(width_) / static_cast<double>(std::max(1, height_));
@@ -233,16 +246,23 @@ glm::mat4 Camera::projectionMatrix() const
     if (ortho_) {
         const double halfH = orthoHeight_ * 0.5;
         const double halfW = halfH * a;
-        // A generous depth range: parallel projection should not clip the
-        // model when the eye vector is short.
-        return glm::mat4(glm::ortho(-halfW, halfW, -halfH, halfH, -1.0e5, 1.0e5));
+        // Scale the depth range with the current view. A fixed 200 km range
+        // throws away nearly all depth precision in a millimetre close-up,
+        // which makes thin faces flicker or appear to vanish.
+        const double depthRange = std::max(0.1, std::max(distance_, orthoHeight_) * 20.0);
+        return glm::mat4(glm::ortho(-halfW, halfW, -halfH, halfH, -depthRange, depthRange));
     }
 
     // Depth range is scaled with the view so precision holds at every zoom
     // level. A fixed far plane against a fixed near plane is what makes a
     // zoomed-in view shimmer and z-fight.
-    const double nearPlane = std::max(5.0e-4, distance_ * 1.0e-3);
-    const double farPlane = nearPlane * 4.0e4;
+    const double nearPlane = std::max(kMinNearPlane, distance_ * 1.0e-4);
+    // The near plane is intentionally tiny for thin faces, so keeping only a
+    // fixed near/far ratio would make the far plane collapse to a few
+    // centimetres at the close-up floor and clip the far side of normal-sized
+    // squares. Keep a useful minimum depth range as well.
+    const double farPlane =
+        std::max({nearPlane * 4.0e4, distance_ * 20.0, kMinPerspectiveFarPlane});
     return glm::mat4(glm::perspective(fovY_, a, nearPlane, farPlane));
 }
 

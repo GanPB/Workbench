@@ -766,6 +766,23 @@ bool Viewport::zoomAnchorAt(const QPointF& position, glm::dvec3& anchor) const
         }
     }
 
+    // A cursor on a face corner is also a valid zoom anchor. Face containment
+    // is boundary-inclusive, but loose edges and a point on a vertex can still
+    // have no face to return. Keeping that geometry point as the anchor avoids
+    // falling through to the ground plane and carrying the camera through the
+    // object during a close-up wheel roll.
+    const wb::SnapHit& snap = activeSnap();
+    if (snap.valid && snap.kind != wb::SnapKind::None && snap.kind != wb::SnapKind::Axis) {
+        anchor = snap.point;
+        return true;
+    }
+
+    const int vertex = wb::pickVertex(document_.mesh(), camera_, query.screen, 14.0);
+    if (vertex >= 0) {
+        anchor = document_.mesh().vertices()[vertex].position;
+        return true;
+    }
+
     // Empty space: pivot on the ground so zooming over the canvas still follows
     // the cursor rather than the view centre.
     if (std::abs(ray.dir.z) > 1e-12) {
@@ -788,9 +805,9 @@ void Viewport::updateOverlay()
 
     const glm::vec3 selectedColor(0.18f, 0.34f, 0.78f);
     const glm::vec3 hoveredColor(0.02f, 0.62f, 0.72f);
-    const double vertexSize = kVertexMarkerPixels * camera_.worldPerPixel();
-    const auto appendVertex = [&overlay, vertexSize](const wb::Vec3& point,
-                                                     const glm::vec3& color) {
+    const auto appendVertex = [this, &overlay](const wb::Vec3& point,
+                                               const glm::vec3& color) {
+        const double vertexSize = kVertexMarkerPixels * camera_.worldPerPixelAt(point);
         appendLine(overlay, point - wb::Vec3(vertexSize, 0.0, 0.0),
                    point + wb::Vec3(vertexSize, 0.0, 0.0), color);
         appendLine(overlay, point - wb::Vec3(0.0, vertexSize, 0.0),
@@ -871,30 +888,33 @@ void Viewport::updateOverlay()
 
     if (tool_ != ToolKind::None) {
         const wb::Vec3 viewNormal = glm::normalize(camera_.eye() - camera_.target());
-        const double pointSize = kAnchorMarkerPixels * camera_.worldPerPixel();
         const glm::vec3 pointColor(0.06f, 0.62f, 0.24f);
-        if (tool_ == ToolKind::Line && lineTool_.hasAnchor())
-            appendPointMarker(lineTool_.anchor(), pointSize, viewNormal, pointColor);
+        const auto appendAnchor = [&](const wb::Vec3& point) {
+            appendPointMarker(point, kAnchorMarkerPixels * camera_.worldPerPixelAt(point),
+                              viewNormal, pointColor);
+        };
+        if (tool_ == ToolKind::Line && lineTool_.hasAnchor()) appendAnchor(lineTool_.anchor());
         if (tool_ == ToolKind::Rectangle && rectangleTool_.hasCorner())
-            appendPointMarker(rectangleTool_.corner(), pointSize, viewNormal, pointColor);
+            appendAnchor(rectangleTool_.corner());
         if ((tool_ == ToolKind::Circle && circleTool_.hasCentre()) ||
             (tool_ == ToolKind::Polygon && polygonTool_.hasCentre())) {
             const wb::Vec3 centre = tool_ == ToolKind::Circle ? circleTool_.centre()
                                                                : polygonTool_.centre();
-            appendPointMarker(centre, pointSize, viewNormal, pointColor);
+            appendAnchor(centre);
         }
         if ((tool_ == ToolKind::Rotate && rotateTool_.hasPivot()) ||
             (tool_ == ToolKind::Scale && scaleTool_.hasPivot())) {
             const wb::Vec3 pivot = tool_ == ToolKind::Rotate ? rotateTool_.pivot()
-                                                             : scaleTool_.pivot();
-            appendPointMarker(pivot, pointSize, viewNormal, pointColor);
+                                                              : scaleTool_.pivot();
+            appendAnchor(pivot);
             // A short vertical staff makes a pivot off the ground readable.
+            const double pointSize = kAnchorMarkerPixels * camera_.worldPerPixelAt(pivot);
             appendLine(overlay, pivot, pivot + viewNormal * (pointSize * 6.0), pointColor);
         }
         if (tool_ == ToolKind::TapeMeasure && tapeTool_.hasStart())
-            appendPointMarker(tapeTool_.start(), pointSize, viewNormal, pointColor);
+            appendAnchor(tapeTool_.start());
         if (tool_ == ToolKind::Text && textTool_.hasAnchor())
-            appendPointMarker(textTool_.anchor(), pointSize, viewNormal, pointColor);
+            appendAnchor(textTool_.anchor());
 
         const wb::SnapHit& snap = activeSnap();
         const std::vector<wb::Vec3>& preview = activePreview();
@@ -910,7 +930,7 @@ void Viewport::updateOverlay()
             // endpoints, blue midpoints, and red points elsewhere along an
             // edge. The marker stays exactly on the represented point so the
             // cursor and the inference location remain aligned.
-            const double size = kSnapMarkerPixels * camera_.worldPerPixel();
+            const double size = kSnapMarkerPixels * camera_.worldPerPixelAt(snap.point);
             const glm::vec3 marker = snapColor(snap.kind, snap.axis);
             const wb::Vec3 point = snap.point;
             const bool pointSnap =
