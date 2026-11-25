@@ -11,7 +11,7 @@ namespace wb {
 
 /// What the cursor snapped to. Order matters: it is the drawing-tool
 /// precedence, from most to least specific.
-enum class SnapKind { None, Endpoint, Midpoint, OnEdge, Axis, OnFace };
+enum class SnapKind { None, Endpoint, Midpoint, OnEdge, Parallel, Perpendicular, Axis, OnFace };
 
 struct SnapHit {
     bool valid = false;
@@ -41,6 +41,9 @@ struct InferQuery {
     /// Line drawing may extend an edge-bound anchor to the opposite face
     /// boundary; other tools keep ordinary cursor inference.
     bool allowOppositeEdge = false;
+    /// Line drawing also infers directions parallel or perpendicular to existing
+    /// edges. Other tools leave this off so they do not become magnetic.
+    bool allowDirections = false;
 };
 
 /// Finds the most specific piece of geometry under the cursor, falling back to

@@ -38,6 +38,8 @@ glm::vec3 snapColor(wb::SnapKind kind, const wb::Vec3& axis)
         case wb::SnapKind::Endpoint: return {0.06f, 0.62f, 0.24f};
         case wb::SnapKind::Midpoint: return {0.02f, 0.62f, 0.72f};
         case wb::SnapKind::OnEdge: return {0.72f, 0.16f, 0.16f};
+        case wb::SnapKind::Parallel:
+        case wb::SnapKind::Perpendicular: return {0.72f, 0.16f, 0.62f};
         case wb::SnapKind::Axis: return axisColor(axis);
         case wb::SnapKind::OnFace: return {0.18f, 0.34f, 0.78f};
         case wb::SnapKind::None: break;
@@ -230,7 +232,9 @@ void Viewport::paintGL()
     const bool showSnapName = snapLabelVisible_ && snap.valid &&
                               (snap.kind == wb::SnapKind::Endpoint ||
                                snap.kind == wb::SnapKind::Midpoint ||
-                               snap.kind == wb::SnapKind::OnEdge);
+                               snap.kind == wb::SnapKind::OnEdge ||
+                               snap.kind == wb::SnapKind::Parallel ||
+                               snap.kind == wb::SnapKind::Perpendicular);
     if (tool_ != ToolKind::None && snap.valid && (showLineMeasurement || showSnapName)) {
         glm::dvec2 projected;
         if (camera_.project(snap.point, projected)) {
@@ -309,9 +313,16 @@ void Viewport::rebuildModel()
         }
     }
     // Guides are reference geometry: drawn with the edges, but never in the
-    // mesh, so they do not snap, cut, or push/pull.
+    // mesh, so they do not snap, cut, or push/pull. They read as infinite lines,
+    // so each is extended well past the visible height around its anchor.
+    const double guideReach = std::max(camera_.viewHeight() * 50.0, 1.0);
     for (const wb::Segment& guide : document_.guides()) {
-        const wb::Vec3 points[2] = {guide.a, guide.b};
+        const wb::Vec3 direction = guide.b - guide.a;
+        const double length = glm::length(direction);
+        if (length <= wb::kGeometryEpsilon) continue;
+
+        const wb::Vec3 unit = direction / length;
+        const wb::Vec3 points[2] = {guide.a - unit * guideReach, guide.b + unit * guideReach};
         for (const wb::Vec3& point : points) {
             render.linePositions.push_back(static_cast<float>(point.x));
             render.linePositions.push_back(static_cast<float>(point.y));
@@ -580,7 +591,9 @@ void Viewport::scheduleSnapLabel()
     const wb::SnapHit& snap = activeSnap();
     if (snap.valid && (snap.kind == wb::SnapKind::Endpoint ||
                        snap.kind == wb::SnapKind::Midpoint ||
-                       snap.kind == wb::SnapKind::OnEdge))
+                       snap.kind == wb::SnapKind::OnEdge ||
+                       snap.kind == wb::SnapKind::Parallel ||
+                       snap.kind == wb::SnapKind::Perpendicular))
         snapLabelTimer_.start();
 }
 

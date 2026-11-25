@@ -2,10 +2,11 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
-Last updated: 2026-11-25 (session 19: stable entity ids, flat groups)
+Last updated: 2026-11-25 (session 20: arbitrary-axis Rotate, infinite guides,
+parallel/perpendicular inference)
 Current milestone: **M1–M6 — done** (draw, modify, measure, annotate, selection, file I/O,
 groups)
-Next milestone: polish — arbitrary-axis Rotate, infinite guides, inference upgrades, Offset
+Next milestone: **Offset tool**, then a group inspector and push/pull to another face
 
 ---
 
@@ -28,6 +29,53 @@ verification goes through `tests/render_smoke.cpp` rather than running the app.
 `render_smoke` needs a GL context. In session 18 it could create one, and the full suite passed
 6/6. In sessions where the platform plugin has no GL integration the run is 5/6; that is an
 environment failure, not a geometry or rendering assertion failure.
+
+## Session 20 — polish: axis-aware Rotate, infinite guides, direction inference
+
+### Rotate picks its axis from the pivot click
+
+`RotateTool` no longer assumes the vertical axis. On the pivot click it takes the axis from the
+entity under the cursor: an edge gives that edge's direction, a face gives its normal, and empty
+space gives +Z. The angle is measured in the plane perpendicular to the axis (a `u`/`v` basis built
+from the axis), and both preview and commit use Rodrigues' formula — the kernel's
+`rotateVertices` already accepted any axis. A face can now be folded out of the ground plane about
+one of its own edges.
+
+### Guides read as infinite lines and can be erased
+
+`Viewport::rebuildModel` extends each guide by `max(50 x viewHeight, 1 m)` in both directions, so it
+stays a line across the visible area instead of a short tick. The extension is view-only: the
+document keeps the measured segment. `Document::eraseGuide` and the eraser's guide picking
+(screen-distance, after faces and loose edges) let a guide be removed with undo.
+
+### Parallel and perpendicular inference
+
+`InferQuery::allowDirections` (enabled by `LineTool` once it has an anchor) adds direction
+candidates from every undirected mesh edge and loose segment: the edge direction (Parallel) and its
+in-plane perpendicular (Perpendicular). Each candidate line through the anchor is intersected with
+the cursor ray exactly like axis lock, ranked below endpoint/midpoint/on-edge but above the world
+axes. The snap kinds are labelled `Parallel` and `Perpendicular` and drawn magenta. Other tools
+leave the flag off, so Move and Rotate do not become magnetic.
+
+### Verification
+
+```
+cmake --build build           -> succeeds without warnings
+ctest --output-on-failure     -> 6/6 passed
+tools_test  a 45-degree loose edge from (0,0) offers a Parallel direction through (0,2) at (1,3)
+            and a Perpendicular one at (-1,3); the same query without allowDirections does not
+            take either; rotating a ground face 90 degrees about its own X-running edge lifts
+            the far side to z = 1 with the area unchanged; a guide under the cursor is picked and
+            erased by the eraser
+```
+
+### Limits
+
+- Perpendicular is inferred in the ground plane only; a vertical edge offers Parallel but not a
+  meaningful Perpendicular.
+- Direction inference considers every edge in the model, not only nearby ones, so two directions
+  that project near the cursor compete by screen distance.
+- The Offset tool, a group inspector, and push/pull to another face are still open.
 
 ## Session 19 — stable entity ids and flat groups
 
@@ -1090,16 +1138,15 @@ MSAA interaction with 1px lines — both need a machine with a display to confir
 - Tool bar entries are present but disabled (they document the scope).
 - `File ▸ New/Open/Save` are present but disabled until M6.
 
-## Next up — polish
+## Next up — the remaining scope
 
 In order:
 
-1. Rotate about an arbitrary axis (pick an edge as the axis) and non-uniform Scale.
-2. Guide lines that extend to infinity, and an eraser that removes them.
-3. Groups in the UI: a list or inspector, rename, and an explicit group-level transform.
-4. Parallel/perpendicular inference, and push/pull to another face ("push/pull to here").
-5. Offset tool (still disabled in the toolbar).
-6. Undo stack as command deltas if snapshot size ever becomes a problem.
+1. **Offset** tool (the last disabled toolbar entry): offset a boundary loop in the face plane.
+2. Non-uniform Scale.
+3. Push/pull to another face ("push/pull to here").
+4. Groups in the UI: a list or inspector, rename, and an explicit group-level transform.
+5. Undo stack as command deltas if snapshot size ever becomes a problem.
 
 Known gaps worth remembering: no parallel/perpendicular inference, no push/pull onto another face
 ("push/pull to here"), and erasing one face of a closed body leaves the rest open (correct for the

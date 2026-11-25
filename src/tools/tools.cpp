@@ -75,11 +75,6 @@ void collectSelection(const Document& document, const std::vector<int>& faces,
 constexpr double kRadiansToDegrees = 57.2957795130823208768;
 constexpr double kDegreesToRadians = 0.01745329251994329577;
 
-glm::dvec2 horizontalDelta(const Vec3& from, const Vec3& to)
-{
-    return {to.x - from.x, to.y - from.y};
-}
-
 std::string degreesText(double radians)
 {
     return formatNumber(radians * kRadiansToDegrees, Unit::Meter) + "°";
@@ -105,6 +100,7 @@ void LineTool::hover(const InferQuery& query)
     InferQuery local = query;
     local.anchor = hasAnchor_ ? &anchor_ : nullptr;
     local.allowOppositeEdge = hasAnchor_;
+    local.allowDirections = hasAnchor_;
     snap_ = infer(local);
 
     preview_.clear();
@@ -697,6 +693,7 @@ void EraserTool::activate()
 {
     hoveredFace_ = -1;
     hoveredEdge_ = -1;
+    hoveredGuide_ = -1;
 }
 
 void EraserTool::cancel() { activate(); }
@@ -705,6 +702,7 @@ void EraserTool::findTarget(const InferQuery& query)
 {
     hoveredFace_ = -1;
     hoveredEdge_ = -1;
+    hoveredGuide_ = -1;
     if (!query.camera || !query.mesh) return;
 
     hoveredFace_ = pickFace(*query.mesh, *query.camera, query.screen);
@@ -732,6 +730,28 @@ void EraserTool::findTarget(const InferQuery& query)
             hoveredEdge_ = static_cast<int>(i);
         }
     }
+    if (hoveredEdge_ >= 0) return;
+
+    // Guide lines are not mesh edges, but they can be erased the same way.
+    for (std::size_t i = 0; i < document_.guides().size(); ++i) {
+        const Segment& guide = document_.guides()[i];
+        glm::dvec2 a;
+        glm::dvec2 b;
+        if (!query.camera->project(guide.a, a) || !query.camera->project(guide.b, b))
+            continue;
+
+        const glm::dvec2 ab = b - a;
+        const double lengthSquared = glm::dot(ab, ab);
+        double t = lengthSquared > 1e-12
+                       ? glm::dot(query.screen - a, ab) / lengthSquared
+                       : 0.0;
+        t = std::clamp(t, 0.0, 1.0);
+        const double distance = glm::distance(a + ab * t, query.screen);
+        if (distance <= best) {
+            best = distance;
+            hoveredGuide_ = static_cast<int>(i);
+        }
+    }
 }
 
 void EraserTool::hover(const InferQuery& query) { findTarget(query); }
@@ -747,6 +767,11 @@ bool EraserTool::click(const InferQuery& query)
     }
     if (hoveredEdge_ >= 0) {
         const bool changed = document_.eraseLooseEdge(hoveredEdge_);
+        activate();
+        return changed;
+    }
+    if (hoveredGuide_ >= 0) {
+        const bool changed = document_.eraseGuide(hoveredGuide_);
         activate();
         return changed;
     }
@@ -1061,13 +1086,40 @@ void RotateTool::hover(const InferQuery& query)
                            : hoveredEdge_ >= 0 ? SelectionKind::Edge
                                               : hoveredFace_ >= 0 ? SelectionKind::Face
                                                                   : SelectionKind::None;
+
+        // The pivot click also chooses the axis: the edge under the cursor, or
+        // the face's normal, or the vertical axis in empty space. This is how
+        // SketchUp picks a rotation plane.
+        if (hoveredEdge_ >= 0) {
+            const Mesh& mesh = document_.mesh();
+            if (hoveredEdge_ < mesh.halfEdgeCount()) {
+                const HalfEdge& edge = mesh.halfEdges()[hoveredEdge_];
+                if (edge.origin >= 0 && edge.next >= 0) {
+                    const int destination = mesh.halfEdges()[edge.next].origin;
+                    if (destination >= 0) {
+                        const Vec3 direction = mesh.vertices()[destination].position -
+                                               mesh.vertices()[edge.origin].position;
+                        if (glm::length(direction) > kGeometryEpsilon) axis_ = glm::normalize(direction);
+                    }
+                }
+            }
+        } else if (hoveredFace_ >= 0) {
+            axis_ = document_.mesh().faceNormal(hoveredFace_);
+        } else {
+            axis_ = Vec3(0.0, 0.0, 1.0);
+        }
         return;
     }
 
-    // Around the vertical axis: the angle is the direction from the pivot to
-    // the point under the cursor, measured from +X.
-    const glm::dvec2 delta = horizontalDelta(pivot_, cursor_);
-    if (glm::length(delta) > kGeometryEpsilon) angle_ = std::atan2(delta.y, delta.x);
+    // The angle is measured in the plane perpendicular to the axis: `u` is the
+    // reference direction and `v` completes the basis.
+    const Vec3 relative = cursor_ - pivot_;
+    const Vec3 helper = std::abs(axis_.z) < 0.9 ? Vec3(0.0, 0.0, 1.0) : Vec3(0.0, 1.0, 0.0);
+    const Vec3 u = glm::normalize(glm::cross(helper, axis_));
+    const Vec3 v = glm::cross(axis_, u);
+    const glm::dvec2 components(glm::dot(relative, u), glm::dot(relative, v));
+    if (glm::length(components) > kGeometryEpsilon)
+        angle_ = std::atan2(components.y, components.x);
     updatePreview();
 }
 
@@ -1079,9 +1131,9 @@ void RotateTool::updatePreview()
     const double cosine = std::cos(angle_);
     const double sine = std::sin(angle_);
     const auto rotated = [this, cosine, sine](const Vec3& point) {
-        const glm::dvec2 relative = horizontalDelta(pivot_, point);
-        return Vec3(pivot_.x + relative.x * cosine - relative.y * sine,
-                    pivot_.y + relative.x * sine + relative.y * cosine, point.z);
+        const Vec3 relative = point - pivot_;
+        return pivot_ + relative * cosine + glm::cross(axis_, relative) * sine +
+               axis_ * (glm::dot(axis_, relative) * (1.0 - cosine));
     };
 
     for (std::size_t i = 0; i + 1 < boundary_.size(); i += 2) {
@@ -1123,8 +1175,7 @@ bool RotateTool::applyAngle(double radians)
         std::abs(radians) <= kGeometryEpsilon)
         return false;
 
-    const bool changed = document_.rotateVertices(movingVertexIndices_, pivot_, Vec3(0.0, 0.0, 1.0),
-                                                  radians);
+    const bool changed = document_.rotateVertices(movingVertexIndices_, pivot_, axis_, radians);
     hasPivot_ = false;
     angle_ = 0.0;
     preview_.clear();
@@ -1144,9 +1195,9 @@ std::string RotateTool::prompt(Unit) const
 {
     const std::size_t count = faces_.size() + edges_.size() + vertexIndices_.size();
     if (count == 0 && !hasPivot_) return "Rotate: select something, then click the pivot";
-    if (!hasPivot_) return "Rotate: click the pivot point";
+    if (!hasPivot_) return "Rotate: click the pivot (an edge or face sets the axis)";
     return "Rotate: " + degreesText(angle_) +
-           " - click a point to set the angle, or type degrees (0 is +X)";
+           " - click a point to set the angle, or type degrees";
 }
 
 // ---------------------------------------------------------------------------

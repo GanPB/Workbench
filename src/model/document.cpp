@@ -311,6 +311,17 @@ bool Document::addGuide(const Vec3& a, const Vec3& b)
     return true;
 }
 
+bool Document::eraseGuide(int index)
+{
+    if (index < 0 || index >= static_cast<int>(guides_.size())) return false;
+
+    const Snapshot before = snapshot();
+    guides_.erase(guides_.begin() + index);
+    record(before);
+    touch();
+    return true;
+}
+
 bool Document::addText(const Vec3& position, const std::string& text)
 {
     if (text.empty()) return false;

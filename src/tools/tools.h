@@ -265,6 +265,9 @@ public:
 
     bool hasPivot() const { return hasPivot_; }
     const Vec3& pivot() const { return pivot_; }
+    /// Rotation axis, chosen from the edge or face under the pivot click; the
+    /// vertical axis when the click lands in empty space.
+    const Vec3& axis() const { return axis_; }
     double angle() const { return angle_; }
     int hoveredFace() const { return hoveredFace_; }
     int hoveredEdge() const { return hoveredEdge_; }
@@ -291,6 +294,7 @@ private:
     std::vector<Vec3> boundary_;
     Vec3 pivot_{0.0};
     Vec3 cursor_{0.0};
+    Vec3 axis_{0.0, 0.0, 1.0};
     bool hasPivot_ = false;
     double angle_ = 0.0;
     int hoveredFace_ = -1;
@@ -427,6 +431,7 @@ public:
     bool click(const InferQuery& query);
 
     int highlightFace() const { return hoveredFace_; }
+    int hoveredGuide() const { return hoveredGuide_; }
     std::string prompt(Unit unit) const;
 
 private:
@@ -435,6 +440,7 @@ private:
     Document& document_;
     int hoveredFace_ = -1;
     int hoveredEdge_ = -1;
+    int hoveredGuide_ = -1;
 };
 
 /// Push/pull: click a face, move along its normal, then click again or type a

@@ -187,6 +187,43 @@ void inferenceHits()
           "axis inference stays on the axis line");
 }
 
+/// Line drawing infers directions parallel and perpendicular to an existing
+/// edge, not just the world axes.
+void directionInference()
+{
+    wb::Document document;
+    Camera camera = testCamera();
+    document.addEdge(wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(1.0, 1.0, 0.0));
+
+    const wb::Vec3 anchor(0.0, 2.0, 0.0);
+
+    wb::InferQuery parallelQuery = queryAt(camera, document, wb::Vec3(1.0, 3.0, 0.0));
+    parallelQuery.anchor = &anchor;
+    parallelQuery.allowDirections = true;
+    const wb::SnapHit parallel = wb::infer(parallelQuery);
+    check(parallel.kind == wb::SnapKind::Parallel, "a diagonal edge offers a parallel direction, got " +
+                                                       std::string(wb::snapLabel(parallel.kind)));
+    check(glm::distance(parallel.point, wb::Vec3(1.0, 3.0, 0.0)) < 1e-6,
+          "the parallel point lies on the inferred line");
+
+    wb::InferQuery perpendicularQuery = queryAt(camera, document, wb::Vec3(-1.0, 3.0, 0.0));
+    perpendicularQuery.anchor = &anchor;
+    perpendicularQuery.allowDirections = true;
+    const wb::SnapHit perpendicular = wb::infer(perpendicularQuery);
+    check(perpendicular.kind == wb::SnapKind::Perpendicular,
+          "the same edge offers a perpendicular direction, got " +
+              std::string(wb::snapLabel(perpendicular.kind)));
+    check(glm::distance(perpendicular.point, wb::Vec3(-1.0, 3.0, 0.0)) < 1e-6,
+          "the perpendicular point lies on the inferred line");
+
+    // The path is opt-in: other tools do not acquire the direction snap.
+    wb::InferQuery plain = parallelQuery;
+    plain.allowDirections = false;
+    const wb::SnapHit withoutDirections = wb::infer(plain);
+    check(withoutDirections.kind != wb::SnapKind::Parallel,
+          "direction inference is off unless a drawing tool asks for it");
+}
+
 void lineSplitsFace()
 {
     wb::Document document;
@@ -879,6 +916,34 @@ void rotateAndScaleSelection()
               "undo puts the face back");
     }
 
+    // The edge under the pivot sets the axis, so a face can be turned out of
+    // the ground plane.
+    {
+        wb::Document document;
+        Camera camera = testCamera();
+        document.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(2.0, 0.0, 0.0),
+                          wb::Vec3(2.0, 1.0, 0.0), wb::Vec3(0.0, 1.0, 0.0)});
+
+        wb::RotateTool rotate(document);
+        rotate.activate();
+        rotate.setSelection({0}, {}, {});
+        // Pivot on the X-running bottom edge: the axis is that edge's direction.
+        check(!rotate.click(queryAt(camera, document, wb::Vec3(1.0, 0.0, 0.0))),
+              "the pivot click on an edge only sets the pivot");
+        check(near(rotate.axis().x, 1.0, 1e-9), "the edge sets the rotation axis");
+        check(rotate.applyAngle(pi / 2.0), "the face turns about the edge");
+
+        bool lifted = false;
+        for (const wb::Vertex& vertex : document.mesh().vertices()) {
+            if (near(vertex.position.y, 0.0, 1e-9) && near(vertex.position.z, 1.0, 1e-6))
+                lifted = true;
+        }
+        check(lifted, "a quarter turn about X lifts the far edge vertically");
+        check(document.mesh().faceCount() == 1, "rotating about an edge adds no geometry");
+        check(near(area(document), 2.0, 1e-9), "the area is unchanged");
+        checkValid(document, "after rotating about an edge");
+    }
+
     {
         wb::Document document;
         Camera camera = testCamera();
@@ -929,6 +994,16 @@ void tapeMeasureLeavesAGuide()
 
     check(document.undo(), "the guide is undoable");
     check(document.guides().empty(), "undo removes the guide");
+
+    // Guides are not mesh edges, but the eraser still removes them.
+    check(document.redo(), "redo brings the guide back");
+    wb::EraserTool eraser(document);
+    eraser.activate();
+    eraser.hover(queryAt(camera, document, wb::Vec3(1.5, 2.0, 0.0)));
+    check(eraser.hoveredGuide() == 0, "the guide under the cursor is picked");
+    check(eraser.click(queryAt(camera, document, wb::Vec3(1.5, 2.0, 0.0))),
+          "clicking erases the guide");
+    check(document.guides().empty(), "the guide is gone");
 }
 
 void textToolPlacesALabel()
@@ -1077,6 +1152,7 @@ int main()
     rectangleWithTypedSize();
     rectangleByClicks();
     inferenceHits();
+    directionInference();
     lineSplitsFace();
     triangleClosesIntoFace();
     pushPullExtrudesFace();

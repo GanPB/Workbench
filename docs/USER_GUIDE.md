@@ -97,8 +97,9 @@ Select faces, edges, or vertices, then press Q or S. Both tools take their targe
 selection; with nothing selected, the first click picks the entity under the cursor, as Move does.
 
 - **Rotate**: click the pivot, then click a point whose direction from the pivot sets the angle.
-  The angle is measured around the vertical axis, with 0 in the +X direction. Typing a number
-  enters degrees directly and previews the turn before Enter commits it.
+  The pivot click also chooses the axis: on an edge, the rotation turns about that edge; on a face,
+  about the face's normal; in empty space, about the vertical axis. Typing a number enters degrees
+  directly and previews the turn before Enter commits it.
 - **Scale**: click the pivot, then a reference point that represents the original size, then a
   point at the new distance. Typing a number enters the scale factor (for example `2`) once the
   pivot is set. Scaling is uniform, so faces stay planar.
@@ -109,8 +110,9 @@ nothing. Each committed rotation or scale is one undo step.
 ### Tape Measure
 
 Click a start point and an end point. The status bar shows the live distance, and the committed
-measurement leaves a guide line between the two points. Guides are reference geometry: they are
-drawn but never join the mesh, so they do not snap, cut, or push/pull. Undo removes a guide.
+measurement leaves a guide line between the two points. Guides read as infinite lines across the
+view but store only the measured segment. They are reference geometry: never part of the mesh, so
+they do not snap, cut, or push/pull. Erase a guide with the Eraser, or undo the measurement.
 
 ### Text
 
@@ -140,6 +142,8 @@ The status bar and the viewport label the active inference:
 | Endpoint | A mesh or loose-line endpoint | Green dot |
 | Midpoint | The centre of an edge or loose line | Blue dot |
 | On Edge | A point along an edge | Red dot |
+| Parallel | The line follows an existing edge's direction | Magenta cross |
+| Perpendicular | The line is at right angles to an existing edge | Magenta cross |
 | On Axis | The cursor is aligned to the active X, Y, or Z axis | Axis-coloured cross |
 | On Face | The cursor is on a face interior | Blue cross |
 | Ground Plane | The fallback XY drawing plane | Neutral cross |
@@ -168,6 +172,10 @@ does not need to hit the exact middle.
 
 The extension is enabled for the Line tool only. Other tools retain ordinary cursor inference so
 they do not unexpectedly magnetize interior points to a boundary.
+
+The Line tool also infers directions parallel and perpendicular to existing edges once it has an
+anchor. Perpendicular is measured in the ground plane. These snaps are magenta and rank below
+endpoint, midpoint, and on-edge snaps, but above the world axes.
 
 ## Measurements and units
 
@@ -198,7 +206,7 @@ readable during close-up work. Typed values and readouts still use whole millime
 - Rectangles, circles, and polygons are currently drawn on the ground plane.
 - Loose lines are inferable and can close into faces, but are not yet part of edge/vertex selection.
 - Face box selection does not yet select edges or vertices.
-- Rotate measures around the vertical axis only; Scale is always uniform.
+- Rotate turns about an edge, a face normal, or the vertical axis; Scale is always uniform.
 - Groups are flat and have no inspector, rename dialog or nesting yet.
 - Grouped geometry is not isolated from its neighbours during push/pull.
 - There is no SketchUp file compatibility, parametric history, materials, or web stack.

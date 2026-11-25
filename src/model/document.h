@@ -85,6 +85,7 @@ public:
     /// Tape Measure: a guide line. Guides are reference geometry only: they are
     /// drawn, but they are not part of the mesh and never snap or cut.
     bool addGuide(const Vec3& a, const Vec3& b);
+    bool eraseGuide(int index);
     const std::vector<Segment>& guides() const { return guides_; }
 
     /// Text: a screen-facing label anchored at a model point.

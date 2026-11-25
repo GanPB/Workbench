@@ -10,9 +10,10 @@ namespace {
 constexpr int kRankEndpoint = 0;
 constexpr int kRankMidpoint = 1;
 constexpr int kRankOnEdge = 2;
-constexpr int kRankAxis = 3;
-constexpr int kRankOnFace = 4;
-constexpr int kRankNone = 5;
+constexpr int kRankDirection = 3;
+constexpr int kRankAxis = 4;
+constexpr int kRankOnFace = 5;
+constexpr int kRankNone = 6;
 constexpr double kOppositeEdgeTolerancePixels = 28.0;
 
 int dominantAxis(const Vec3& normal)
@@ -187,6 +188,8 @@ const char* snapLabel(SnapKind kind)
         case SnapKind::Endpoint: return "Endpoint";
         case SnapKind::Midpoint: return "Midpoint";
         case SnapKind::OnEdge: return "On Edge";
+        case SnapKind::Parallel: return "Parallel";
+        case SnapKind::Perpendicular: return "Perpendicular";
         case SnapKind::Axis: return "On Axis";
         case SnapKind::OnFace: return "On Face";
         case SnapKind::None: break;
@@ -334,6 +337,64 @@ SnapHit infer(const InferQuery& query)
         double distance = 0.0;
         if (oppositeBoundaryHit(*mesh, camera, query, hit, distance))
             consider(hit, kRankOnEdge, distance, kOppositeEdgeTolerancePixels);
+    }
+
+    // Parallel and perpendicular direction inference: a line following the
+    // direction of an existing edge, or at right angles to it. Perpendicular is
+    // taken in the ground plane, which is where the drawing tools work.
+    if (mesh && query.anchor && query.allowDirections) {
+        const Ray ray = camera.rayThrough(query.screen);
+
+        const auto tryDirection = [&](const Vec3& rawDirection, SnapKind kind) {
+            const double length = glm::length(rawDirection);
+            if (length <= kGeometryEpsilon) return;
+            const Vec3 direction = rawDirection / length;
+
+            // Closest point on the direction line through the anchor to the
+            // cursor ray. This is the same line/ray solve as axis lock.
+            const Vec3 w0 = *query.anchor - ray.origin;
+            const double b = glm::dot(direction, ray.dir);
+            const double denom = 1.0 - b * b;
+            if (std::abs(denom) < 1e-9) return;
+
+            const double d = glm::dot(direction, w0);
+            const double e = glm::dot(ray.dir, w0);
+            const double along = (b * e - d) / denom;
+            const Vec3 point = *query.anchor + direction * along;
+
+            glm::dvec2 screen;
+            if (!camera.project(point, screen)) return;
+
+            SnapHit hit;
+            hit.kind = kind;
+            hit.point = point;
+            hit.axis = direction;
+            consider(hit, kRankDirection, glm::distance(screen, query.screen), tolerance);
+        };
+
+        const auto considerEdge = [&](const Vec3& a, const Vec3& b) {
+            const Vec3 direction = b - a;
+            if (glm::length(direction) <= kGeometryEpsilon) return;
+            tryDirection(direction, SnapKind::Parallel);
+
+            // The in-plane perpendicular of the edge's ground-plane direction.
+            const glm::dvec3 horizontal(direction.x, direction.y, 0.0);
+            if (glm::length(horizontal) > kGeometryEpsilon)
+                tryDirection(Vec3(-horizontal.y, horizontal.x, 0.0),
+                             SnapKind::Perpendicular);
+        };
+
+        const std::vector<HalfEdge>& edges = mesh->halfEdges();
+        for (int h = 0; h < static_cast<int>(edges.size()); ++h) {
+            if (edges[h].twin >= 0 && edges[h].twin < h) continue;
+            const int next = edges[h].next;
+            if (next < 0) continue;
+            considerEdge(mesh->vertices()[edges[h].origin].position,
+                         mesh->vertices()[edges[next].origin].position);
+        }
+        if (query.segments) {
+            for (const Segment& segment : *query.segments) considerEdge(segment.a, segment.b);
+        }
     }
 
     // Axis lock from the current anchor, which is what makes a line snap to the
