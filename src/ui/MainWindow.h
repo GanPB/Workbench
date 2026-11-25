@@ -7,6 +7,8 @@
 class Viewport;
 class QAction;
 class QComboBox;
+class QEvent;
+class QFrame;
 class QLabel;
 class QLineEdit;
 
@@ -21,6 +23,9 @@ public:
     explicit MainWindow(QWidget* parent = nullptr);
 
     Viewport* viewport() const { return viewport_; }
+
+protected:
+    bool eventFilter(QObject* watched, QEvent* event) override;
 
 private slots:
     void newDocument();
@@ -42,12 +47,16 @@ private:
     void createActions();
     void createMenus();
     void createToolBar();
+    void layoutToolPalette();
     void createBottomBar();
     void setProjection(bool orthographic);
     void activateTool(ToolKind tool);
     void updateMeasurementPreview();
 
     Viewport* viewport_ = nullptr;
+    /// The floating tool palette, a child of the viewport so it overlays the
+    /// scene instead of taking a column of its own.
+    QFrame* toolPalette_ = nullptr;
     QString currentPath_;
     QLineEdit* measurements_ = nullptr;
     QComboBox* units_ = nullptr;

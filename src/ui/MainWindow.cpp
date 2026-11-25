@@ -5,7 +5,10 @@
 #include <QComboBox>
 #include <QDebug>
 #include <QDialog>
+#include <QEvent>
 #include <QFileDialog>
+#include <QFrame>
+#include <QGraphicsDropShadowEffect>
 #include <QInputDialog>
 #include <QFileInfo>
 #include <QHBoxLayout>
@@ -25,7 +28,7 @@
 #include <QPushButton>
 #include <QStatusBar>
 #include <QTimer>
-#include <QToolBar>
+#include <QToolButton>
 #include <QVariant>
 #include <QVBoxLayout>
 #include <QWidget>
@@ -377,12 +380,40 @@ void MainWindow::createMenus()
 
 void MainWindow::createToolBar()
 {
-    // Tools live on the left edge. Icons only; the tool name is the tooltip.
-    auto* toolBar = new QToolBar(tr("Tools"), this);
-    toolBar->setMovable(false);
-    toolBar->setToolButtonStyle(Qt::ToolButtonIconOnly);
-    toolBar->setIconSize(QSize(24, 24));
-    addToolBar(Qt::LeftToolBarArea, toolBar);
+    // The palette is a floating card over the scene, not a dock column: the
+    // viewport keeps the full window width and the tools hover on top of it.
+    toolPalette_ = new QFrame(viewport_);
+    toolPalette_->setObjectName(QStringLiteral("toolPalette"));
+    toolPalette_->setAttribute(Qt::WA_StyledBackground, true);
+    // The card has rounded corners, so everything outside them has to stay
+    // transparent and let the scene show through.
+    toolPalette_->setAttribute(Qt::WA_TranslucentBackground, true);
+    toolPalette_->setStyleSheet(QStringLiteral(
+        "#toolPalette {"
+        "  background: rgba(250, 251, 253, 238);"
+        "  border: 1px solid rgba(96, 108, 128, 75);"
+        "  border-radius: 15px;"
+        "}"
+        "QToolButton {"
+        "  border: none;"
+        "  border-radius: 9px;"
+        "  background: transparent;"
+        "}"
+        "QToolButton:hover { background: rgba(58, 96, 168, 32); }"
+        "QToolButton:checked { background: rgba(58, 96, 168, 64); }"));
+
+    auto* shadow = new QGraphicsDropShadowEffect(toolPalette_);
+    shadow->setBlurRadius(22);
+    shadow->setOffset(0, 5);
+    shadow->setColor(QColor(28, 38, 58, 80));
+    toolPalette_->setGraphicsEffect(shadow);
+
+    auto* column = new QVBoxLayout(toolPalette_);
+    column->setContentsMargins(7, 9, 7, 9);
+    column->setSpacing(3);
+    // The stretches keep the tools centred if the card ever grows past its
+    // content (a short window, where the height is clamped).
+    column->addStretch(1);
 
     auto* toolGroup = new QActionGroup(this);
     toolGroup->setExclusive(true);
@@ -464,8 +495,51 @@ void MainWindow::createToolBar()
                                    .arg(QString::fromUtf8(entry.name),
                                         QString::fromUtf8(entry.milestone)));
         }
-        toolBar->addAction(action);
+        auto* button = new QToolButton(toolPalette_);
+        button->setDefaultAction(action);
+        button->setToolButtonStyle(Qt::ToolButtonIconOnly);
+        button->setIconSize(QSize(22, 22));
+        button->setFixedSize(34, 34);
+        // Clicking a tool must not move keyboard focus off the viewport, or the
+        // single-key shortcuts and the measurements typing would stop working.
+        button->setFocusPolicy(Qt::NoFocus);
+        button->setCursor(Qt::PointingHandCursor);
+        column->addWidget(button, 0, Qt::AlignHCenter);
     }
+
+    column->addStretch(1);
+
+    // The palette floats over a resizing viewport, so it is repositioned by an
+    // event filter rather than by the window layout.
+    viewport_->installEventFilter(this);
+    layoutToolPalette();
+}
+
+void MainWindow::layoutToolPalette()
+{
+    if (!toolPalette_ || !viewport_ || viewport_->width() <= 0 || viewport_->height() <= 0)
+        return;
+
+    constexpr int kEdge = 22;      // gap from the left edge and the bottom
+    constexpr int kTopGap = 48;    // clear air under the menu bar
+
+    const QSize hint = toolPalette_->sizeHint();
+    const int width = hint.width();
+    const int height = std::min(hint.height(), std::max(viewport_->height() - 2 * kEdge, 80));
+
+    // Vertically centred, but never so high that it crowds the menu bar.
+    int y = (viewport_->height() - height) / 2;
+    y = std::max(y, kTopGap);
+    y = std::min(y, std::max(viewport_->height() - height - kEdge, 0));
+
+    toolPalette_->setGeometry(kEdge, y, width, height);
+    toolPalette_->raise();
+}
+
+bool MainWindow::eventFilter(QObject* watched, QEvent* event)
+{
+    if (watched == viewport_ && event->type() == QEvent::Resize) layoutToolPalette();
+    return QMainWindow::eventFilter(watched, event);
 }
 
 void MainWindow::activateTool(ToolKind tool)

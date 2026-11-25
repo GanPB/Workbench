@@ -2,7 +2,7 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
-Last updated: 2026-11-25 (session 25: left icon tool bar)
+Last updated: 2026-11-25 (session 26: floating tool palette)
 Current milestone: **M1–M6 — done**, every toolbar tool works, plus push/pull-to-here
 Next milestone: arcs/fillets and hole support; scale handles
 
@@ -27,6 +27,32 @@ verification goes through `tests/render_smoke.cpp` rather than running the app.
 `render_smoke` needs a GL context. In session 18 it could create one, and the full suite passed
 6/6. In sessions where the platform plugin has no GL integration the run is 5/6; that is an
 environment failure, not a geometry or rendering assertion failure.
+
+## Session 26 — floating tool palette
+
+The left tool bar is no longer a dock column. It is now a card that floats over the scene: a
+`QFrame` child of `Viewport` with a translucent rounded background, a 1 px border and a drop
+shadow, sized to its content and centred vertically with a 48 px minimum gap under the menu bar
+(`MainWindow::layoutToolPalette`). It sits 22 px from the left edge. Because it is a child of the
+viewport rather than a dock area, the canvas now uses the full window width and the tools hover
+over it, and an event filter repositions the card whenever the viewport resizes.
+
+The tools themselves are `QToolButton`s with `Qt::NoFocus`, so clicking one does not pull keyboard
+focus out of the viewport and the single-key shortcuts plus measurements typing keep working. Each
+button wraps the same `QAction` as before, so shortcuts, the exclusive check group and the disabled
+"planned" entries are unchanged.
+
+### Verification
+
+```
+cmake --build build           -> succeeds without warnings
+ctest --output-on-failure     -> 6/6 passed
+QT_QPA_PLATFORM=offscreen timeout 4 ./workbench -> stays up until killed (exit 124), no warnings
+```
+
+Not seen on a display: the translucent card, its drop shadow and the corner cut-outs over the GL
+scene are unverified visually — there is no X server or Xvfb on this machine. If the corners or the
+shadow composite badly on a real display, the fallback is an opaque card without a graphics effect.
 
 ## Session 25 — left icon tool bar
 
