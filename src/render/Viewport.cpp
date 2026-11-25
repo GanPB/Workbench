@@ -18,10 +18,9 @@ namespace {
 
 constexpr float kInk[] = {0.13f, 0.14f, 0.17f};
 
-// Screen-space marker sizes, in pixels. These stay small on purpose: at
-// millimetre zoom a large ring covers the very point being placed. The snap
-// markers read as dots rather than rings at this size.
-constexpr double kSnapMarkerPixels = 2.5;
+// Screen-space marker sizes, in pixels. Filled markers remain readable at
+// millimetre zoom without turning into large targets.
+constexpr double kSnapMarkerPixels = 4.0;
 constexpr double kAnchorMarkerPixels = 3.5;
 constexpr double kVertexMarkerPixels = 4.0;
 
@@ -79,6 +78,35 @@ void appendCircle(std::vector<float>& data, const wb::Vec3& center, double radiu
         const wb::Vec3 a = center + radius * (std::cos(first) * u + std::sin(first) * v);
         const wb::Vec3 b = center + radius * (std::cos(second) * u + std::sin(second) * v);
         appendLine(data, a, b, color);
+    }
+}
+
+void appendDisc(std::vector<float>& data, const wb::Vec3& center, double radius,
+                const wb::Vec3& normal, const glm::vec3& color)
+{
+    constexpr int kSegments = 24;
+    const wb::Vec3 helper = std::abs(normal.z) < 0.9 ? wb::Vec3(0.0, 0.0, 1.0)
+                                                     : wb::Vec3(0.0, 1.0, 0.0);
+    const wb::Vec3 u = glm::normalize(glm::cross(normal, helper));
+    const wb::Vec3 v = glm::normalize(glm::cross(normal, u));
+
+    const auto appendPoint = [&data, &color](const wb::Vec3& point) {
+        data.push_back(static_cast<float>(point.x));
+        data.push_back(static_cast<float>(point.y));
+        data.push_back(static_cast<float>(point.z));
+        data.push_back(color.r);
+        data.push_back(color.g);
+        data.push_back(color.b);
+    };
+
+    for (int i = 0; i < kSegments; ++i) {
+        const double first = 6.2831853071795864769 * static_cast<double>(i) /
+                             static_cast<double>(kSegments);
+        const double second = 6.2831853071795864769 * static_cast<double>(i + 1) /
+                              static_cast<double>(kSegments);
+        appendPoint(center);
+        appendPoint(center + radius * (std::cos(first) * u + std::sin(first) * v));
+        appendPoint(center + radius * (std::cos(second) * u + std::sin(second) * v));
     }
 }
 
@@ -703,6 +731,7 @@ void Viewport::updateOverlay()
     if (!ready_) return;
 
     std::vector<float> overlay;
+    std::vector<float> overlayFill;
 
     const glm::vec3 selectedColor(0.18f, 0.34f, 0.78f);
     const glm::vec3 hoveredColor(0.02f, 0.62f, 0.72f);
@@ -725,6 +754,12 @@ void Viewport::updateOverlay()
         if (destination < 0) return;
         appendLine(overlay, mesh.vertices()[edge.origin].position,
                    mesh.vertices()[destination].position, color);
+    };
+    const auto appendPointMarker = [&overlay, &overlayFill](const wb::Vec3& point, double size,
+                                                             const wb::Vec3& normal,
+                                                             const glm::vec3& color) {
+        appendDisc(overlayFill, point, size, normal, color);
+        appendCircle(overlay, point, size, normal, color);
     };
 
     const wb::SelectTool& selection = selectTool_;
@@ -786,27 +821,27 @@ void Viewport::updateOverlay()
         const double pointSize = kAnchorMarkerPixels * camera_.worldPerPixel();
         const glm::vec3 pointColor(0.06f, 0.62f, 0.24f);
         if (tool_ == ToolKind::Line && lineTool_.hasAnchor())
-            appendCircle(overlay, lineTool_.anchor(), pointSize, viewNormal, pointColor);
+            appendPointMarker(lineTool_.anchor(), pointSize, viewNormal, pointColor);
         if (tool_ == ToolKind::Rectangle && rectangleTool_.hasCorner())
-            appendCircle(overlay, rectangleTool_.corner(), pointSize, viewNormal, pointColor);
+            appendPointMarker(rectangleTool_.corner(), pointSize, viewNormal, pointColor);
         if ((tool_ == ToolKind::Circle && circleTool_.hasCentre()) ||
             (tool_ == ToolKind::Polygon && polygonTool_.hasCentre())) {
             const wb::Vec3 centre = tool_ == ToolKind::Circle ? circleTool_.centre()
                                                                : polygonTool_.centre();
-            appendCircle(overlay, centre, pointSize, viewNormal, pointColor);
+            appendPointMarker(centre, pointSize, viewNormal, pointColor);
         }
         if ((tool_ == ToolKind::Rotate && rotateTool_.hasPivot()) ||
             (tool_ == ToolKind::Scale && scaleTool_.hasPivot())) {
             const wb::Vec3 pivot = tool_ == ToolKind::Rotate ? rotateTool_.pivot()
                                                              : scaleTool_.pivot();
-            appendCircle(overlay, pivot, pointSize, viewNormal, pointColor);
+            appendPointMarker(pivot, pointSize, viewNormal, pointColor);
             // A short vertical staff makes a pivot off the ground readable.
             appendLine(overlay, pivot, pivot + viewNormal * (pointSize * 6.0), pointColor);
         }
         if (tool_ == ToolKind::TapeMeasure && tapeTool_.hasStart())
-            appendCircle(overlay, tapeTool_.start(), pointSize, viewNormal, pointColor);
+            appendPointMarker(tapeTool_.start(), pointSize, viewNormal, pointColor);
         if (tool_ == ToolKind::Text && textTool_.hasAnchor())
-            appendCircle(overlay, textTool_.anchor(), pointSize, viewNormal, pointColor);
+            appendPointMarker(textTool_.anchor(), pointSize, viewNormal, pointColor);
 
         const wb::SnapHit& snap = activeSnap();
         const std::vector<wb::Vec3>& preview = activePreview();
@@ -818,17 +853,20 @@ void Viewport::updateOverlay()
             appendLine(overlay, preview[i], preview[i + 1], color);
 
         if (snap.valid) {
-            // Edge-related snaps use a camera-facing circle: green endpoints,
-            // blue midpoints, and red points elsewhere along an edge. Axis and
-            // face inference keeps the cross because it communicates a line or
-            // plane rather than a point on an edge.
+            // Edge-related snaps use a filled camera-facing circle: green
+            // endpoints, blue midpoints, and red points elsewhere along an
+            // edge. The marker stays exactly on the represented point so the
+            // cursor and the inference location remain aligned.
             const double size = kSnapMarkerPixels * camera_.worldPerPixel();
             const glm::vec3 marker = snapColor(snap.kind, snap.axis);
             const wb::Vec3 point = snap.point;
-            if (snap.kind == wb::SnapKind::Endpoint || snap.kind == wb::SnapKind::Midpoint ||
-                snap.kind == wb::SnapKind::OnEdge) {
+            const bool pointSnap =
+                snap.kind == wb::SnapKind::Endpoint || snap.kind == wb::SnapKind::Midpoint ||
+                snap.kind == wb::SnapKind::OnEdge || snap.kind == wb::SnapKind::OnGuide ||
+                (snap.kind == wb::SnapKind::Parallel && snap.edge >= 0);
+            if (pointSnap) {
                 const wb::Vec3 normal = glm::normalize(camera_.eye() - camera_.target());
-                appendCircle(overlay, point, size, normal, marker);
+                appendPointMarker(point, size, normal, marker);
             } else {
                 appendLine(overlay, point - wb::Vec3(size, 0.0, 0.0),
                            point + wb::Vec3(size, 0.0, 0.0), marker);
@@ -856,6 +894,7 @@ void Viewport::updateOverlay()
 
     const bool borrowed = QOpenGLContext::currentContext() != context();
     if (borrowed) makeCurrent();
+    meshRenderer_.setOverlayFill(this, overlayFill);
     meshRenderer_.setOverlay(this, overlay);
     if (borrowed) doneCurrent();
 }

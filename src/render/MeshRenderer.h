@@ -31,6 +31,8 @@ public:
     /// Screen-space decoration: tool previews and snap markers. Drawn without
     /// depth testing so the rubber band never hides behind the model.
     void setOverlay(QOpenGLFunctions_3_3_Core* gl, const std::vector<float>& interleaved);
+    void setOverlayFill(QOpenGLFunctions_3_3_Core* gl,
+                        const std::vector<float>& interleaved);
     void drawOverlay(QOpenGLFunctions_3_3_Core* gl, const glm::mat4& viewProjection);
 
     void destroy(QOpenGLFunctions_3_3_Core* gl);
@@ -53,6 +55,10 @@ private:
     unsigned int overlayVao_ = 0;
     unsigned int overlayVbo_ = 0;
     int overlayVertexCount_ = 0;
+
+    unsigned int overlayFillVao_ = 0;
+    unsigned int overlayFillVbo_ = 0;
+    int overlayFillVertexCount_ = 0;
 
     bool xray_ = false;
 };

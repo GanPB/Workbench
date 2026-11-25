@@ -154,6 +154,17 @@ bool MeshRenderer::initialize(QOpenGLFunctions_3_3_Core* gl)
                               reinterpret_cast<const void*>(3 * sizeof(float)));
     gl->glBindVertexArray(0);
 
+    gl->glGenVertexArrays(1, &overlayFillVao_);
+    gl->glGenBuffers(1, &overlayFillVbo_);
+    gl->glBindVertexArray(overlayFillVao_);
+    gl->glBindBuffer(GL_ARRAY_BUFFER, overlayFillVbo_);
+    gl->glEnableVertexAttribArray(0);
+    gl->glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 6 * sizeof(float), nullptr);
+    gl->glEnableVertexAttribArray(1);
+    gl->glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, 6 * sizeof(float),
+                              reinterpret_cast<const void*>(3 * sizeof(float)));
+    gl->glBindVertexArray(0);
+
     gl->glBindBuffer(GL_ARRAY_BUFFER, 0);
     return true;
 }
@@ -283,10 +294,21 @@ void MeshRenderer::setOverlay(QOpenGLFunctions_3_3_Core* gl, const std::vector<f
     gl->glBindBuffer(GL_ARRAY_BUFFER, 0);
 }
 
+void MeshRenderer::setOverlayFill(QOpenGLFunctions_3_3_Core* gl,
+                                  const std::vector<float>& interleaved)
+{
+    overlayFillVertexCount_ = static_cast<int>(interleaved.size() / 6);
+    gl->glBindBuffer(GL_ARRAY_BUFFER, overlayFillVbo_);
+    gl->glBufferData(GL_ARRAY_BUFFER,
+                     static_cast<GLsizeiptr>(interleaved.size() * sizeof(float)),
+                     interleaved.empty() ? nullptr : interleaved.data(), GL_DYNAMIC_DRAW);
+    gl->glBindBuffer(GL_ARRAY_BUFFER, 0);
+}
+
 void MeshRenderer::drawOverlay(QOpenGLFunctions_3_3_Core* gl,
                               const glm::mat4& viewProjection)
 {
-    if (overlayVertexCount_ == 0) return;
+    if (overlayVertexCount_ == 0 && overlayFillVertexCount_ == 0) return;
 
     gl->glDisable(GL_DEPTH_TEST);
     gl->glDepthMask(GL_FALSE);
@@ -296,8 +318,14 @@ void MeshRenderer::drawOverlay(QOpenGLFunctions_3_3_Core* gl,
     overlayProgram_.bind();
     gl->glUniformMatrix4fv(overlayProgram_.uniformLocation("uViewProj"), 1, GL_FALSE,
                            glm::value_ptr(viewProjection));
-    gl->glBindVertexArray(overlayVao_);
-    gl->glDrawArrays(GL_LINES, 0, overlayVertexCount_);
+    if (overlayFillVertexCount_ > 0) {
+        gl->glBindVertexArray(overlayFillVao_);
+        gl->glDrawArrays(GL_TRIANGLES, 0, overlayFillVertexCount_);
+    }
+    if (overlayVertexCount_ > 0) {
+        gl->glBindVertexArray(overlayVao_);
+        gl->glDrawArrays(GL_LINES, 0, overlayVertexCount_);
+    }
     gl->glBindVertexArray(0);
     overlayProgram_.release();
 
@@ -313,9 +341,13 @@ void MeshRenderer::destroy(QOpenGLFunctions_3_3_Core* gl)
     if (edgeVao_ != 0) gl->glDeleteVertexArrays(1, &edgeVao_);
     if (overlayVbo_ != 0) gl->glDeleteBuffers(1, &overlayVbo_);
     if (overlayVao_ != 0) gl->glDeleteVertexArrays(1, &overlayVao_);
+    if (overlayFillVbo_ != 0) gl->glDeleteBuffers(1, &overlayFillVbo_);
+    if (overlayFillVao_ != 0) gl->glDeleteVertexArrays(1, &overlayFillVao_);
     solidVbo_ = solidVao_ = edgeVbo_ = edgeVao_ = 0;
     overlayVbo_ = overlayVao_ = 0;
+    overlayFillVbo_ = overlayFillVao_ = 0;
     solidVertexCount_ = 0;
     edgeVertexCount_ = 0;
     overlayVertexCount_ = 0;
+    overlayFillVertexCount_ = 0;
 }

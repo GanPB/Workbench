@@ -183,11 +183,29 @@ Ray Camera::rayThrough(const glm::dvec2& cursorPixels) const
 
 bool Camera::project(const glm::dvec3& world, glm::dvec2& screenPixels) const
 {
-    const glm::vec4 clip = viewProjection() * glm::vec4(world, 1.0);
-    if (!(clip.w > 1e-9)) return false;
+    // Keep picking and inference in double precision. The render matrices are
+    // intentionally float-sized for OpenGL, but using that same path here
+    // makes a 1 mm move disappear when the model or camera is far from the
+    // origin.
+    const glm::dvec3 fromEye = world - eye();
+    const double depth = glm::dot(fromEye, forward());
+    if (!(depth > 1e-12)) return false;
 
-    const double ndcX = clip.x / clip.w;
-    const double ndcY = clip.y / clip.w;
+    double ndcX = 0.0;
+    double ndcY = 0.0;
+    if (ortho_) {
+        const glm::dvec3 fromTarget = world - target_;
+        const double halfH = orthoHeight_ * 0.5;
+        const double halfW = halfH * aspect();
+        if (!(halfW > 0.0) || !(halfH > 0.0)) return false;
+        ndcX = glm::dot(fromTarget, right()) / halfW;
+        ndcY = glm::dot(fromTarget, up()) / halfH;
+    } else {
+        const double tangent = std::tan(fovY_ * 0.5);
+        if (!(tangent > 0.0)) return false;
+        ndcX = glm::dot(fromEye, right()) / (depth * tangent * aspect());
+        ndcY = glm::dot(fromEye, up()) / (depth * tangent);
+    }
     screenPixels.x = (ndcX * 0.5 + 0.5) * static_cast<double>(width_);
     screenPixels.y = (1.0 - (ndcY * 0.5 + 0.5)) * static_cast<double>(height_);
     return true;

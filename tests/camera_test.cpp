@@ -251,6 +251,32 @@ void testProjectionSwitchKeepsTheCentre()
           "switching projection keeps the view centred on the target");
 }
 
+void testFinePerspectiveProjectionKeepsMillimetresDistinct()
+{
+    Camera camera;
+    camera.setViewport(kWidth, kHeight);
+    camera.setTarget({1000000.0, -1000000.0, 1000000.0});
+    camera.setDistance(0.01);
+
+    const glm::dvec3 forward = glm::normalize(camera.target() - camera.eye());
+    const glm::dvec3 right = glm::normalize(glm::cross(forward, glm::dvec3(0.0, 0.0, 1.0)));
+    const glm::dvec3 a = camera.target() + right * 0.001;
+    const glm::dvec3 b = camera.target() + right * 0.002;
+    const glm::dvec3 c = camera.target() + right * 0.003;
+    glm::dvec2 screenA;
+    glm::dvec2 screenB;
+    glm::dvec2 screenC;
+
+    check(camera.project(a, screenA) && camera.project(b, screenB) && camera.project(c, screenC),
+          "fine-scale perspective points project in front of the camera");
+    const double first = screenB.x - screenA.x;
+    const double second = screenC.x - screenB.x;
+    check(first > 0.0 && second > 0.0,
+          "one-millimetre perspective moves remain visible at large coordinates");
+    check(std::abs(first - second) < 1e-6,
+          "equal millimetre moves keep equal perspective spacing");
+}
+
 void testFocusKeepsTheViewDirection()
 {
     Camera camera;
@@ -306,6 +332,7 @@ int main()
     testZoomPivotsOnTheSurfaceUnderTheCursor();
     testZoomRepeatsAndRespectsLimits();
     testProjectionSwitchKeepsTheCentre();
+    testFinePerspectiveProjectionKeepsMillimetresDistinct();
     testFocusKeepsTheViewDirection();
     testFrameFitsTheRadius();
 

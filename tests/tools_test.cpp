@@ -162,6 +162,8 @@ void inferenceHits()
         wb::infer(queryAt(camera, document, wb::Vec3(0.0, 1.0, 0.0), 1.5));
     check(onEdge.kind == wb::SnapKind::OnEdge, "a point along an edge snaps on edge, got " +
                                                    std::string(wb::snapLabel(onEdge.kind)));
+    check(glm::distance(onEdge.point, wb::Vec3(0.0, 1.0, 0.0)) < 1e-9,
+          "perspective edge snapping keeps the point under the cursor");
 
     // Starting away from the midpoint, the cursor can approach the opposite
     // boundary from inside the face and still land on that boundary.
@@ -175,6 +177,17 @@ void inferenceHits()
               std::string(wb::snapLabel(opposite.kind)));
     check(glm::distance(opposite.point, wb::Vec3(4.0, 1.0, 0.0)) < 1e-6,
           "the opposite-edge inference lands at the boundary");
+
+    // When the cursor is actually over the parallel edge, the straight-across
+    // point must win over the generic nearest point on that edge.
+    wb::InferQuery aligned = queryAt(camera, document, wb::Vec3(4.0, 1.02, 0.0));
+    aligned.anchor = &edgeAnchor;
+    aligned.allowOppositeEdge = true;
+    const wb::SnapHit straight = wb::infer(aligned);
+    check(straight.kind == wb::SnapKind::Parallel,
+          "a near-opposite-edge hover reports the straight inference");
+    check(glm::distance(straight.point, wb::Vec3(4.0, 1.0, 0.0)) < 1e-6,
+          "the straight inference lands at the aligned boundary point");
 
     // Along the X axis from the corner, with no geometry out there: axis lock.
     wb::InferQuery axisQuery = queryAt(camera, document, wb::Vec3(6.0, 0.0, 0.0));

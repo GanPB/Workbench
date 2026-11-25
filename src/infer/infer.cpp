@@ -65,6 +65,23 @@ double cross2(const glm::dvec2& a, const glm::dvec2& b)
     return a.x * b.y - a.y * b.x;
 }
 
+/// Convert a parameter along the projected edge back to the corresponding
+/// parameter along the 3D edge. Perspective projection does not preserve the
+/// interpolation fraction when the endpoints have different depths.
+double worldEdgeParameter(const Camera& camera, const Vec3& a, const Vec3& b,
+                          double screenParameter)
+{
+    if (camera.orthographic()) return screenParameter;
+
+    const glm::dvec3 forward = glm::normalize(camera.target() - camera.eye());
+    const double depthA = glm::dot(a - camera.eye(), forward);
+    const double depthB = glm::dot(b - camera.eye(), forward);
+    const double denominator = depthB + screenParameter * (depthA - depthB);
+    if (std::abs(denominator) <= 1e-12) return screenParameter;
+
+    return std::clamp(screenParameter * depthA / denominator, 0.0, 1.0);
+}
+
 /// If the anchor is on a face boundary and the cursor is approaching the
 /// opposite boundary, return the boundary hit even when the cursor is still a
 /// few pixels inside the face. This makes an off-centre cross-face line as easy
@@ -92,6 +109,97 @@ bool oppositeBoundaryHit(const Mesh& mesh, const Camera& camera, const InferQuer
         }
         if (!anchorOnBoundary) continue;
 
+        // Keep the face's half-edges handy for the straight-across guide below
+        // and for the ordinary ray-to-boundary fallback that follows.
+        std::vector<int> faceEdges;
+        const int faceStart = mesh.faces()[face].halfEdge;
+        int faceHalfEdge = faceStart;
+        for (std::size_t guard = 0; guard <= mesh.halfEdges().size(); ++guard) {
+            if (faceHalfEdge < 0 || faceHalfEdge >= static_cast<int>(mesh.halfEdges().size()))
+                break;
+            faceEdges.push_back(faceHalfEdge);
+            const int next = mesh.halfEdges()[faceHalfEdge].next;
+            if (next < 0 || next == faceStart) break;
+            faceHalfEdge = next;
+        }
+
+        // When the cursor is close to the point where a perpendicular from the
+        // anchor's edge meets the opposite boundary, prefer that exact point.
+        // A generic on-edge snap otherwise wins first and produces a line that
+        // is visibly skewed even though the cursor is asking for a straight
+        // cross-face segment.
+        double straightDistance = std::numeric_limits<double>::max();
+        int straightEdge = -1;
+        Vec3 straightPoint{0.0};
+        const int projectionAxis = dominantAxis(mesh.faceNormal(face));
+        const glm::dvec2 anchor2 = dropAxis(*query.anchor, projectionAxis);
+        for (int sourceHalfEdge : faceEdges) {
+            const HalfEdge& source = mesh.halfEdges()[sourceHalfEdge];
+            if (source.next < 0) continue;
+            const int sourceDestination = mesh.halfEdges()[source.next].origin;
+            if (source.origin < 0 || sourceDestination < 0) continue;
+
+            const Vec3 sourceA3 = mesh.vertices()[source.origin].position;
+            const Vec3 sourceB3 = mesh.vertices()[sourceDestination].position;
+            if (distanceToSegment(sourceA3, sourceB3, *query.anchor) > kWeldTolerance)
+                continue;
+
+            const glm::dvec2 sourceVector = dropAxis(sourceB3, projectionAxis) -
+                                            dropAxis(sourceA3, projectionAxis);
+            if (glm::dot(sourceVector, sourceVector) <= kGeometryEpsilon) continue;
+            const glm::dvec2 perpendicular =
+                glm::normalize(glm::dvec2(-sourceVector.y, sourceVector.x));
+
+            for (const double sign : {-1.0, 1.0}) {
+                const glm::dvec2 direction = perpendicular * sign;
+                for (int targetHalfEdge : faceEdges) {
+                    if (targetHalfEdge == sourceHalfEdge) continue;
+                    const HalfEdge& target = mesh.halfEdges()[targetHalfEdge];
+                    if (target.next < 0) continue;
+                    const int targetDestination = mesh.halfEdges()[target.next].origin;
+                    if (target.origin < 0 || targetDestination < 0) continue;
+
+                    const Vec3 targetA3 = mesh.vertices()[target.origin].position;
+                    const Vec3 targetB3 = mesh.vertices()[targetDestination].position;
+                    const glm::dvec2 targetA = dropAxis(targetA3, projectionAxis);
+                    const glm::dvec2 targetVector = dropAxis(targetB3, projectionAxis) - targetA;
+                    const double denominator = cross2(direction, targetVector);
+                    if (std::abs(denominator) <= 1e-12) continue;
+
+                    const glm::dvec2 offset = targetA - anchor2;
+                    const double along = cross2(offset, targetVector) / denominator;
+                    const double edgeParameter = cross2(offset, direction) / denominator;
+                    if (along <= 1e-7 || edgeParameter < -1e-7 || edgeParameter > 1.0 + 1e-7)
+                        continue;
+
+                    const Vec3 candidate =
+                        targetA3 + (targetB3 - targetA3) * edgeParameter;
+                    glm::dvec2 candidateScreen;
+                    if (!camera.project(candidate, candidateScreen)) continue;
+                    const double candidateDistance =
+                        glm::distance(candidateScreen, query.screen);
+                    if (candidateDistance > query.tolerancePixels * 1.5 ||
+                        candidateDistance >= straightDistance)
+                        continue;
+
+                    straightDistance = candidateDistance;
+                    straightEdge = targetHalfEdge;
+                    straightPoint = candidate;
+                }
+            }
+        }
+
+        if (straightEdge >= 0) {
+            result = SnapHit{};
+            result.valid = true;
+            result.kind = SnapKind::Parallel;
+            result.point = straightPoint;
+            result.edge = straightEdge;
+            result.axis = glm::normalize(straightPoint - *query.anchor);
+            distance = straightDistance;
+            return true;
+        }
+
         const Vec3 origin = mesh.vertices()[loop.front()].position;
         const double denom = glm::dot(ray.dir, normal);
         if (std::abs(denom) < 1e-12) continue;
@@ -99,8 +207,6 @@ bool oppositeBoundaryHit(const Mesh& mesh, const Camera& camera, const InferQuer
         if (!(tPlane > 0.0)) continue;
 
         const Vec3 cursorPoint = ray.origin + ray.dir * tPlane;
-        const int projectionAxis = dominantAxis(normal);
-        const glm::dvec2 anchor2 = dropAxis(*query.anchor, projectionAxis);
         const glm::dvec2 cursor2 = dropAxis(cursorPoint, projectionAxis);
         glm::dvec2 direction = cursor2 - anchor2;
         if (glm::dot(direction, direction) <= kGeometryEpsilon) continue;
@@ -134,9 +240,7 @@ bool oppositeBoundaryHit(const Mesh& mesh, const Camera& camera, const InferQuer
         int hitHalfEdge = -1;
         Vec3 hitPoint{0.0};
 
-        const int start = mesh.faces()[face].halfEdge;
-        int halfEdge = start;
-        for (std::size_t guard = 0; guard <= mesh.halfEdges().size(); ++guard) {
+        for (int halfEdge : faceEdges) {
             const HalfEdge& edge = mesh.halfEdges()[halfEdge];
             if (edge.next < 0) break;
             const int destination = mesh.halfEdges()[edge.next].origin;
@@ -159,8 +263,6 @@ bool oppositeBoundaryHit(const Mesh& mesh, const Camera& camera, const InferQuer
                 }
             }
 
-            halfEdge = edge.next;
-            if (halfEdge == start) break;
         }
 
         if (hitHalfEdge < 0) continue;
@@ -275,7 +377,8 @@ SnapHit infer(const InferQuery& query)
 
             SnapHit onEdge;
             onEdge.kind = SnapKind::OnEdge;
-            onEdge.point = a + (b - a) * t;
+            const double worldT = worldEdgeParameter(camera, a, b, t);
+            onEdge.point = a + (b - a) * worldT;
             onEdge.edge = h;
             consider(onEdge, kRankOnEdge, distance, tolerance);
         }
@@ -325,7 +428,8 @@ SnapHit infer(const InferQuery& query)
 
             SnapHit onEdge;
             onEdge.kind = SnapKind::OnEdge;
-            onEdge.point = segment.a + (segment.b - segment.a) * t;
+            const double worldT = worldEdgeParameter(camera, segment.a, segment.b, t);
+            onEdge.point = segment.a + (segment.b - segment.a) * worldT;
             onEdge.segment = index;
             consider(onEdge, kRankOnEdge, distance, tolerance);
         }
@@ -368,13 +472,23 @@ SnapHit infer(const InferQuery& query)
         }
     }
 
-    // A boundary-to-boundary line can end slightly inside the target edge. The
-    // direct edge snap above still wins when the cursor is actually on it.
-    if (mesh && query.anchor && query.allowOppositeEdge && bestRank > kRankOnEdge) {
+    // A boundary-to-boundary line can end slightly inside the target edge. A
+    // straight-across candidate is allowed to replace a generic on-edge hit;
+    // that is what keeps a line between parallel rectangle edges straight.
+    if (mesh && query.anchor && query.allowOppositeEdge) {
         SnapHit hit;
         double distance = 0.0;
-        if (oppositeBoundaryHit(*mesh, camera, query, hit, distance))
-            consider(hit, kRankOnEdge, distance, kOppositeEdgeTolerancePixels);
+        const bool found = oppositeBoundaryHit(*mesh, camera, query, hit, distance);
+        if (found) {
+            if (hit.kind == SnapKind::Parallel && bestRank >= kRankOnEdge) {
+                bestRank = kRankOnEdge;
+                bestDistance = distance;
+                hit.pixelDistance = distance;
+                result = hit;
+            } else if (bestRank > kRankOnEdge) {
+                consider(hit, kRankOnEdge, distance, kOppositeEdgeTolerancePixels);
+            }
+        }
     }
 
     // Parallel and perpendicular direction inference: a line following the

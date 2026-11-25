@@ -2,9 +2,28 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
-Last updated: 2026-11-25 (session 34: prevent overlapping split-side pushes)
+Last updated: 2026-11-25 (session 35: improve snap markers and fine inference)
 Current milestone: **M1–M6 — done**, every toolbar tool works, plus push/pull-to-here
 Next milestone: arcs/fillets and hole support; scale handles
+
+## Session 35 — clearer point snaps and millimetre-scale inference
+
+Snap point markers are now filled discs with an outline instead of thin rings. They remain centered
+on the exact endpoint, midpoint, or edge point they represent, and anchor markers use the same
+filled treatment. The renderer has a separate triangle overlay pass for these discs.
+
+Line inference now detects the perpendicular from a boundary anchor to a nearby parallel boundary.
+It reports a `Parallel` snap, prefers the aligned boundary point over a generic nearest on-edge
+point, and displays it as a point marker. This keeps rectangle edge-to-edge lines straight while
+still allowing ordinary cross-face endpoint inference farther from the alignment.
+
+Camera picking projection now stays in double precision instead of reusing the float OpenGL matrix.
+That preserves small perspective movements at large coordinates and fixes the observed 1 mm cursor
+jumps. Edge inference now converts the nearest screen-space edge parameter back to the correct
+perspective 3D parameter, keeping the rendered snap point under the cursor while traversing edges.
+`camera_test` covers fine perspective spacing, and `tools_test` covers both perspective edge
+alignment and the aligned opposite edge. Build, camera and tools tests pass; the full suite remains
+5/6 here because `render_smoke` cannot create a GL context without a display server.
 
 ---
 
