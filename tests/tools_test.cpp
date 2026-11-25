@@ -1268,6 +1268,82 @@ void lineSplitsTheTopOfABox()
     checkValid(document, "after splitting the top of a box");
 }
 
+void pushPullOnHalfADividedTop()
+{
+    wb::Document document;
+    Camera camera = testCamera();
+    document.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(2.0, 0.0, 0.0),
+                      wb::Vec3(2.0, 2.0, 0.0), wb::Vec3(0.0, 2.0, 0.0)});
+    document.extrudeFace(0, 1.0);
+    document.addEdge(wb::Vec3(1.0, 0.0, 1.0), wb::Vec3(1.0, 2.0, 1.0));
+    check(document.mesh().faceCount() == 7, "the top is divided first");
+
+    int half = -1;
+    for (int face = 0; face < document.mesh().faceCount(); ++face) {
+        if (document.mesh().faceNormal(face).z > 0.99 &&
+            document.mesh().faceCenter(face).x < 0.99)
+            half = face;
+    }
+    check(half >= 0, "one half of the top is found");
+    if (half < 0) return;
+
+    wb::PushPullTool tool(document);
+    tool.activate();
+    const wb::Vec3 centre = document.mesh().faceCenter(half);
+    check(!tool.click(queryAt(camera, document, centre)), "the first click selects the half");
+    check(tool.hasFace(), "the half is the pull target");
+
+    // The neighbouring half cannot follow without being bent, so a new volume is
+    // stood on the face instead of tilting it into a ramp.
+    check(tool.applyDistance(0.5), "the half extrudes into a new volume");
+    check(document.mesh().faceCount() == 12, "four walls and a cap were added, got " +
+                                                std::to_string(document.mesh().faceCount()));
+
+    int flatTop = 0;
+    double highest = 0.0;
+    for (int face = 0; face < document.mesh().faceCount(); ++face) {
+        const wb::Vec3 normal = document.mesh().faceNormal(face);
+        const double z = document.mesh().faceCenter(face).z;
+        highest = std::max(highest, z);
+        if (normal.z > 0.99 && near(z, 1.0, 1e-9)) ++flatTop;
+    }
+    check(flatTop == 2, "both halves are still flat at the old height");
+    check(near(highest, 1.5, 1e-9), "the new cap sits half a metre higher");
+    checkValid(document, "after a push on half a divided top");
+
+    check(document.undo(), "the push is one undo step");
+    check(document.mesh().faceCount() == 7, "undo removes the new volume");
+}
+
+void ctrlPushBuildsANewVolume()
+{
+    wb::Document document;
+    Camera camera = testCamera();
+    document.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(2.0, 0.0, 0.0),
+                      wb::Vec3(2.0, 2.0, 0.0), wb::Vec3(0.0, 2.0, 0.0)});
+    const int top = document.extrudeFace(0, 1.0);
+    check(top >= 0 && document.mesh().faceCount() == 6, "the box is built");
+
+    // Ctrl asks for a new volume even where the walls could have followed.
+    wb::PushPullTool tool(document);
+    tool.activate();
+    tool.setCreateNew(true);
+    const wb::Vec3 centre = document.mesh().faceCenter(top);
+    check(!tool.click(queryAt(camera, document, centre)), "the top is selected");
+    check(tool.applyDistance(1.0), "the top extrudes as a new volume");
+    check(document.mesh().faceCount() == 11, "four walls and a cap were added, got " +
+                                                std::to_string(document.mesh().faceCount()));
+    checkValid(document, "after a Ctrl push");
+
+    // Without Ctrl the same push still stretches the walls instead.
+    wb::Document plain;
+    plain.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(2.0, 0.0, 0.0),
+                   wb::Vec3(2.0, 2.0, 0.0), wb::Vec3(0.0, 2.0, 0.0)});
+    const int top2 = plain.extrudeFace(0, 1.0);
+    check(plain.extrudeFace(top2, 1.0) >= 0, "a plain push still works");
+    check(plain.mesh().faceCount() == 6, "and it only stretches the walls");
+}
+
 void lineAlongAnEdgeChangesNothing()
 {
     wb::Document document;
@@ -1575,6 +1651,8 @@ int main()
     circleSideCountCanBeSet();
     lineAlongAnEdgeChangesNothing();
     lineSplitsTheTopOfABox();
+    pushPullOnHalfADividedTop();
+    ctrlPushBuildsANewVolume();
     eraserErasesMeshEdges();
     eraserRemovesTextLabels();
     guidesSnapPoints();

@@ -68,6 +68,13 @@ Most tools use the same interaction pattern: click points, watch the preview, ty
 if needed, then click or press Enter to commit. Tool shortcuts are scoped to the viewport, so
 letters typed into the Measurements box do not change tools.
 
+Pushing a face whose neighbours can follow — the top of a box, where the walls simply get taller —
+moves the face and stretches them. When a neighbour cannot follow without being bent, for example
+one half of a top that has been divided by a line, the push stands a **new volume** on the face
+instead: four side walls and a cap, leaving the existing geometry flat and untouched. Hold **Ctrl**
+to ask for that new volume even when the neighbours could have followed. Pushing a face through the
+far side of a solid is still refused.
+
 While a push/pull is in progress, pointing at another face snaps the distance to that face's plane
 ("push/pull to here"). The target face is tinted while it is the snap. Moving back off the face, or
 typing a distance, restores the free cursor measurement. A solid cannot be collapsed onto its own

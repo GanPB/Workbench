@@ -2,7 +2,7 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
-Last updated: 2026-11-25 (session 30: fix for splitting a shared edge)
+Last updated: 2026-11-25 (session 31: push/pull on part of a divided face)
 Current milestone: **M1–M6 — done**, every toolbar tool works, plus push/pull-to-here
 Next milestone: arcs/fillets and hole support; scale handles
 
@@ -27,6 +27,40 @@ verification goes through `tests/render_smoke.cpp` rather than running the app.
 `render_smoke` needs a GL context. In session 18 it could create one, and the full suite passed
 6/6. In sessions where the platform plugin has no GL integration the run is 5/6; that is an
 environment failure, not a geometry or rendering assertion failure.
+
+## Session 31 — push/pull on part of a divided face
+
+Reported: after splitting a box top, push/pull should extrude one half into another square (Ctrl for
+"create a new square from this face"); instead nothing useful happened.
+
+With the split fixed, the half did move — but by dragging the *other* half with it into a ramp,
+because a tilted quad is still planar and the planarity guard accepted it. That is not what the user
+asked for.
+
+Rule now in `Mesh::extrudeFace`: for a stitched face, `neighbourEffect` compares each partly moved
+neighbour's normal before and after the push. A neighbour that only stretches (a wall getting
+taller) keeps its plane and the face moves as before; a neighbour that would tilt (the other half of
+a divided top) means the push becomes new geometry; a neighbour that would turn over means the push
+is trying to pass through the solid and stays refused.
+
+`Mesh::extrudeFaceDetached` builds four walls and a cap on fresh vertices that sit exactly on the
+face's boundary, so the source face and everything around it are untouched and the new volume has
+its own edges (sharing them would put a third face on each edge of the surface). The existing face
+closes the new volume's floor. `PushPullTool::setCreateNew` (wired to Ctrl in `Viewport`'s mouse
+handlers) forces this path even when the neighbours could have followed, and the prompt names the
+mode.
+
+Measured on a 2x2x1 box whose top is split in half, pushing one half by 0.5: 7 faces become 12 (four
+walls plus a cap), the other half is still flat at z = 1, the new cap sits at z = 1.5, and `validate`
+is clean. A second push on the cap stretches the new walls (12 faces), and each push is one undo
+step. Ctrl on an unsplit top gives 11 faces (walls + cap over the old top).
+
+### Limits
+
+The new volume's floor is the face it was built on, so the shell itself is open at the bottom —
+SketchUp would share the face as a proper solid boundary. Pushing the cap back down through the
+floor is refused (the walls would flip), and the ramps SketchUp avoids by splitting the neighbouring
+faces are still not split: the push simply does not touch them.
 
 ## Session 30 — splitting a face along a shared edge (reported bug)
 

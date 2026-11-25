@@ -1148,6 +1148,8 @@ void Viewport::mousePressEvent(QMouseEvent* event)
 
     if (event->button() == Qt::LeftButton && tool_ != ToolKind::None) {
         const wb::InferQuery query = inferQueryAt(event->position());
+        if (tool_ == ToolKind::PushPull)
+            pushPullTool_.setCreateNew(event->modifiers().testFlag(Qt::ControlModifier));
         bool changed = false;
         switch (tool_) {
             case ToolKind::Select: break;  // handled on release, to allow a box drag
@@ -1222,6 +1224,11 @@ void Viewport::mouseMoveEvent(QMouseEvent* event)
         event->accept();
         return;
     }
+
+    // Ctrl turns push/pull into "stand a new volume on this face"; the tool
+    // has no Qt, so the modifier state is handed over here.
+    if (tool_ == ToolKind::PushPull)
+        pushPullTool_.setCreateNew(event->modifiers().testFlag(Qt::ControlModifier));
 
     hoverTool(event->position());
     QOpenGLWidget::mouseMoveEvent(event);

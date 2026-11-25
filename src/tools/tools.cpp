@@ -964,6 +964,7 @@ void PushPullTool::activate()
     targetFace_ = -1;
     boundary_.clear();
     offset_ = 0.0;
+    createNew_ = false;
     preview_.clear();
 }
 
@@ -1080,7 +1081,7 @@ bool PushPullTool::click(const InferQuery& query)
 
     if (std::abs(offset_) <= kWeldTolerance) return false;
 
-    const bool changed = document_.extrudeFace(activeFace_, offset_) >= 0;
+    const bool changed = document_.extrudeFace(activeFace_, offset_, createNew_) >= 0;
     activate();
     return changed;
 }
@@ -1089,7 +1090,7 @@ bool PushPullTool::applyDistance(double distance)
 {
     if (activeFace_ < 0 || std::abs(distance) <= kWeldTolerance) return false;
 
-    const bool changed = document_.extrudeFace(activeFace_, distance) >= 0;
+    const bool changed = document_.extrudeFace(activeFace_, distance, createNew_) >= 0;
     activate();
     return changed;
 }
@@ -1105,11 +1106,12 @@ bool PushPullTool::previewDistance(double distance)
 
 std::string PushPullTool::prompt(Unit unit) const
 {
-    if (activeFace_ < 0) return "Push/Pull: click a face to move it";
+    if (activeFace_ < 0) return "Push/Pull: click a face to move it (Ctrl: stand a new volume on it)";
 
-    return "Push/Pull: " + formatLength(offset_, unit) +
-           (targetFace_ >= 0 ? " - onto the face under the cursor, or type a distance"
-                             : " - click to finish, or type a distance");
+    const std::string action = createNew_ ? "a new volume" : "the face";
+    return "Push/Pull " + formatLength(offset_, unit) + " - " + action +
+           (targetFace_ >= 0 ? ", onto the face under the cursor, or type a distance"
+                             : ", click to finish, or type a distance");
 }
 
 // ---------------------------------------------------------------------------

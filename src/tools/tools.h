@@ -512,6 +512,11 @@ public:
     int highlightFace() const { return activeFace_ >= 0 ? activeFace_ : hoveredFace_; }
     int hoveredFace() const { return hoveredFace_; }
 
+    /// Ctrl held: build a new volume standing on the face instead of moving the
+    /// face and dragging its neighbours along.
+    void setCreateNew(bool createNew) { createNew_ = createNew; }
+    bool createNew() const { return createNew_; }
+
     void hover(const InferQuery& query);
     bool click(const InferQuery& query);
     bool applyDistance(double distance);
@@ -540,6 +545,7 @@ private:
     Vec3 origin_{0.0};
     Vec3 normal_{0.0, 0.0, 1.0};
     double offset_ = 0.0;
+    bool createNew_ = false;
     std::vector<Vec3> preview_;
 };
 

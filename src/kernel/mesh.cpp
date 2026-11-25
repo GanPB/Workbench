@@ -30,6 +30,57 @@ Vec3 loopNormal(const std::vector<Vertex>& vertices, const std::vector<int>& loo
     return length > kGeometryEpsilon ? normal / length : Vec3(0.0, 0.0, 1.0);
 }
 
+/// What a push would do to the faces that only partly travel with it.
+enum class NeighbourEffect {
+    None,  ///< they only stretch, so the face can move
+    Tilt,  ///< they would be bent into another plane, so new geometry is needed
+    Flip   ///< they would turn over, so the push has to be refused
+};
+
+NeighbourEffect neighbourEffect(const Mesh& mesh, const std::vector<int>& loop, const Vec3& delta)
+{
+    std::vector<char> moved(static_cast<std::size_t>(mesh.vertexCount()), 0);
+    for (int vertex : loop) moved[static_cast<std::size_t>(vertex)] = 1;
+
+    for (int face = 0; face < mesh.faceCount(); ++face) {
+        const std::vector<int> other = mesh.faceLoop(face);
+        const std::size_t count = other.size();
+        if (count < 3) continue;
+
+        bool anyMoved = false;
+        bool allMoved = true;
+        for (int vertex : other) {
+            if (moved[static_cast<std::size_t>(vertex)])
+                anyMoved = true;
+            else
+                allMoved = false;
+        }
+        if (!anyMoved || allMoved) continue;
+
+        Vec3 normal(0.0);
+        for (std::size_t i = 0; i < count; ++i) {
+            const int a = other[i];
+            const int b = other[(i + 1) % count];
+            const Vec3 current = mesh.vertices()[a].position +
+                                 (moved[static_cast<std::size_t>(a)] ? delta : Vec3(0.0));
+            const Vec3 next = mesh.vertices()[b].position +
+                              (moved[static_cast<std::size_t>(b)] ? delta : Vec3(0.0));
+            normal.x += (current.y - next.y) * (current.z + next.z);
+            normal.y += (current.z - next.z) * (current.x + next.x);
+            normal.z += (current.x - next.x) * (current.y + next.y);
+        }
+
+        const Vec3 before = mesh.faceNormal(face);
+        const double scale = glm::length(normal) * glm::length(before);
+        if (scale <= kGeometryEpsilon) return NeighbourEffect::Flip;  // collapsed
+
+        const double alignment = glm::dot(normal, before) / scale;
+        if (alignment <= 0.0) return NeighbourEffect::Flip;
+        if (alignment < 1.0 - 1e-9) return NeighbourEffect::Tilt;
+    }
+    return NeighbourEffect::None;
+}
+
 }  // namespace
 
 // ---------------------------------------------------------------------------
@@ -826,7 +877,7 @@ int Mesh::offsetFace(int face, double distance)
     return face;
 }
 
-int Mesh::extrudeFace(int face, double distance)
+int Mesh::extrudeFace(int face, double distance, bool asNew)
 {
     if (face < 0 || face >= faceCount()) return -1;
     if (std::abs(distance) <= kGeometryEpsilon) return -1;
@@ -849,7 +900,23 @@ int Mesh::extrudeFace(int face, double distance)
     // moves it and lets the neighbours stretch. Building a second set of walls
     // would put three faces on the stitched edges — and would leave the old
     // walls behind as a shell inside the new one.
-    if (stitched > 0) return moveFaceAlongNormal(face, distance) ? face : -1;
+    if (stitched > 0) {
+        // A neighbour can follow a push when it only stretches: a wall gets
+        // taller but keeps its plane. When the push would tilt it — half of a
+        // divided top pulls the other half into a ramp — the move is not what
+        // the user asked for, so a new volume is built on the face instead. A
+        // neighbour that would turn over means the push is trying to pass
+        // through the solid, which stays refused.
+        const Vec3 delta = faces_[face].normal * distance;
+        if (asNew) return extrudeFaceDetached(face, distance);
+
+        switch (neighbourEffect(*this, loop, delta)) {
+            case NeighbourEffect::Flip: return -1;
+            case NeighbourEffect::Tilt: return extrudeFaceDetached(face, distance);
+            case NeighbourEffect::None: break;
+        }
+        return moveFaceAlongNormal(face, distance) ? face : -1;
+    }
 
     const Vec3 normal = faces_[face].normal;
     const int originalFaces = faceCount();
@@ -889,6 +956,56 @@ int Mesh::extrudeFace(int face, double distance)
 
     if (!rebuildFromLoops(loops, faceIds)) return -1;
     return originalFaces + count;  // the cap at the far end
+}
+
+int Mesh::extrudeFaceDetached(int face, double distance)
+{
+    if (face < 0 || face >= faceCount()) return -1;
+    if (std::abs(distance) <= kGeometryEpsilon) return -1;
+
+    const std::vector<int> loop = faceLoop(face);
+    const int count = static_cast<int>(loop.size());
+    if (count < 3) return -1;
+
+    const Vec3 normal = faces_[face].normal;
+    const bool forward = distance > 0.0;
+
+    // The new volume gets its own boundary vertices, sitting exactly on the
+    // face's boundary. Reusing the face's vertices would put a third face on
+    // every edge of the surface and break the half-edge structure.
+    std::vector<int> base(static_cast<std::size_t>(count));
+    std::vector<int> top(static_cast<std::size_t>(count));
+    for (int i = 0; i < count; ++i) {
+        base[i] = addVertex(vertices_[loop[i]].position);
+        top[i] = addVertex(vertices_[loop[i]].position + normal * distance);
+    }
+
+    // Walls wind outward in both directions: `low` is the end the volume grows
+    // from and `high` is where it ends, whichever way the face points.
+    const auto low = [&](int i) { return forward ? base[i] : top[i]; };
+    const auto high = [&](int i) { return forward ? top[i] : base[i]; };
+
+    std::vector<std::vector<int>> loops = allLoops();
+    std::vector<int> faceIds;
+    faceIds.reserve(faces_.size() + static_cast<std::size_t>(count) + 1);
+    for (const Face& entry : faces_) faceIds.push_back(entry.id);
+
+    const int originalFaces = faceCount();
+    for (int i = 0; i < count; ++i) {
+        const int j = (i + 1) % count;
+        loops.push_back({low(i), low(j), high(j), high(i)});
+        faceIds.push_back(nextFaceId_++);
+    }
+
+    // The cap sits at the far end and faces along the movement.
+    std::vector<int> cap(static_cast<std::size_t>(count));
+    for (int i = 0; i < count; ++i) cap[i] = top[i];
+    if (!forward) std::reverse(cap.begin(), cap.end());
+    loops.push_back(std::move(cap));
+    faceIds.push_back(nextFaceId_++);
+
+    if (!rebuildFromLoops(loops, faceIds)) return -1;
+    return originalFaces + count;  // the cap is the last face
 }
 
 bool Mesh::moveFaceAlongNormal(int face, double distance)

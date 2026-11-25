@@ -114,7 +114,14 @@ public:
     ///   face, for example), the move is refused and nothing changes.
     ///
     /// Returns the moved face index, or -1.
-    int extrudeFace(int face, double distance);
+    int extrudeFace(int face, double distance, bool asNew = false);
+
+    /// Builds a new volume standing on `face` without disturbing the face or
+    /// its neighbours. The source face stays where it is and becomes the floor
+    /// of the new volume, which is how a push/pull on half of a divided face
+    /// has to work: its neighbours cannot follow, so new geometry is created
+    /// instead of an edit being refused.
+    int extrudeFaceDetached(int face, double distance);
 
     /// Translates the given vertices by `delta`. Connected faces are dragged
     /// with them and the move is refused (and rolled back) when any face would

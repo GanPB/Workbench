@@ -277,11 +277,11 @@ bool Document::addFace(const std::vector<Vec3>& polygon)
     return true;
 }
 
-int Document::extrudeFace(int face, double distance)
+int Document::extrudeFace(int face, double distance, bool asNew)
 {
     const Snapshot before = snapshot();
     const SelectionIds selected = selectionIds();
-    const int top = mesh_.extrudeFace(face, distance);
+    const int top = mesh_.extrudeFace(face, distance, asNew);
     if (top < 0) return -1;
 
     reconcileEntities(selected);
