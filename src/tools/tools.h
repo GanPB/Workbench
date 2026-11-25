@@ -132,6 +132,39 @@ private:
     std::vector<Vec3> preview_;
 };
 
+/// Selection: click a face to select it, drag a box to select several, Shift to
+/// add or remove. Faces only for now — edges and vertices arrive with Move.
+class SelectTool {
+public:
+    explicit SelectTool(Document& document) : document_(document) {}
+
+    void activate();
+    void cancel() { activate(); }
+
+    const std::vector<int>& selection() const { return selection_; }
+    int hoveredFace() const { return hoveredFace_; }
+    bool isSelected(int face) const;
+
+    void hover(const InferQuery& query);
+
+    /// Selects the face under the cursor. Without `additive` the previous
+    /// selection is replaced; clicking empty space clears it either way.
+    bool click(const InferQuery& query, bool additive);
+
+    /// Selects every face whose centre falls inside the screen-space box from
+    /// `query.screen` to `other`. Additive appends instead of replacing.
+    bool boxSelect(const InferQuery& query, const glm::dvec2& other, bool additive);
+
+    std::string prompt() const;
+
+private:
+    static bool sameSelection(const std::vector<int>& a, const std::vector<int>& b);
+
+    Document& document_;
+    std::vector<int> selection_;
+    int hoveredFace_ = -1;
+};
+
 /// Eraser: click a face or a line drawn in empty space to remove it. Faces lose
 /// the edges only they used, so a surface is left open rather than corrupted.
 class EraserTool {

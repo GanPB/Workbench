@@ -1,5 +1,6 @@
 #include "MeshRenderer.h"
 
+#include <algorithm>
 #include <vector>
 
 #include <QDebug>
@@ -157,7 +158,7 @@ bool MeshRenderer::initialize(QOpenGLFunctions_3_3_Core* gl)
 }
 
 void MeshRenderer::setMesh(QOpenGLFunctions_3_3_Core* gl, const wb::RenderMesh& mesh,
-                           int highlightedFace)
+                           const std::vector<int>& highlightedFaces)
 {
     // Interleave position, normal and highlight for the solid pass.
     std::vector<float> interleaved;
@@ -166,8 +167,9 @@ void MeshRenderer::setMesh(QOpenGLFunctions_3_3_Core* gl, const wb::RenderMesh& 
     for (int i = 0; i < vertices; ++i) {
         const int triangle = i / 3;
         const bool highlighted =
-            highlightedFace >= 0 && triangle < static_cast<int>(mesh.triangleFaces.size()) &&
-            mesh.triangleFaces[triangle] == highlightedFace;
+            triangle < static_cast<int>(mesh.triangleFaces.size()) &&
+            std::find(highlightedFaces.begin(), highlightedFaces.end(),
+                      mesh.triangleFaces[triangle]) != highlightedFaces.end();
 
         interleaved.push_back(mesh.trianglePositions[i * 3 + 0]);
         interleaved.push_back(mesh.trianglePositions[i * 3 + 1]);

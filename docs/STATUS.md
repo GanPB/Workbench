@@ -2,9 +2,9 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
-Last updated: 2026-11-24 (session 9: millimetre input, unit selector, mm-scale default view)
-Current milestone: **M1–M4 — done** (push/pull, undo, drawing tools, erase, units)
-Next milestone: **M5 (Move)**; selection is still missing and is the next step
+Last updated: 2026-11-24 (session 10: face selection — click, Shift toggle, box drag)
+Current milestone: **M1–M4 — done**, selection started (faces only)
+Next milestone: **M5 (Move)** on top of the selection, plus edge selection
 
 ---
 
@@ -31,6 +31,51 @@ cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug
 cmake --build build
 (cd build && ctest --output-on-failure)
 ```
+
+## Session 10 — selection
+
+### What is in
+
+`SelectTool` (Qt-free, in `tools/`):
+
+- **Click** a face selects it, replacing the previous selection. Clicking empty space clears.
+- **Shift-click** toggles a face in or out of the selection.
+- **Drag a box** selects every face whose centre projects inside it. A drag shorter than 4 px is
+  treated as a click, so clicking still works after a tiny hand movement.
+- **Esc** (or switching tools) clears the selection. Selecting never mutates the document.
+
+`Viewport` gained `ToolKind::Select`, a press/drag/release path that defers the decision until
+release, and a selection box drawn on the view plane through the camera target — so it reads as a
+screen-space rectangle in both projections without a second shader path.
+
+`MeshRenderer::setMesh` now takes a **list** of highlighted faces rather than one index; the solid
+shader already had a per-vertex highlight attribute, so multi-selection needed no new shader. The
+viewport re-uploads only when the highlight set actually changes.
+
+**Space** selects the tool. The shortcut is scoped to the viewport (`WidgetWithChildrenShortcut`)
+so it does not swallow spaces typed into the measurements box.
+
+### Verification
+
+```
+ctest --output-on-failure   -> 5/5 passed, zero warnings
+tools_test  two faces 3 m apart: first click selects face 0; clicking it again reports no change;
+            Shift-click adds face 1 (2 selected, isSelected true for both); Shift-click again
+            removes it; a plain click replaces; a screen box round both faces selects 2; a box
+            round one selects 1; an additive box keeps 2; clicking empty space clears; the
+            document revision is unchanged throughout
+```
+
+### Not done, deliberately
+
+- **Edges and vertices are not selectable.** Faces are what push/pull and move need first; edge
+  picking is the same screen-distance code the eraser already uses, and belongs with Move.
+- **No enclosing vs crossing distinction** (SketchUp selects only fully enclosed entities when you
+  drag left-to-right). Every face whose centre is inside the box is taken, including faces hidden
+  behind others.
+- **Selection is not undoable yet**, although `docs/PROJECT_GUIDE.md` says it should be; it lives in
+  the tool, not the document, and undo clears it.
+- No move/copy yet — that is the next step, and the reason selection exists.
 
 ## Session 9 — millimetres, units, typed rectangle
 
@@ -644,17 +689,19 @@ MSAA interaction with 1px lines — both need a machine with a display to confir
 - Tool bar entries are present but disabled (they document the scope).
 - `File ▸ New/Open/Save` are present but disabled until M6.
 
-## Next up — selection, then M5
+## Next up — Move, then the rest of M5
 
 In order:
 
-1. **Selection tool**: click and box select, edge as well as face, reusing `pickFace` and the
-   highlight pass. This is when `Document` gains stable entity ids, because selection and undo of a
-   selection need them.
-2. **Move**: move selected geometry along an inference direction, typed distance or clicked target.
+1. **Move**: move the selected faces (or, with nothing selected, the geometry under the cursor)
+   along an inference direction, by click, or by typed distance. Selection already exists for faces.
+2. **Edge and vertex selection** in `SelectTool`, reusing the eraser's screen-distance picking, so
+   Move works on single edges too.
 3. **Rotate / Scale** on the same selection machinery.
-4. Circle segment count: let the user type `24s` (SketchUp's side count) before the radius.
-5. Groups and file I/O (M6).
+4. Undoable selection, and stable entity ids (currently faces are referred to by index, which the
+   document keeps valid across edits but not across undo).
+5. Circle segment count: let the user type `24s` (SketchUp's side count) before the radius.
+6. Groups and file I/O (M6).
 
 Known gaps worth remembering: no parallel/perpendicular inference, no push/pull onto another face
 ("push/pull to here"), and erasing one face of a closed body leaves the rest open (correct for the

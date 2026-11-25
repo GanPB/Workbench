@@ -53,6 +53,7 @@ void appendLine(std::vector<float>& data, const wb::Vec3& a, const wb::Vec3& b,
 
 Viewport::Viewport(QWidget* parent)
     : QOpenGLWidget(parent),
+      selectTool_(document_),
       lineTool_(document_),
       rectangleTool_(document_),
       circleTool_(document_, 24, "Circle"),
@@ -161,7 +162,7 @@ void Viewport::rebuildModel()
         }
     }
 
-    meshRenderer_.setMesh(this, render, highlightedFace_);
+    meshRenderer_.setMesh(this, render, highlightedFaces_);
     if (borrowed) doneCurrent();
 
     emit documentChanged();
@@ -210,6 +211,7 @@ const std::vector<wb::Vec3>& Viewport::activePreview() const
 void Viewport::resetToolActions()
 {
     emit measurementReset();
+    selectTool_.activate();
     lineTool_.activate();
     rectangleTool_.activate();
     circleTool_.activate();
@@ -218,18 +220,31 @@ void Viewport::resetToolActions()
     pushPullTool_.activate();
 }
 
-int Viewport::highlightFace() const
+std::vector<int> Viewport::highlightFaces() const
 {
-    if (tool_ == ToolKind::PushPull) return pushPullTool_.highlightFace();
-    if (tool_ == ToolKind::Eraser) return eraserTool_.highlightFace();
-    return -1;
+    if (tool_ == ToolKind::Select) {
+        std::vector<int> faces = selectTool_.selection();
+        const int hovered = selectTool_.hoveredFace();
+        if (hovered >= 0 &&
+            std::find(faces.begin(), faces.end(), hovered) == faces.end())
+            faces.push_back(hovered);
+        return faces;
+    }
+
+    int face = -1;
+    if (tool_ == ToolKind::PushPull)
+        face = pushPullTool_.highlightFace();
+    else if (tool_ == ToolKind::Eraser)
+        face = eraserTool_.highlightFace();
+
+    return face >= 0 ? std::vector<int>{face} : std::vector<int>{};
 }
 
 void Viewport::updateHighlight()
 {
-    const int face = highlightFace();
-    if (face == highlightedFace_) return;
-    highlightedFace_ = face;
+    const std::vector<int> faces = highlightFaces();
+    if (faces == highlightedFaces_) return;
+    highlightedFaces_ = faces;
     if (ready_) rebuildModel();
 }
 
@@ -237,8 +252,9 @@ void Viewport::setTool(ToolKind tool)
 {
     resetToolActions();
     tool_ = tool;
-    highlightedFace_ = -1;
-    setCursor(tool_ == ToolKind::None ? Qt::ArrowCursor : Qt::CrossCursor);
+    highlightedFaces_.clear();
+    const bool arrow = tool_ == ToolKind::None || tool_ == ToolKind::Select;
+    setCursor(arrow ? Qt::ArrowCursor : Qt::CrossCursor);
     rebuildModel();
     updateOverlay();
     emitToolStatus();
@@ -269,7 +285,7 @@ bool Viewport::undo()
     if (!document_.undo()) return false;
 
     resetToolActions();
-    highlightedFace_ = -1;
+    highlightedFaces_.clear();
 
     rebuildModel();
     updateOverlay();
@@ -282,7 +298,7 @@ bool Viewport::redo()
     if (!document_.redo()) return false;
 
     resetToolActions();
-    highlightedFace_ = -1;
+    highlightedFaces_.clear();
 
     rebuildModel();
     updateOverlay();
@@ -312,6 +328,7 @@ void Viewport::hoverTool(const QPointF& position)
 
     const wb::InferQuery query = inferQueryAt(position);
     switch (tool_) {
+        case ToolKind::Select: selectTool_.hover(query); break;
         case ToolKind::Line: lineTool_.hover(query); break;
         case ToolKind::Rectangle: rectangleTool_.hover(query); break;
         case ToolKind::Circle: circleTool_.hover(query); break;
@@ -325,6 +342,28 @@ void Viewport::hoverTool(const QPointF& position)
     updateOverlay();
     emitToolStatus();
     update();
+}
+
+void Viewport::applyBoxSelect(const QPointF& to)
+{
+    const wb::InferQuery query = inferQueryAt(boxStart_);
+    const wb::InferQuery end = inferQueryAt(to);
+
+    selectTool_.boxSelect(query, end.screen, boxAdditive_);
+    updateHighlight();
+    emitToolStatus();
+}
+
+wb::Vec3 Viewport::viewPlanePoint(const QPointF& position) const
+{
+    const wb::InferQuery query = inferQueryAt(position);
+    const Ray ray = camera_.rayThrough(query.screen);
+    const glm::dvec3 normal = glm::normalize(camera_.target() - camera_.eye());
+    const double denominator = glm::dot(ray.dir, normal);
+    if (std::abs(denominator) < 1e-9) return camera_.target();
+
+    const double t = glm::dot(camera_.target() - ray.origin, normal) / denominator;
+    return ray.origin + ray.dir * t;
 }
 
 void Viewport::updateOverlay()
@@ -356,6 +395,20 @@ void Viewport::updateOverlay()
         }
     }
 
+    // The selection box lives on the view plane through the target, so it reads
+    // as a screen-space rectangle in both projections.
+    if (selecting_ && boxSelecting_) {
+        const glm::vec3 ink(kInk[0], kInk[1], kInk[2]);
+        const wb::Vec3 p00 = viewPlanePoint(QPointF(boxStart_.x(), boxStart_.y()));
+        const wb::Vec3 p10 = viewPlanePoint(QPointF(boxCurrent_.x(), boxStart_.y()));
+        const wb::Vec3 p11 = viewPlanePoint(QPointF(boxCurrent_.x(), boxCurrent_.y()));
+        const wb::Vec3 p01 = viewPlanePoint(QPointF(boxStart_.x(), boxCurrent_.y()));
+        appendLine(overlay, p00, p10, ink);
+        appendLine(overlay, p10, p11, ink);
+        appendLine(overlay, p11, p01, ink);
+        appendLine(overlay, p01, p00, ink);
+    }
+
     const bool borrowed = QOpenGLContext::currentContext() != context();
     if (borrowed) makeCurrent();
     meshRenderer_.setOverlay(this, overlay);
@@ -372,6 +425,7 @@ void Viewport::emitToolStatus()
 
     std::string prompt;
     switch (tool_) {
+        case ToolKind::Select: prompt = selectTool_.prompt(); break;
         case ToolKind::Line: prompt = lineTool_.prompt(unit_); break;
         case ToolKind::Rectangle: prompt = rectangleTool_.prompt(unit_); break;
         case ToolKind::Circle: prompt = circleTool_.prompt(unit_); break;
@@ -423,6 +477,7 @@ bool Viewport::previewMeasurement(const QString& text)
         case ToolKind::PushPull:
             previewed = values.size() == 1 && pushPullTool_.previewDistance(values.front());
             break;
+        case ToolKind::Select:
         case ToolKind::Eraser:
         case ToolKind::None:
             return false;
@@ -478,8 +533,8 @@ bool Viewport::submitMeasurement(const QString& text, QString* error)
         wb::CircleTool& shape = tool_ == ToolKind::Circle ? circleTool_ : polygonTool_;
         if (!shape.hasCentre()) return fail(tr("Click the centre first."));
         changed = shape.applyRadius(values.front());
-    } else if (tool_ == ToolKind::Eraser) {
-        return fail(tr("The eraser takes no input — just click."));
+    } else if (tool_ == ToolKind::Eraser || tool_ == ToolKind::Select) {
+        return fail(tr("This tool takes no typed input."));
     } else {
         if (values.size() != 1)
             return fail(tr("Push/Pull takes a single distance — negative pushes in."));
@@ -511,9 +566,24 @@ void Viewport::mousePressEvent(QMouseEvent* event)
         return;
     }
 
+    // Selection decides on release: a short press is a click, a drag is a box.
+    if (event->button() == Qt::LeftButton && tool_ == ToolKind::Select) {
+        setFocus();
+        selecting_ = true;
+        boxSelecting_ = false;
+        boxStart_ = event->position();
+        boxCurrent_ = boxStart_;
+        boxAdditive_ = event->modifiers().testFlag(Qt::ShiftModifier);
+        emit measurementReset();
+        event->accept();
+        return;
+    }
+
     if (event->button() == Qt::LeftButton && tool_ != ToolKind::None) {
-        const wb::InferQuery query = inferQueryAt(event->position());        bool changed = false;
+        const wb::InferQuery query = inferQueryAt(event->position());
+        bool changed = false;
         switch (tool_) {
+            case ToolKind::Select: break;  // handled on release, to allow a box drag
             case ToolKind::Line: changed = lineTool_.click(query); break;
             case ToolKind::Rectangle: changed = rectangleTool_.click(query); break;
             case ToolKind::Circle: changed = circleTool_.click(query); break;
@@ -560,12 +630,42 @@ void Viewport::mouseMoveEvent(QMouseEvent* event)
         return;
     }
 
+    if (selecting_ && tool_ == ToolKind::Select) {
+        boxCurrent_ = event->position();
+        if (!boxSelecting_ && (boxCurrent_ - boxStart_).manhattanLength() > 4)
+            boxSelecting_ = true;
+
+        if (boxSelecting_) applyBoxSelect(boxCurrent_);
+
+        updateOverlay();
+        update();
+        event->accept();
+        return;
+    }
+
     hoverTool(event->position());
     QOpenGLWidget::mouseMoveEvent(event);
 }
 
 void Viewport::mouseReleaseEvent(QMouseEvent* event)
 {
+    if (event->button() == Qt::LeftButton && tool_ == ToolKind::Select && selecting_) {
+        if (boxSelecting_) {
+            applyBoxSelect(event->position());
+        } else {
+            selectTool_.click(inferQueryAt(event->position()), boxAdditive_);
+            updateHighlight();
+            emitToolStatus();
+        }
+
+        selecting_ = false;
+        boxSelecting_ = false;
+        updateOverlay();
+        update();
+        event->accept();
+        return;
+    }
+
     if (event->button() == Qt::MiddleButton && (orbiting_ || panning_)) {
         orbiting_ = false;
         panning_ = false;

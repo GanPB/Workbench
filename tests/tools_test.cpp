@@ -604,6 +604,95 @@ void typedValuesPreviewFirst()
     }
 }
 
+/// Selection: click replaces, Shift toggles, a box takes everything inside.
+void selectionPicksAndBoxes()
+{
+    wb::Document document;
+    Camera camera = testCamera();
+
+    // Two separate 1 x 1 faces, 3 m apart on X.
+    document.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(1.0, 0.0, 0.0),
+                      wb::Vec3(1.0, 1.0, 0.0), wb::Vec3(0.0, 1.0, 0.0)});
+    document.addFace({wb::Vec3(3.0, 0.0, 0.0), wb::Vec3(4.0, 0.0, 0.0),
+                      wb::Vec3(4.0, 1.0, 0.0), wb::Vec3(3.0, 1.0, 0.0)});
+    const double revisionBefore = document.revision();
+
+    wb::SelectTool tool(document);
+    tool.activate();
+    check(tool.selection().empty(), "nothing is selected at first");
+
+    check(tool.click(queryAt(camera, document, wb::Vec3(0.5, 0.5, 0.0)), false),
+          "clicking a face selects it");
+    check(tool.selection().size() == 1 && tool.selection()[0] == 0,
+          "the clicked face is the selected one");
+    check(!tool.click(queryAt(camera, document, wb::Vec3(0.5, 0.5, 0.0)), false),
+          "clicking the selected face again changes nothing");
+
+    check(tool.click(queryAt(camera, document, wb::Vec3(3.5, 0.5, 0.0)), true),
+          "Shift-click adds a face");
+    check(tool.selection().size() == 2, "two faces are selected");
+    check(tool.isSelected(0) && tool.isSelected(1), "both faces report as selected");
+
+    check(tool.click(queryAt(camera, document, wb::Vec3(3.5, 0.5, 0.0)), true),
+          "Shift-clicking a selected face removes it");
+    check(tool.selection().size() == 1 && tool.isSelected(0),
+          "the other face stays selected");
+
+    // A plain click elsewhere replaces the selection instead of adding.
+    tool.click(queryAt(camera, document, wb::Vec3(3.5, 0.5, 0.0)), false);
+    check(tool.selection().size() == 1 && tool.isSelected(1), "a plain click replaces it");
+
+    // Screen-space box around both faces.
+    const auto screenBox = [&camera](const wb::Vec3& lowWorld, const wb::Vec3& highWorld) {
+        glm::dvec2 low(1e9);
+        glm::dvec2 high(-1e9);
+        const wb::Vec3 corners[] = {
+            lowWorld,
+            {lowWorld.x, highWorld.y, lowWorld.z},
+            highWorld,
+            {highWorld.x, lowWorld.y, highWorld.z},
+        };
+        for (const wb::Vec3& corner : corners) {
+            glm::dvec2 screen{0.0};
+            camera.project(corner, screen);
+            low = glm::min(low, screen);
+            high = glm::max(high, screen);
+        }
+        return std::pair<glm::dvec2, glm::dvec2>(low, high);
+    };
+
+    wb::InferQuery query;
+    query.mesh = &document.mesh();
+    query.camera = &camera;
+    query.tolerancePixels = 4.0;
+
+    auto [allLow, allHigh] = screenBox({-0.5, -0.5, 0.0}, {4.5, 1.5, 0.0});
+    query.screen = allLow;
+    check(tool.boxSelect(query, allHigh, false), "a box selects the faces inside it");
+    check(tool.selection().size() == 2, "the box caught both faces, got " +
+                                            std::to_string(tool.selection().size()));
+
+    auto [oneLow, oneHigh] = screenBox({2.9, -0.1, 0.0}, {4.1, 1.1, 0.0});
+    query.screen = oneLow;
+    check(tool.boxSelect(query, oneHigh, false), "a smaller box selects fewer faces");
+    check(tool.selection().size() == 1 && tool.isSelected(1),
+          "only the face inside the smaller box is selected");
+
+    // An additive box keeps what was already selected.
+    query.screen = allLow;
+    tool.boxSelect(query, allHigh, true);
+    check(tool.selection().size() == 2, "an additive box keeps the old selection");
+
+    // Clicking empty space clears.
+    check(tool.click(queryAt(camera, document, wb::Vec3(-3.0, -3.0, 0.0)), false),
+          "clicking empty space clears the selection");
+    check(tool.selection().empty(), "nothing is selected again");
+
+    check(document.revision() == revisionBefore,
+          "selecting never changes the document");
+    checkValid(document, "after selecting");
+}
+
 }  // namespace
 
 int main()
@@ -619,6 +708,7 @@ int main()
     undoAndRedo();
     typedLengthDrawsLooseEdge();
     typedValuesPreviewFirst();
+    selectionPicksAndBoxes();
 
     if (g_failures == 0) {
         std::printf("tools_test: all checks passed\n");

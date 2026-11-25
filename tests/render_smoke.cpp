@@ -491,7 +491,7 @@ int main(int argc, char** argv)
         extrudeCamera.setTarget({2.0, 1.5, 1.0});
         extrudeCamera.setDistance(14.0);
 
-        meshRenderer.setMesh(&gl, wb::triangulate(extruded.mesh()), topFace);
+        meshRenderer.setMesh(&gl, wb::triangulate(extruded.mesh()), {topFace});
         meshRenderer.setOverlay(&gl, {});
         renderFrame(gl, grid, extrudeCamera, &meshRenderer);
 

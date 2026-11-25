@@ -13,9 +13,8 @@
 #include "model/document.h"
 #include "tools/tools.h"
 
-/// Which drawing tool the viewport is running. Selection arrives with its own
-/// milestone.
-enum class ToolKind { None, Eraser, Line, Rectangle, Circle, Polygon, PushPull };
+/// Which tool the viewport is running.
+enum class ToolKind { None, Select, Eraser, Line, Rectangle, Circle, Polygon, PushPull };
 
 /// The 3D viewport: owns the GL context, the camera, the document and the tool
 /// state machines, and turns mouse input into geometry.
@@ -110,12 +109,18 @@ private:
     void updateOverlay();
     /// Re-uploads the document to the GPU. Requires a current context.
     void rebuildModel();
-    /// Re-uploads only when the highlighted face changed.
+    /// Re-uploads only when the set of highlighted faces changed.
     void updateHighlight();
+    /// Faces to tint: the selection plus whatever the active tool hovers.
+    std::vector<int> highlightFaces() const;
+    /// World point under the cursor on the plane through the camera target.
+    /// Used to draw the selection box at the right place on screen.
+    wb::Vec3 viewPlanePoint(const QPointF& position) const;
+    /// Runs (or repeats) the selection box from the press point to `to`.
+    void applyBoxSelect(const QPointF& to);
     /// Abandons every tool's in-progress action without touching the document.
     void resetToolActions();
     void emitToolStatus();
-    int highlightFace() const;
 
     const wb::SnapHit& activeSnap() const;
     const std::vector<wb::Vec3>& activePreview() const;
@@ -124,6 +129,7 @@ private:
     Grid grid_;
     MeshRenderer meshRenderer_;
     wb::Document document_;
+    wb::SelectTool selectTool_;
     wb::LineTool lineTool_;
     wb::RectangleTool rectangleTool_;
     wb::CircleTool circleTool_;
@@ -132,7 +138,7 @@ private:
     wb::PushPullTool pushPullTool_;
     wb::Unit unit_ = wb::Unit::Millimeter;
     ToolKind tool_ = ToolKind::None;
-    int highlightedFace_ = -1;
+    std::vector<int> highlightedFaces_;
 
     bool ready_ = false;
     QString glVersion_;
@@ -141,4 +147,11 @@ private:
     QPoint lastMouse_;
     bool orbiting_ = false;
     bool panning_ = false;
+
+    // Selection box drag in widget coordinates.
+    bool selecting_ = false;
+    bool boxSelecting_ = false;
+    bool boxAdditive_ = false;
+    QPointF boxStart_;
+    QPointF boxCurrent_;
 };

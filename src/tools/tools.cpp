@@ -258,6 +258,104 @@ std::string RectangleTool::prompt(Unit unit) const
 }
 
 // ---------------------------------------------------------------------------
+// Selection
+// ---------------------------------------------------------------------------
+
+void SelectTool::activate()
+{
+    hoveredFace_ = -1;
+    selection_.clear();
+}
+
+bool SelectTool::isSelected(int face) const
+{
+    return std::find(selection_.begin(), selection_.end(), face) != selection_.end();
+}
+
+bool SelectTool::sameSelection(const std::vector<int>& a, const std::vector<int>& b)
+{
+    if (a.size() != b.size()) return false;
+    for (int face : a) {
+        if (std::find(b.begin(), b.end(), face) == b.end()) return false;
+    }
+    return true;
+}
+
+void SelectTool::hover(const InferQuery& query)
+{
+    hoveredFace_ = (query.camera && query.mesh)
+                       ? pickFace(*query.mesh, *query.camera, query.screen)
+                       : -1;
+}
+
+bool SelectTool::click(const InferQuery& query, bool additive)
+{
+    hover(query);
+
+    if (!additive) {
+        if (hoveredFace_ < 0) {
+            const bool changed = !selection_.empty();
+            selection_.clear();
+            return changed;
+        }
+        const std::vector<int> next{hoveredFace_};
+        if (sameSelection(selection_, next)) return false;
+        selection_ = next;
+        return true;
+    }
+
+    if (hoveredFace_ < 0) return false;
+
+    const auto found = std::find(selection_.begin(), selection_.end(), hoveredFace_);
+    if (found != selection_.end())
+        selection_.erase(found);
+    else
+        selection_.push_back(hoveredFace_);
+    return true;
+}
+
+bool SelectTool::boxSelect(const InferQuery& query, const glm::dvec2& other, bool additive)
+{
+    if (!query.camera || !query.mesh) return false;
+
+    const glm::dvec2 low(std::min(query.screen.x, other.x), std::min(query.screen.y, other.y));
+    const glm::dvec2 high(std::max(query.screen.x, other.x), std::max(query.screen.y, other.y));
+
+    std::vector<int> hits;
+    for (int face = 0; face < query.mesh->faceCount(); ++face) {
+        glm::dvec2 centre;
+        if (!query.camera->project(query.mesh->faceCenter(face), centre)) continue;
+        if (centre.x < low.x || centre.x > high.x) continue;
+        if (centre.y < low.y || centre.y > high.y) continue;
+        hits.push_back(face);
+    }
+
+    if (additive) {
+        std::vector<int> merged = selection_;
+        for (int face : hits) {
+            if (std::find(merged.begin(), merged.end(), face) == merged.end())
+                merged.push_back(face);
+        }
+        if (sameSelection(merged, selection_)) return false;
+        selection_ = merged;
+        return true;
+    }
+
+    if (sameSelection(hits, selection_)) return false;
+    selection_ = hits;
+    return true;
+}
+
+std::string SelectTool::prompt() const
+{
+    if (selection_.empty()) return "Select: click a face, or drag a box around several";
+
+    return "Select: " + std::to_string(selection_.size()) +
+           (selection_.size() == 1 ? " face selected" : " faces selected") +
+           " - Shift-click to add or remove";
+}
+
+// ---------------------------------------------------------------------------
 // Eraser
 // ---------------------------------------------------------------------------
 

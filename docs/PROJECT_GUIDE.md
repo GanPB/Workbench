@@ -267,7 +267,8 @@ Requirements already established:
 | Orbit | middle-drag |
 | Pan | Shift + middle-drag |
 | Zoom (cursor-anchored) | wheel |
-| Activate tool | toolbar / shortcut |
+| Activate tool | toolbar / shortcut (Space selects) |
+| Select a face | click (Shift to add/remove), drag a box |
 | Commit a point | left click |
 | Numeric entry | type anywhere over the canvas, Enter (in the active unit; no need to click the box) |
 | Cancel | Esc |
@@ -320,9 +321,9 @@ GL code behind it, via the harness. See `docs/STATUS.md`.
 |---|---|---|
 | M1 | Shell **— done** | Window, viewport, camera (orbit/pan/zoom-to-cursor/persp⇄parallel), adaptive grid, axes, menus, measurements box, status bar |
 | M2 | Kernel v1 **— done except splitting** | Half-edge mesh; welded face creation, coplanar merge (heal), triangulation; solids render with depth-biased edges. `splitFaceByLine` deferred to M3, where drawing first needs it |
-| M3 | Draw **— done** | Inference (endpoint/midpoint/on-edge/axis/on-face/ground, mesh and loose edges), Line + Rectangle, face splitting on draw, loop closing into faces, typed dimensions. Still missing: selection, box select |
+| M3 | Draw **— done** | Inference (endpoint/midpoint/on-edge/axis/on-face/ground, mesh and loose edges), Line + Rectangle, face splitting on draw, loop closing into faces, typed dimensions over the canvas |
 | M4 | Push/Pull **— done** | Face picking + highlight, `extrudeFace` (free faces get walls, connected faces move), drag or typed distance (negative pushes), undo/redo, Circle, Polygon, Eraser, millimetre-first units (mm / m / in selector, typed `20,20`) |
-| M5 | Move | Move/copy, Rotate, Scale, Tape Measure, Text, full undo/redo |
+| M5 | Move | Face selection **— done** (click, Shift toggle, box drag); still missing: edge selection, Move/copy, Rotate, Scale, Tape Measure, Text, undoable selection |
 | M6 | Document | Save/load, groups, flat colors, Zoom Extents on real bounds |
 
 M2 is the gate: if the box renders and push/pull works on a self-drawn rectangle at M4, the

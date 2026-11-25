@@ -32,7 +32,7 @@ struct ToolEntry {
 };
 
 const ToolEntry kTools[] = {
-    {"Select", "the selection milestone", false, ToolKind::None},
+    {"Select", "", true, ToolKind::Select},
     {"Eraser", "", true, ToolKind::Eraser},
     {"Line", "", true, ToolKind::Line},
     {"Rectangle", "", true, ToolKind::Rectangle},
@@ -191,7 +191,13 @@ void MainWindow::createToolBar()
             const ToolKind kind = entry.kind;
             connect(action, &QAction::triggered, this, [this, kind] { activateTool(kind); });
 
-            if (kind == ToolKind::Line) {
+            if (kind == ToolKind::Select) {
+                // Space is SketchUp's select key. Scope it to the viewport so it
+                // does not swallow spaces typed into the measurements box.
+                action->setShortcut(QKeySequence(Qt::Key_Space));
+                action->setShortcutContext(Qt::WidgetWithChildrenShortcut);
+                viewport_->addAction(action);
+            } else if (kind == ToolKind::Line) {
                 lineAct_ = action;
                 action->setShortcut(QKeySequence(Qt::Key_L));
             } else if (kind == ToolKind::Rectangle) {
