@@ -15,7 +15,6 @@ class QFrame;
 class QGridLayout;
 class QLabel;
 class QLineEdit;
-class QSplitter;
 class QToolButton;
 class PropertiesPanel;
 
@@ -41,6 +40,8 @@ private slots:
     bool saveDocument();
     bool saveDocumentAs();
     void showGroups();
+    void makeGroup();
+    void makeComponent();
     void resetView();
     void zoomExtents();
     void onMeasurementsEntered();
@@ -57,6 +58,7 @@ private:
     void createMenus();
     void createToolBar();
     void layoutToolPalette();
+    void layoutPropertiesPanel();
     void createBottomBar();
     void setProjection(bool orthographic);
     void activateTool(ToolKind tool);
@@ -71,7 +73,6 @@ private:
     void updateWindowTitle();
 
     Viewport* viewport_ = nullptr;
-    QSplitter* centralSplitter_ = nullptr;
     PropertiesPanel* propertiesPanel_ = nullptr;
     /// The floating tool palette, a child of the viewport so it overlays the
     /// scene instead of taking a column of its own.
@@ -109,5 +110,4 @@ private:
     QAction* propertiesAct_ = nullptr;
     QAction* xrayAct_ = nullptr;
     QAction* aboutAct_ = nullptr;
-    int propertiesWidth_ = 280;
 };

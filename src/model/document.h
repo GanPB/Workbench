@@ -40,6 +40,10 @@ struct Group {
     std::vector<int> faceIds;
 };
 
+/// A named component instance. Reusable copies are not implemented yet, but
+/// component membership is kept separate from ordinary groups.
+using Component = Group;
+
 /// The model: owns the mesh and records every change with a revision number so
 /// the viewport can rebuild its buffers only when something actually moved.
 class Document {
@@ -117,10 +121,15 @@ public:
     bool renameGroup(int id, const std::string& name);
     bool removeGroup(int id);
     const std::vector<Group>& groups() const { return groups_; }
-    /// Every face of the group containing `face`, as current indices. Empty when
-    /// the face is not grouped.
+    /// Every face of the group or component containing `face`, as current
+    /// indices. Empty when the face is not in a named collection.
     std::vector<int> groupFacesForFace(int face) const;
     bool faceIsGrouped(int face) const;
+
+    int createComponent(const std::vector<int>& faces, const std::string& name);
+    bool renameComponent(int id, const std::string& name);
+    bool removeComponent(int id);
+    const std::vector<Component>& components() const { return components_; }
 
     /// The current selection. Changing it is not itself an undo step; it is
     /// captured by the snapshot so undo/redo restore what was selected when the
@@ -151,8 +160,10 @@ private:
         std::vector<Segment> guides;
         std::vector<TextLabel> texts;
         std::vector<Group> groups;
+        std::vector<Component> components;
         Selection selection;
         int nextGroupId = 1;
+        int nextComponentId = 1;
     };
 
     /// Stable ids of the selected entities. Used to remap the selection after
@@ -173,7 +184,8 @@ private:
     void touch() { ++revision_; }
     Snapshot snapshot() const
     {
-        return Snapshot{mesh_, looseEdges_, guides_, texts_, groups_, selection_, nextGroupId_};
+        return Snapshot{mesh_, looseEdges_, guides_, texts_, groups_, components_, selection_,
+                        nextGroupId_, nextComponentId_};
     }
     /// Records the state before an edit. Call only once the edit is committed,
     /// so a refused operation never leaves an undo step behind.
@@ -202,8 +214,10 @@ private:
     std::vector<Segment> guides_;
     std::vector<TextLabel> texts_;
     std::vector<Group> groups_;
+    std::vector<Component> components_;
     Selection selection_;
     int nextGroupId_ = 1;
+    int nextComponentId_ = 1;
     std::uint64_t revision_ = 1;
     std::vector<Snapshot> undo_;
     std::vector<Snapshot> redo_;

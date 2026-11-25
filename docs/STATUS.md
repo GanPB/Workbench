@@ -2,9 +2,25 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
-Last updated: 2026-11-25 (session 37: properties panel, edge selection readouts, and context menu)
+Last updated: 2026-11-25 (session 38: floating properties, measurement labels, and collections)
 Current milestone: **M1–M6 — done**, every toolbar tool works, plus push/pull-to-here
 Next milestone: arcs/fillets and hole support; scale handles
+
+## Session 38 — floating properties, measurement labels, and collections
+
+The Properties panel now floats over the right side of the viewport like the tool palette, with a
+rounded surface, shadow, collapse button, and View-menu restore action. Tape Measure guides now
+keep a small screen label aligned with their measured segment after the second point is committed;
+the in-progress measurement shows the same label while the cursor moves.
+
+Right-clicking a member of an existing multi-selection now keeps the full selection, including when
+the pointer is close to a selected edge's vertex. The context menu can make a Group or Component and
+open the combined Groups & Components window. Components are named face collections with group-like
+selection behavior and `.wb` persistence; reusable copies are still outside the current scope.
+
+The IO test covers group/component round trips. The build succeeds; camera, kernel, tools, IO, and
+units tests pass, while `render_smoke` remains unavailable here because Qt's offscreen platform
+cannot create a GL context without a display.
 
 ## Session 37 — properties panel and context actions
 

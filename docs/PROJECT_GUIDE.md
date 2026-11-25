@@ -31,7 +31,7 @@ push a face and the side walls follow; erase an edge and two coplanar faces heal
 
 ### Deliberately out of scope for now
 
-Styles (sketchy edges), scenes, section planes, sun/shadows, materials/textures, components and
+Styles (sketchy edges), scenes, section planes, sun/shadows, materials/textures, reusable component
 instancing, follow-me, offset, arrays, plugins, `.skp` import, 3D extruded text, web/cloud,
 collaboration.
 

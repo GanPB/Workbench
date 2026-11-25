@@ -119,6 +119,19 @@ bool saveDocument(const Document& document, std::ostream& out, std::string* erro
         }
         out << ' ' << cleanText(group.name) << "\n";
     }
+    for (const Component& component : document.components()) {
+        if (component.faceIds.empty()) continue;
+        out << "component";
+        bool first = true;
+        for (int face = 0; face < mesh.faceCount(); ++face) {
+            if (std::find(component.faceIds.begin(), component.faceIds.end(), mesh.faceId(face)) ==
+                component.faceIds.end())
+                continue;
+            out << (first ? " " : ",") << face;
+            first = false;
+        }
+        out << ' ' << cleanText(component.name) << "\n";
+    }
 
     if (!out) return fail("Could not write the document.");
     return true;
@@ -148,11 +161,12 @@ bool loadDocument(Document& document, std::istream& in, std::string* error)
     // user already has open.
     Document loaded;
 
-    struct PendingGroup {
+    struct PendingCollection {
+        bool component = false;
         std::vector<int> ordinals;
         std::string name;
     };
-    std::vector<PendingGroup> pendingGroups;
+    std::vector<PendingCollection> pendingCollections;
 
     std::string line;
     int lineNumber = 1;
@@ -189,50 +203,59 @@ bool loadDocument(Document& document, std::istream& in, std::string* error)
             text = trimLeft(text);
             if (text.empty()) return bad("a text label is empty.");
             if (!loaded.addText(position, text)) return bad("a text label is empty.");
-        } else if (kind == "group") {
+        } else if (kind == "group" || kind == "component") {
             std::string ordinals;
-            if (!(stream >> ordinals)) return bad("a group has no faces.");
+            if (!(stream >> ordinals))
+                return bad(kind == "group" ? "a group has no faces."
+                                            : "a component has no faces.");
             std::string name;
             std::getline(stream, name);
             name = trimLeft(name);
-            if (name.empty()) return bad("a group has no name.");
+            if (name.empty())
+                return bad(kind == "group" ? "a group has no name."
+                                            : "a component has no name.");
 
-            PendingGroup group;
-            group.name = name;
+            PendingCollection collection;
+            collection.component = kind == "component";
+            collection.name = name;
             std::size_t start = 0;
             while (start <= ordinals.size()) {
                 const std::size_t comma = ordinals.find(',', start);
                 const std::string token = ordinals.substr(start, comma - start);
-                if (token.empty()) return bad("malformed group membership.");
+                if (token.empty()) return bad("malformed collection membership.");
                 try {
                     std::size_t used = 0;
                     const long value = std::stol(token, &used);
                     if (used != token.size() || value < 0)
-                        return bad("malformed group membership.");
-                    group.ordinals.push_back(static_cast<int>(value));
+                        return bad("malformed collection membership.");
+                    collection.ordinals.push_back(static_cast<int>(value));
                 } catch (...) {
-                    return bad("malformed group membership.");
+                    return bad("malformed collection membership.");
                 }
                 if (comma == std::string::npos) break;
                 start = comma + 1;
             }
-            pendingGroups.push_back(std::move(group));
+            pendingCollections.push_back(std::move(collection));
         } else {
             return bad("unknown entry \"" + kind + "\".");
         }
     }
 
-    // Groups are attached after all faces exist, mapping file ordinals to the
-    // face indices of the rebuilt mesh.
-    for (const PendingGroup& pending : pendingGroups) {
+    // Groups and components are attached after all faces exist, mapping file
+    // ordinals to the face indices of the rebuilt mesh.
+    for (const PendingCollection& pending : pendingCollections) {
         std::vector<int> faces;
         for (int ordinal : pending.ordinals) {
             if (ordinal < 0 || ordinal >= loaded.mesh().faceCount())
-                return fail("A group refers to a face that does not exist.");
+                return fail(pending.component ? "A component refers to a face that does not exist."
+                                              : "A group refers to a face that does not exist.");
             faces.push_back(ordinal);
         }
-        if (loaded.createGroup(faces, pending.name) < 0)
-            return fail("A group could not be rebuilt.");
+        const int created = pending.component ? loaded.createComponent(faces, pending.name)
+                                              : loaded.createGroup(faces, pending.name);
+        if (created < 0)
+            return fail(pending.component ? "A component could not be rebuilt."
+                                          : "A group could not be rebuilt.");
     }
 
     loaded.clearHistory();

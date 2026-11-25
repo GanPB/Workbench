@@ -160,6 +160,19 @@ void Document::reconcileEntities(const SelectionIds& ids)
     groups_.erase(std::remove_if(groups_.begin(), groups_.end(),
                                  [](const Group& group) { return group.faceIds.empty(); }),
                   groups_.end());
+
+    for (Component& component : components_) {
+        std::vector<int> remaining;
+        for (int id : component.faceIds) {
+            if (mesh_.faceIndexById(id) >= 0) remaining.push_back(id);
+        }
+        component.faceIds = std::move(remaining);
+    }
+    components_.erase(std::remove_if(components_.begin(), components_.end(),
+                                     [](const Component& component) {
+                                         return component.faceIds.empty();
+                                     }),
+                      components_.end());
 }
 
 int Document::createGroup(const std::vector<int>& faces, const std::string& name)
@@ -187,6 +200,16 @@ int Document::createGroup(const std::vector<int>& faces, const std::string& name
     groups_.erase(std::remove_if(groups_.begin(), groups_.end(),
                                  [](const Group& existing) { return existing.faceIds.empty(); }),
                   groups_.end());
+    for (Component& existing : components_) {
+        existing.faceIds.erase(
+            std::remove_if(existing.faceIds.begin(), existing.faceIds.end(), claimed),
+            existing.faceIds.end());
+    }
+    components_.erase(std::remove_if(components_.begin(), components_.end(),
+                                     [](const Component& existing) {
+                                         return existing.faceIds.empty();
+                                     }),
+                      components_.end());
 
     Group group;
     group.id = nextGroupId_++;
@@ -227,6 +250,80 @@ bool Document::removeGroup(int id)
     return true;
 }
 
+int Document::createComponent(const std::vector<int>& faces, const std::string& name)
+{
+    std::vector<int> ids;
+    for (int face : faces) {
+        const int id = mesh_.faceId(face);
+        if (id < 0) continue;
+        if (std::find(ids.begin(), ids.end(), id) == ids.end()) ids.push_back(id);
+    }
+    if (ids.empty()) return -1;
+
+    const Snapshot before = snapshot();
+    const auto claimed = [&ids](int id) {
+        return std::find(ids.begin(), ids.end(), id) != ids.end();
+    };
+    for (Group& existing : groups_) {
+        existing.faceIds.erase(
+            std::remove_if(existing.faceIds.begin(), existing.faceIds.end(), claimed),
+            existing.faceIds.end());
+    }
+    groups_.erase(std::remove_if(groups_.begin(), groups_.end(),
+                                 [](const Group& existing) { return existing.faceIds.empty(); }),
+                  groups_.end());
+    for (Component& existing : components_) {
+        existing.faceIds.erase(
+            std::remove_if(existing.faceIds.begin(), existing.faceIds.end(), claimed),
+            existing.faceIds.end());
+    }
+    components_.erase(std::remove_if(components_.begin(), components_.end(),
+                                     [](const Component& existing) {
+                                         return existing.faceIds.empty();
+                                     }),
+                      components_.end());
+
+    Component component;
+    component.id = nextComponentId_++;
+    component.name = name.empty() ? "Component " + std::to_string(component.id) : name;
+    component.faceIds = std::move(ids);
+    components_.push_back(std::move(component));
+    record(before);
+    touch();
+    return components_.back().id;
+}
+
+bool Document::renameComponent(int id, const std::string& name)
+{
+    const auto it = std::find_if(components_.begin(), components_.end(),
+                                 [id](const Component& component) {
+                                     return component.id == id;
+                                 });
+    if (it == components_.end()) return false;
+
+    const std::string cleaned = name.empty() ? "Component " + std::to_string(id) : name;
+    if (it->name == cleaned) return false;
+    const Snapshot before = snapshot();
+    it->name = cleaned;
+    record(before);
+    touch();
+    return true;
+}
+
+bool Document::removeComponent(int id)
+{
+    const auto it = std::find_if(components_.begin(), components_.end(),
+                                 [id](const Component& component) {
+                                     return component.id == id;
+                                 });
+    if (it == components_.end()) return false;
+    const Snapshot before = snapshot();
+    components_.erase(it);
+    record(before);
+    touch();
+    return true;
+}
+
 std::vector<int> Document::groupFacesForFace(int face) const
 {
     std::vector<int> indices;
@@ -242,6 +339,17 @@ std::vector<int> Document::groupFacesForFace(int face) const
         }
         break;
     }
+    if (!indices.empty()) return indices;
+    for (const Component& component : components_) {
+        if (std::find(component.faceIds.begin(), component.faceIds.end(), id) ==
+            component.faceIds.end())
+            continue;
+        for (int member : component.faceIds) {
+            const int index = mesh_.faceIndexById(member);
+            if (index >= 0) indices.push_back(index);
+        }
+        break;
+    }
     return indices;
 }
 
@@ -251,6 +359,11 @@ bool Document::faceIsGrouped(int face) const
     if (id < 0) return false;
     for (const Group& group : groups_) {
         if (std::find(group.faceIds.begin(), group.faceIds.end(), id) != group.faceIds.end())
+            return true;
+    }
+    for (const Component& component : components_) {
+        if (std::find(component.faceIds.begin(), component.faceIds.end(), id) !=
+            component.faceIds.end())
             return true;
     }
     return false;
@@ -665,8 +778,10 @@ void Document::clear()
     guides_.clear();
     texts_.clear();
     groups_.clear();
+    components_.clear();
     selection_.clear();
     nextGroupId_ = 1;
+    nextComponentId_ = 1;
     record(before);
     touch();
 }
@@ -695,8 +810,10 @@ bool Document::undo()
     guides_ = std::move(state.guides);
     texts_ = std::move(state.texts);
     groups_ = std::move(state.groups);
+    components_ = std::move(state.components);
     selection_ = std::move(state.selection);
     nextGroupId_ = state.nextGroupId;
+    nextComponentId_ = state.nextComponentId;
     touch();
     return true;
 }
@@ -714,8 +831,10 @@ bool Document::redo()
     guides_ = std::move(state.guides);
     texts_ = std::move(state.texts);
     groups_ = std::move(state.groups);
+    components_ = std::move(state.components);
     selection_ = std::move(state.selection);
     nextGroupId_ = state.nextGroupId;
+    nextComponentId_ = state.nextComponentId;
     touch();
     return true;
 }

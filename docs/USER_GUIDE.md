@@ -116,7 +116,7 @@ undone edit happened, along with the geometry it referred to. Choosing a selecti
 undo step. Entities carry stable ids, so a selection follows its geometry when another edit
 renumbers the mesh (for example erasing an earlier face).
 
-### Groups
+### Groups and components
 
 Select one or more faces and choose Edit -> Make Group (Ctrl+G). A grouped face behaves like one
 object for selection: clicking any member selects the whole group, Shift-clicking toggles the whole
@@ -128,8 +128,13 @@ Groups are flat: the grouped faces are still part of the same mesh, so push/pull
 neighbouring faces across a group boundary. Membership is tracked by stable face id, so it survives
 undo, erasing one member, and saving/opening the document.
 
-Edit -> Groups… lists every group with its face count, and lets you select a group's faces, rename
-it, or ungroup it. Renaming is undoable.
+Edit -> Groups & Components… lists every group and component with its face count, and lets you
+select its faces, rename it, or remove it. Renaming and membership changes are undoable. A
+component is currently a named selection/transform unit stored in the document; reusable copies
+and independent component definitions are not implemented yet.
+
+The right-click menu offers Make Group and Make Component… when faces are selected. Making a
+component asks for its name.
 
 ### Rotate and Scale
 
@@ -162,7 +167,9 @@ Click a start point and an end point. The status bar shows the live distance, an
 measurement leaves a guide line between the two points. Guides read as infinite lines across the
 view but store only the measured segment. They are reference geometry: never part of the mesh, so
 they do not cut or push/pull. Points along a guide do snap (`On Guide`), which is what lets a
-guide line up the next line or rectangle. Erase a guide with the Eraser, or undo the measurement.
+guide line up the next line or rectangle. The measured length is shown in a small label aligned
+with the guide, and remains visible after the second point is committed. Erase a guide with the
+Eraser, or undo the measurement.
 
 ### Text
 
@@ -180,8 +187,9 @@ as usual.
 ## Files
 
 File -> New starts an empty document, Open and Save use Workbench's own `.wb` text format, and Save
-As picks a new path. The file stores faces, loose edges, guide lines, text labels and groups; undo
-history is not saved. Opening a malformed file leaves the current document untouched.
+As picks a new path. The file stores faces, loose edges, guide lines, text labels, groups, and
+components; undo history is not saved. Opening a malformed file leaves the current document
+untouched.
 
 The title bar shows the file name and a `*` while the model has unsaved changes. New, Open and
 closing the window ask whether to save, discard, or cancel first.

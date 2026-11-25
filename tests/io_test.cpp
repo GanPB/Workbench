@@ -137,12 +137,39 @@ void malformedFilesAreRefused()
     check(original.mesh().faceCount() == 1, "the source document is unchanged");
 }
 
+void componentsRoundTrip()
+{
+    wb::Document original;
+    original.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(1.0, 0.0, 0.0),
+                      wb::Vec3(1.0, 1.0, 0.0), wb::Vec3(0.0, 1.0, 0.0)});
+    original.addFace({wb::Vec3(3.0, 0.0, 0.0), wb::Vec3(4.0, 0.0, 0.0),
+                      wb::Vec3(4.0, 1.0, 0.0), wb::Vec3(3.0, 1.0, 0.0)});
+    original.createGroup({0}, "Walls");
+    original.createComponent({1}, "Door");
+    original.clearHistory();
+
+    std::stringstream stream;
+    std::string error;
+    check(wb::saveDocument(original, stream, &error), "saving components succeeds: " + error);
+
+    wb::Document loaded;
+    check(wb::loadDocument(loaded, stream, &error), "loading components succeeds: " + error);
+    check(loaded.groups().size() == 1, "the group survives beside a component");
+    check(loaded.components().size() == 1, "the component comes back");
+    if (!loaded.components().empty()) {
+        check(loaded.components()[0].name == "Door", "the component name comes back");
+        check(loaded.groupFacesForFace(1).size() == 1,
+              "the component resolves to its rebuilt face");
+    }
+}
+
 }  // namespace
 
 int main()
 {
     roundTrip();
     malformedFilesAreRefused();
+    componentsRoundTrip();
 
     if (g_failures == 0) {
         std::printf("io_test: all checks passed\n");

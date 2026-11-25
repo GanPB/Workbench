@@ -125,6 +125,9 @@ signals:
     /// Requests that the shell show the properties panel, typically from a
     /// context-menu action.
     void propertiesRequested();
+    void makeGroupRequested();
+    void makeComponentRequested();
+    void collectionsRequested();
 
     /// Prompt for the status bar: what the tool expects next, and what the
     /// cursor is currently snapped to.

@@ -80,8 +80,10 @@ PropertiesPanel::PropertiesPanel(QWidget* parent)
     setMinimumWidth(235);
     setMaximumWidth(420);
     setObjectName(QStringLiteral("propertiesPanel"));
+    setAttribute(Qt::WA_StyledBackground, true);
     setStyleSheet(QStringLiteral(
-        "#propertiesPanel { background: #f7f9fc; border-left: 1px solid #c5cedb; }"
+        "#propertiesPanel { background: #f7f9fc; border: 1px solid #b9c5d5; "
+        "border-radius: 15px; }"
         "QLabel#propertiesTitle { color: #273449; font-size: 14px; font-weight: 600; }"
         "QLabel#propertiesSummary { color: #526176; font-size: 12px; }"
         "QLabel#propertiesDetails { color: #273449; font-size: 12px; }"

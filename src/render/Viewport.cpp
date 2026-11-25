@@ -293,6 +293,51 @@ void Viewport::paintGL()
         }
     }
 
+    // Tape measurements remain readable after the guide is committed. The
+    // label is screen-facing but rotated to follow the measured segment, with
+    // a small light backing so it does not disappear into the model.
+    const auto drawMeasurementLabel = [this](QPainter& painter, const wb::Vec3& first,
+                                              const wb::Vec3& second, double distance) {
+        glm::dvec2 firstProjected;
+        glm::dvec2 secondProjected;
+        if (!camera_.project(first, firstProjected) || !camera_.project(second, secondProjected))
+            return;
+
+        const glm::dvec2 viewport = camera_.viewportSize();
+        const double scaleX = viewport.x > 0.0 ? width() / viewport.x : 1.0;
+        const double scaleY = viewport.y > 0.0 ? height() / viewport.y : 1.0;
+        const QPointF a(firstProjected.x * scaleX, firstProjected.y * scaleY);
+        const QPointF b(secondProjected.x * scaleX, secondProjected.y * scaleY);
+        const QPointF midpoint = (a + b) * 0.5;
+        const double screenLength = std::hypot(b.x() - a.x(), b.y() - a.y());
+        if (screenLength < 14.0) return;
+
+        double angle = std::atan2(b.y() - a.y(), b.x() - a.x()) * 180.0 / 3.14159265358979323846;
+        if (angle > 90.0 || angle < -90.0) angle += 180.0;
+
+        const QString label = QString::fromStdString(wb::formatLength(distance, unit_));
+        const QFontMetrics metrics(painter.font());
+        const QRectF box = metrics.boundingRect(label).adjusted(-5.0, -3.0, 5.0, 3.0);
+        painter.save();
+        painter.translate(midpoint);
+        painter.rotate(angle);
+        painter.setPen(QPen(QColor(67, 91, 126, 210), 1.0));
+        painter.setBrush(QColor(247, 249, 252, 232));
+        painter.drawRoundedRect(box, 4.0, 4.0);
+        painter.setPen(QColor(39, 52, 73));
+        painter.drawText(box, Qt::AlignCenter, label);
+        painter.restore();
+    };
+
+    if (!document_.guides().empty() || (tool_ == ToolKind::TapeMeasure && tapeTool_.hasStart())) {
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing, true);
+        for (const wb::Segment& guide : document_.guides())
+            drawMeasurementLabel(painter, guide.a, guide.b, glm::distance(guide.a, guide.b));
+        if (tool_ == ToolKind::TapeMeasure && tapeTool_.hasStart() && snap.valid)
+            drawMeasurementLabel(painter, tapeTool_.start(), snap.point, tapeTool_.distance());
+    }
+
     // Model text labels: screen-facing, anchored at their model point, so they
     // stay readable at any zoom or orbit.
     if (!document_.texts().empty()) {
@@ -1325,21 +1370,47 @@ void Viewport::contextMenuEvent(QContextMenuEvent* event)
     hasCursor_ = true;
 
     const wb::InferQuery query = inferQueryAt(event->pos());
-    selectTool_.hover(query);
-    const wb::SelectionKind kind = selectTool_.hoveredKind();
-    const int index = kind == wb::SelectionKind::Face
-                          ? selectTool_.hoveredFace()
-                          : kind == wb::SelectionKind::Edge ? selectTool_.hoveredEdge()
-                                                            : selectTool_.hoveredVertex();
+    const wb::Selection& current = document_.selection();
+    const auto contains = [](const std::vector<int>& values, int value) {
+        return std::find(values.begin(), values.end(), value) != values.end();
+    };
+
+    // Prefer a selected entity under the pointer over a more specific but
+    // unselected vertex/edge hit. This keeps a multi-selection intact when the
+    // user right-clicks one of its corners or boundary edges.
+    wb::SelectionKind kind = wb::SelectionKind::None;
+    int index = -1;
+    const int vertexHit = wb::pickVertex(document_.mesh(), camera_, query.screen,
+                                         query.tolerancePixels);
+    const int edgeHit = wb::pickEdge(document_.mesh(), camera_, query.screen,
+                                     query.tolerancePixels);
+    const int faceHit = wb::pickFace(document_.mesh(), camera_, query.screen);
+    if (contains(current.vertices, vertexHit)) {
+        kind = wb::SelectionKind::Vertex;
+        index = vertexHit;
+    } else if (contains(current.edges, edgeHit)) {
+        kind = wb::SelectionKind::Edge;
+        index = edgeHit;
+    } else if (contains(current.faces, faceHit)) {
+        kind = wb::SelectionKind::Face;
+        index = faceHit;
+    } else {
+        selectTool_.hover(query);
+        kind = selectTool_.hoveredKind();
+        index = kind == wb::SelectionKind::Face
+                    ? selectTool_.hoveredFace()
+                    : kind == wb::SelectionKind::Edge ? selectTool_.hoveredEdge()
+                                                      : selectTool_.hoveredVertex();
+    }
     const bool hasTarget = kind != wb::SelectionKind::None && index >= 0;
-    bool targetSelected = false;
+    const bool targetSelected = hasTarget &&
+                                ((kind == wb::SelectionKind::Face &&
+                                  contains(current.faces, index)) ||
+                                 (kind == wb::SelectionKind::Edge &&
+                                  contains(current.edges, index)) ||
+                                 (kind == wb::SelectionKind::Vertex &&
+                                  contains(current.vertices, index)));
     if (hasTarget) {
-        const std::vector<int>* selected = kind == wb::SelectionKind::Face
-                                               ? &document_.selection().faces
-                                               : kind == wb::SelectionKind::Edge
-                                                     ? &document_.selection().edges
-                                                     : &document_.selection().vertices;
-        targetSelected = std::find(selected->begin(), selected->end(), index) != selected->end();
         if (!targetSelected) {
             if (selectTool_.click(query, false)) emit selectionChanged();
             updateHighlight();
@@ -1378,6 +1449,15 @@ void Viewport::contextMenuEvent(QContextMenuEvent* event)
 
         QAction* clearAction = menu.addAction(tr("Clear Selection"));
         connect(clearAction, &QAction::triggered, this, [this] { cancelTool(); });
+
+        if (!document_.selection().faces.empty()) {
+            QAction* groupAction = menu.addAction(tr("Make Group"));
+            connect(groupAction, &QAction::triggered, this,
+                    &Viewport::makeGroupRequested);
+            QAction* componentAction = menu.addAction(tr("Make Component…"));
+            connect(componentAction, &QAction::triggered, this,
+                    &Viewport::makeComponentRequested);
+        }
     } else {
         QAction* clearAction = menu.addAction(tr("Clear Selection"));
         clearAction->setEnabled(!document_.selection().empty());
@@ -1398,6 +1478,8 @@ void Viewport::contextMenuEvent(QContextMenuEvent* event)
         camera_.reset();
         refreshView();
     });
+    QAction* collectionsAction = menu.addAction(tr("Groups & Components…"));
+    connect(collectionsAction, &QAction::triggered, this, &Viewport::collectionsRequested);
 
     menu.exec(event->globalPos());
     event->accept();

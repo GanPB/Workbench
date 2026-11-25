@@ -29,7 +29,6 @@
 #include <QPolygonF>
 #include <QPushButton>
 #include <QStatusBar>
-#include <QSplitter>
 #include <QTimer>
 #include <QToolButton>
 #include <QVariant>
@@ -243,6 +242,7 @@ MainWindow::MainWindow(QWidget* parent)
     createMenus();
     createToolBar();
     createBottomBar();
+    layoutPropertiesPanel();
 
     modeLabel_ = new QLabel(this);
     statusBar()->addPermanentWidget(modeLabel_);
@@ -256,6 +256,9 @@ MainWindow::MainWindow(QWidget* parent)
     connect(viewport_, &Viewport::propertiesRequested, this, [this] {
         setPropertiesVisible(true);
     });
+    connect(viewport_, &Viewport::makeGroupRequested, this, &MainWindow::makeGroup);
+    connect(viewport_, &Viewport::makeComponentRequested, this, &MainWindow::makeComponent);
+    connect(viewport_, &Viewport::collectionsRequested, this, &MainWindow::showGroups);
     savedRevision_ = viewport_->document().revision();
     updateWindowTitle();
     refreshProperties();
@@ -368,21 +371,7 @@ void MainWindow::createMenus()
     auto* groupAct = editMenu->addAction(tr("Make &Group"));
     groupAct->setShortcut(QKeySequence(tr("Ctrl+G")));
     groupAct->setShortcutContext(Qt::WidgetWithChildrenShortcut);
-    connect(groupAct, &QAction::triggered, this, [this] {
-        const std::vector<int>& faces = viewport_->document().selection().faces;
-        if (faces.empty()) {
-            statusBar()->showMessage(tr("Select faces to group first."), 3000);
-            return;
-        }
-        if (viewport_->document().createGroup(faces, std::string()) < 0) {
-            statusBar()->showMessage(tr("Could not group that selection."), 3000);
-            return;
-        }
-        viewport_->refreshView();
-        statusBar()->showMessage(tr("Grouped %n face(s).", nullptr,
-                                    static_cast<int>(faces.size())),
-                                 3000);
-    });
+    connect(groupAct, &QAction::triggered, this, &MainWindow::makeGroup);
     viewport_->addAction(groupAct);
 
     auto* deleteAct = editMenu->addAction(tr("&Delete"));
@@ -425,7 +414,7 @@ void MainWindow::createMenus()
     });
     viewport_->addAction(ungroupAct);
 
-    auto* groupsAct = editMenu->addAction(tr("G&roups…"));
+    auto* groupsAct = editMenu->addAction(tr("Groups & Components…"));
     connect(groupsAct, &QAction::triggered, this, &MainWindow::showGroups);
 
     QMenu* viewMenu = menuBar()->addMenu(tr("&View"));
@@ -630,7 +619,10 @@ void MainWindow::layoutToolPalette()
 
 bool MainWindow::eventFilter(QObject* watched, QEvent* event)
 {
-    if (watched == viewport_ && event->type() == QEvent::Resize) layoutToolPalette();
+    if (watched == viewport_ && event->type() == QEvent::Resize) {
+        layoutToolPalette();
+        layoutPropertiesPanel();
+    }
     return QMainWindow::eventFilter(watched, event);
 }
 
@@ -698,18 +690,16 @@ void MainWindow::createBottomBar()
     auto* outer = new QVBoxLayout(container);
     outer->setContentsMargins(0, 0, 0, 0);
     outer->setSpacing(0);
-    centralSplitter_ = new QSplitter(Qt::Horizontal, container);
-    centralSplitter_->setChildrenCollapsible(false);
-    centralSplitter_->setStretchFactor(0, 1);
-    centralSplitter_->setStretchFactor(1, 0);
-    centralSplitter_->addWidget(viewport_);
-    propertiesPanel_ = new PropertiesPanel(centralSplitter_);
+    propertiesPanel_ = new PropertiesPanel(viewport_);
+    auto* shadow = new QGraphicsDropShadowEffect(propertiesPanel_);
+    shadow->setBlurRadius(22);
+    shadow->setOffset(0, 5);
+    shadow->setColor(QColor(28, 38, 58, 80));
+    propertiesPanel_->setGraphicsEffect(shadow);
     connect(propertiesPanel_, &PropertiesPanel::collapseRequested, this, [this] {
         setPropertiesVisible(false);
     });
-    centralSplitter_->addWidget(propertiesPanel_);
-    centralSplitter_->setSizes({900, propertiesWidth_});
-    outer->addWidget(centralSplitter_, 1);
+    outer->addWidget(viewport_, 1);
     outer->addWidget(bar);
 
     setCentralWidget(container);
@@ -717,22 +707,31 @@ void MainWindow::createBottomBar()
 
 void MainWindow::setPropertiesVisible(bool visible)
 {
-    if (!propertiesPanel_ || !centralSplitter_) return;
-
-    if (!visible) {
-        const QList<int> sizes = centralSplitter_->sizes();
-        if (sizes.size() > 1 && sizes[1] > 0) propertiesWidth_ = sizes[1];
-        propertiesPanel_->hide();
-    } else {
-        propertiesPanel_->show();
-        const int total = std::max(1, centralSplitter_->width());
-        propertiesWidth_ = std::clamp(propertiesWidth_, 235, std::max(235, total - 320));
-        centralSplitter_->setSizes({std::max(320, total - propertiesWidth_), propertiesWidth_});
+    if (!propertiesPanel_) return;
+    propertiesPanel_->setVisible(visible);
+    if (visible) {
+        layoutPropertiesPanel();
         refreshProperties();
     }
 
     if (propertiesAct_ && propertiesAct_->isChecked() != visible)
         propertiesAct_->setChecked(visible);
+}
+
+void MainWindow::layoutPropertiesPanel()
+{
+    if (!propertiesPanel_ || !viewport_ || viewport_->width() <= 0 || viewport_->height() <= 0)
+        return;
+
+    constexpr int kEdge = 22;
+    constexpr int kWidth = 286;
+    const int width = std::min(kWidth, std::max(235, viewport_->width() - 2 * kEdge));
+    const int maxHeight = std::max(170, viewport_->height() - 2 * kEdge);
+    const int height = std::min(std::max(propertiesPanel_->sizeHint().height(), 190), maxHeight);
+    const int x = std::max(kEdge, viewport_->width() - width - kEdge);
+    const int y = std::max(kEdge, (viewport_->height() - height) / 2);
+    propertiesPanel_->setGeometry(x, y, width, height);
+    propertiesPanel_->raise();
 }
 
 void MainWindow::refreshProperties()
@@ -741,12 +740,55 @@ void MainWindow::refreshProperties()
         propertiesPanel_->setDocument(viewport_->document(), viewport_->unit());
 }
 
+void MainWindow::makeGroup()
+{
+    const std::vector<int> faces = viewport_->document().selection().faces;
+    if (faces.empty()) {
+        statusBar()->showMessage(tr("Select faces to group first."), 3000);
+        return;
+    }
+    if (viewport_->document().createGroup(faces, std::string()) < 0) {
+        statusBar()->showMessage(tr("Could not group that selection."), 3000);
+        return;
+    }
+    viewport_->refreshView();
+    refreshProperties();
+    refreshStatus();
+    updateWindowTitle();
+    statusBar()->showMessage(tr("Grouped %n face(s).", nullptr, static_cast<int>(faces.size())),
+                             3000);
+}
+
+void MainWindow::makeComponent()
+{
+    const std::vector<int> faces = viewport_->document().selection().faces;
+    if (faces.empty()) {
+        statusBar()->showMessage(tr("Select faces to make a component first."), 3000);
+        return;
+    }
+
+    bool accepted = false;
+    const QString name = QInputDialog::getText(
+        this, tr("Make Component"), tr("Name:"), QLineEdit::Normal, tr("Component"), &accepted);
+    if (!accepted) return;
+
+    if (viewport_->document().createComponent(faces, name.trimmed().toStdString()) < 0) {
+        statusBar()->showMessage(tr("Could not make a component from that selection."), 3000);
+        return;
+    }
+    viewport_->refreshView();
+    refreshProperties();
+    refreshStatus();
+    updateWindowTitle();
+    statusBar()->showMessage(tr("Component created."), 3000);
+}
+
 void MainWindow::showGroups()
 {
     wb::Document& document = viewport_->document();
 
     QDialog dialog(this);
-    dialog.setWindowTitle(tr("Groups"));
+    dialog.setWindowTitle(tr("Groups & Components"));
     dialog.resize(380, 280);
 
     auto* layout = new QVBoxLayout(&dialog);
@@ -756,64 +798,104 @@ void MainWindow::showGroups()
     auto* buttons = new QHBoxLayout();
     auto* selectButton = new QPushButton(tr("Select"), &dialog);
     auto* renameButton = new QPushButton(tr("Rename…"), &dialog);
-    auto* ungroupButton = new QPushButton(tr("Ungroup"), &dialog);
+    auto* ungroupButton = new QPushButton(tr("Remove"), &dialog);
     buttons->addWidget(selectButton);
     buttons->addWidget(renameButton);
     buttons->addWidget(ungroupButton);
     buttons->addStretch(1);
     layout->addLayout(buttons);
 
-    const auto selectedGroup = [list, &document]() -> const wb::Group* {
+    const auto selectedCollection = [list, &document]() {
+        std::pair<bool, int> result{false, -1};
         QListWidgetItem* item = list->currentItem();
-        if (!item) return nullptr;
-        const int id = item->data(Qt::UserRole).toInt();
-        for (const wb::Group& group : document.groups()) {
-            if (group.id == id) return &group;
-        }
-        return nullptr;
+        if (!item) return result;
+        result.first = item->data(Qt::UserRole + 1).toBool();
+        result.second = item->data(Qt::UserRole).toInt();
+        return result;
     };
 
     const std::function<void()> refresh = [list, &document] {
         list->clear();
         for (const wb::Group& group : document.groups()) {
             auto* item = new QListWidgetItem(
-                tr("%1 — %n face(s)", nullptr, static_cast<int>(group.faceIds.size()))
+                tr("Group · %1 — %n face(s)", nullptr, static_cast<int>(group.faceIds.size()))
                     .arg(QString::fromStdString(group.name)),
                 list);
             item->setData(Qt::UserRole, group.id);
+            item->setData(Qt::UserRole + 1, false);
+        }
+        for (const wb::Component& component : document.components()) {
+            auto* item = new QListWidgetItem(
+                tr("Component · %1 — %n face(s)", nullptr,
+                   static_cast<int>(component.faceIds.size()))
+                    .arg(QString::fromStdString(component.name)),
+                list);
+            item->setData(Qt::UserRole, component.id);
+            item->setData(Qt::UserRole + 1, true);
         }
         if (list->count() > 0) list->setCurrentRow(0);
     };
 
-    connect(selectButton, &QPushButton::clicked, this, [this, &selectedGroup] {
-        const wb::Group* group = selectedGroup();
-        if (!group) return;
+    connect(selectButton, &QPushButton::clicked, this, [this, &selectedCollection, &document] {
+        const auto selected = selectedCollection();
+        if (selected.second < 0) return;
         std::vector<int> faces;
-        for (int faceId : group->faceIds) {
-            const int face = viewport_->document().mesh().faceIndexById(faceId);
-            if (face >= 0) faces.push_back(face);
+        const auto addFaces = [&faces, &document](const std::vector<int>& ids) {
+            for (int faceId : ids) {
+                const int face = document.mesh().faceIndexById(faceId);
+                if (face >= 0) faces.push_back(face);
+            }
+        };
+        if (selected.first) {
+            for (const wb::Component& component : document.components()) {
+                if (component.id == selected.second) addFaces(component.faceIds);
+            }
+        } else {
+            for (const wb::Group& group : document.groups()) {
+                if (group.id == selected.second) addFaces(group.faceIds);
+            }
         }
         viewport_->selectFaces(faces);
     });
 
-    connect(renameButton, &QPushButton::clicked, this, [this, &selectedGroup, &refresh] {
-        const wb::Group* group = selectedGroup();
-        if (!group) return;
+    connect(renameButton, &QPushButton::clicked, this,
+            [this, &selectedCollection, &refresh, &document] {
+        const auto selected = selectedCollection();
+        if (selected.second < 0) return;
+        QString oldName;
+        if (selected.first) {
+            for (const wb::Component& component : document.components())
+                if (component.id == selected.second) oldName = QString::fromStdString(component.name);
+        } else {
+            for (const wb::Group& group : document.groups())
+                if (group.id == selected.second) oldName = QString::fromStdString(group.name);
+        }
         bool accepted = false;
         const QString name = QInputDialog::getText(
-            this, tr("Rename Group"), tr("Name:"), QLineEdit::Normal,
-            QString::fromStdString(group->name), &accepted);
+            this, selected.first ? tr("Rename Component") : tr("Rename Group"), tr("Name:"),
+            QLineEdit::Normal, oldName, &accepted);
         if (!accepted || name.trimmed().isEmpty()) return;
-        viewport_->document().renameGroup(group->id, name.trimmed().toStdString());
+        if (selected.first)
+            document.renameComponent(selected.second, name.trimmed().toStdString());
+        else
+            document.renameGroup(selected.second, name.trimmed().toStdString());
         refresh();
+        refreshStatus();
+        updateWindowTitle();
     });
 
-    connect(ungroupButton, &QPushButton::clicked, this, [this, &selectedGroup, &refresh] {
-        const wb::Group* group = selectedGroup();
-        if (!group) return;
-        viewport_->document().removeGroup(group->id);
+    connect(ungroupButton, &QPushButton::clicked, this,
+            [this, &selectedCollection, &refresh, &document] {
+        const auto selected = selectedCollection();
+        if (selected.second < 0) return;
+        if (selected.first)
+            document.removeComponent(selected.second);
+        else
+            document.removeGroup(selected.second);
         refresh();
         viewport_->refreshView();
+        refreshStatus();
+        updateWindowTitle();
     });
 
     refresh();
