@@ -965,6 +965,8 @@ void PushPullTool::activate()
     boundary_.clear();
     offset_ = 0.0;
     createNew_ = false;
+    hasScreen_ = false;
+    lastScreen_ = {0.0, 0.0};
     preview_.clear();
 }
 
@@ -979,6 +981,14 @@ void PushPullTool::hover(const InferQuery& query)
         preview_.clear();
         return;
     }
+
+    // Camera motion can trigger a hover refresh without any cursor motion.
+    // Push/pull is driven by the cursor's movement, so keep the current offset
+    // while zooming, orbiting, or panning and measure again only after the
+    // cursor reaches a new screen position.
+    if (hasScreen_ && glm::distance(query.screen, lastScreen_) <= 1e-9) return;
+    lastScreen_ = query.screen;
+    hasScreen_ = true;
 
     // Pointing at another face snaps the push/pull onto that face's plane, the
     // "push/pull to here" behaviour. Typed distances still win when entered.
@@ -1028,6 +1038,8 @@ void PushPullTool::selectFace(const InferQuery& query)
     }
     if (!boundary_.empty()) origin_ = sum / static_cast<double>(boundary_.size());
     offset_ = 0.0;
+    lastScreen_ = query.screen;
+    hasScreen_ = true;
     updatePreview();
 }
 

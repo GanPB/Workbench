@@ -546,6 +546,8 @@ private:
     Vec3 normal_{0.0, 0.0, 1.0};
     double offset_ = 0.0;
     bool createNew_ = false;
+    bool hasScreen_ = false;
+    glm::dvec2 lastScreen_{0.0};
     std::vector<Vec3> preview_;
 };
 

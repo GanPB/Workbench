@@ -2,9 +2,20 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
-Last updated: 2026-11-25 (session 35: improve snap markers and fine inference)
+Last updated: 2026-11-25 (session 36: keep push/pull stable during camera movement)
 Current milestone: **M1–M6 — done**, every toolbar tool works, plus push/pull-to-here
 Next milestone: arcs/fillets and hole support; scale handles
+
+## Session 36 — push/pull follows cursor movement only
+
+Push/pull now remembers the last cursor screen position after a face is selected. Hover refreshes
+caused by wheel zoom, orbit, or pan leave the current extrusion offset and preview unchanged; moving
+the cursor to a new position still measures the distance along the face normal. This prevents the
+perspective from changing the extrusion while the user is only navigating the view.
+
+`tools_test` covers a selected face whose camera is zoomed without cursor movement. Build and the
+tools test pass; the known full-suite limitation remains that `render_smoke` cannot create a GL
+context on this display-less environment.
 
 ## Session 35 — clearer point snaps and millimetre-scale inference
 

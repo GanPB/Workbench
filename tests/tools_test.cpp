@@ -352,6 +352,17 @@ void pushPullExtrudesFace()
           "the first click only selects");
     check(tool.hasFace(), "a face is selected for pulling");
 
+    // A camera zoom refreshes the hover query at the same cursor position, but
+    // must not change the distance established by the cursor.
+    wb::InferQuery pullQuery = queryAt(camera, document, wb::Vec3(1.0, 1.0, 0.0));
+    pullQuery.screen.y -= 20.0;
+    tool.hover(pullQuery);
+    const double beforeZoom = tool.offset();
+    camera.zoom(1.0, pullQuery.screen);
+    tool.hover(pullQuery);
+    check(near(tool.offset(), beforeZoom, 1e-12),
+          "zooming without cursor movement does not change push/pull distance");
+
     check(tool.applyDistance(2.0), "a typed distance extrudes the face");
     check(!tool.hasFace(), "the tool resets after committing");
 
