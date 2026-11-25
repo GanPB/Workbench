@@ -812,7 +812,16 @@ bool Mesh::rotateVertices(const std::vector<int>& vertices, const Vec3& pivot, c
 
 bool Mesh::scaleVertices(const std::vector<int>& vertices, const Vec3& pivot, double factor)
 {
-    if (vertices.empty() || !std::isfinite(factor) || factor <= kGeometryEpsilon) return false;
+    return scaleVertices(vertices, pivot, Vec3(factor));
+}
+
+bool Mesh::scaleVertices(const std::vector<int>& vertices, const Vec3& pivot,
+                         const Vec3& factors)
+{
+    if (vertices.empty()) return false;
+    for (int axis = 0; axis < 3; ++axis) {
+        if (!std::isfinite(factors[axis]) || factors[axis] <= kGeometryEpsilon) return false;
+    }
 
     std::vector<int> moved;
     std::vector<Vec3> targets;
@@ -823,7 +832,7 @@ bool Mesh::scaleVertices(const std::vector<int>& vertices, const Vec3& pivot, do
         if (index < 0 || index >= vertexCount()) return false;
         if (std::find(moved.begin(), moved.end(), index) != moved.end()) continue;
         moved.push_back(index);
-        targets.push_back(pivot + (vertices_[index].position - pivot) * factor);
+        targets.push_back(pivot + (vertices_[index].position - pivot) * factors);
     }
     return applyVertexTargets(moved, targets);
 }

@@ -361,7 +361,10 @@ public:
     bool hasPivot() const { return hasPivot_; }
     bool hasReference() const { return hasReference_; }
     const Vec3& pivot() const { return pivot_; }
-    double factor() const { return factor_; }
+    /// X multiplier; the mouse path scales uniformly, typed input can set all
+    /// three axes.
+    double factor() const { return factors_.x; }
+    const Vec3& factors() const { return factors_; }
     int hoveredFace() const { return hoveredFace_; }
     int hoveredEdge() const { return hoveredEdge_; }
     int hoveredVertex() const { return hoveredVertex_; }
@@ -371,6 +374,9 @@ public:
     bool click(const InferQuery& query);
     bool applyFactor(double factor);
     bool previewFactor(double factor);
+    /// Scales by separate X, Y and Z multipliers.
+    bool applyFactors(const Vec3& factors);
+    bool previewFactors(const Vec3& factors);
 
     const std::vector<Vec3>& previewLines() const { return preview_; }
     std::string prompt(Unit unit) const;
@@ -389,7 +395,7 @@ private:
     bool hasPivot_ = false;
     bool hasReference_ = false;
     double referenceDistance_ = 0.0;
-    double factor_ = 1.0;
+    Vec3 factors_{1.0, 1.0, 1.0};
     int hoveredFace_ = -1;
     int hoveredEdge_ = -1;
     int hoveredVertex_ = -1;

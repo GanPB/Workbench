@@ -305,8 +305,14 @@ bool Document::rotateVertices(const std::vector<int>& vertices, const Vec3& pivo
 
 bool Document::scaleVertices(const std::vector<int>& vertices, const Vec3& pivot, double factor)
 {
+    return scaleVertices(vertices, pivot, Vec3(factor));
+}
+
+bool Document::scaleVertices(const std::vector<int>& vertices, const Vec3& pivot,
+                             const Vec3& factors)
+{
     const Snapshot before = snapshot();
-    if (!mesh_.scaleVertices(vertices, pivot, factor)) return false;
+    if (!mesh_.scaleVertices(vertices, pivot, factors)) return false;
 
     record(before);
     touch();

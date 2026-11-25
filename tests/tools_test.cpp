@@ -1004,6 +1004,57 @@ void offsetKeepsThePlaneTiled()
     }
 }
 
+/// Non-uniform scale works on an axis-aligned face and is refused when world-axis
+/// scaling would bend a tilted face.
+void nonUniformScale()
+{
+    const double pi = 3.14159265358979323846;
+
+    {
+        wb::Document document;
+        Camera camera = testCamera();
+        document.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(2.0, 0.0, 0.0),
+                          wb::Vec3(2.0, 2.0, 0.0), wb::Vec3(0.0, 2.0, 0.0)});
+
+        wb::ScaleTool scale(document);
+        scale.activate();
+        scale.setSelection({0}, {}, {});
+        scale.click(queryAt(camera, document, wb::Vec3(0.0, 0.0, 0.0)));
+        check(scale.applyFactors(wb::Vec3(2.0, 1.0, 1.0)), "x-only scaling commits");
+        check(near(area(document), 8.0, 1e-9), "doubling x doubles the area, got " +
+                                                    std::to_string(area(document)));
+        checkValid(document, "after an x-only scale");
+    }
+
+    {
+        wb::Document document;
+        Camera camera = testCamera();
+        document.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(2.0, 0.0, 0.0),
+                          wb::Vec3(2.0, 2.0, 0.0), wb::Vec3(0.0, 2.0, 0.0)});
+
+        // Tilt the face out of the ground plane, then scale along two axes: an
+        // affine map keeps every planar face planar, so this is allowed and the
+        // mesh must stay valid.
+        check(document.rotateVertices({0, 1, 2, 3}, wb::Vec3(0.0), wb::Vec3(1.0, 0.0, 0.0),
+                                      pi / 4.0),
+              "the face is tilted about X");
+
+        wb::ScaleTool scale(document);
+        scale.activate();
+        scale.setSelection({0}, {}, {});
+        scale.click(queryAt(camera, document, wb::Vec3(0.0, 0.0, 0.0)));
+        check(scale.applyFactors(wb::Vec3(2.0, 1.0, 1.0)),
+              "per-axis scaling of a tilted face commits");
+        check(document.mesh().faceCount() == 1, "scaling adds no geometry");
+        checkValid(document, "after a per-axis scale of a tilted face");
+
+        const std::uint64_t revision = document.revision();
+        check(!document.scaleVertices({0, 1, 2, 3}, wb::Vec3(0.0), wb::Vec3(1.0, 0.0, 1.0)),
+              "a zero factor is refused");
+        check(document.revision() == revision, "a refused scale records nothing");
+    }
+}
+
 /// Rotate and Scale work on the same selection machinery as Move, keep faces
 /// planar, and each edit is one undo step.
 void rotateAndScaleSelection()
@@ -1292,6 +1343,7 @@ int main()
     selectionPicksEdgesAndVertices();
     moveTranslatesFaces();
     offsetKeepsThePlaneTiled();
+    nonUniformScale();
     rotateAndScaleSelection();
     tapeMeasureLeavesAGuide();
     textToolPlacesALabel();

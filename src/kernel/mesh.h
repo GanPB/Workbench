@@ -124,6 +124,11 @@ public:
     /// Scales the given vertices uniformly about `pivot` by `factor`.
     bool scaleVertices(const std::vector<int>& vertices, const Vec3& pivot, double factor);
 
+    /// Scales along the world axes: `factors` holds the X, Y and Z multipliers.
+    /// The planarity guard refuses a scale that would bend a face.
+    bool scaleVertices(const std::vector<int>& vertices, const Vec3& pivot,
+                       const Vec3& factors);
+
     /// Translates every vertex used by `faces` by `delta`, dragging the
     /// neighbours that share them. Refused (and rolled back) when a face would
     /// be left non-planar, because that would need new geometry rather than a

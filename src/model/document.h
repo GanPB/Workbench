@@ -85,6 +85,9 @@ public:
 
     /// Scale: scales the given vertices uniformly about `pivot`, as one step.
     bool scaleVertices(const std::vector<int>& vertices, const Vec3& pivot, double factor);
+    /// Scale along the world axes (X, Y, Z multipliers), as one step.
+    bool scaleVertices(const std::vector<int>& vertices, const Vec3& pivot,
+                       const Vec3& factors);
 
     /// Tape Measure: a guide line. Guides are reference geometry only: they are
     /// drawn, but they are not part of the mesh and never snap or cut.

@@ -2,9 +2,9 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
-Last updated: 2026-11-25 (session 21: Offset tool)
+Last updated: 2026-11-25 (session 22: per-axis scaling)
 Current milestone: **M1–M6 — done**, plus Offset, so every tool in the toolbar works
-Next milestone: non-uniform Scale, push/pull to another face, and a group inspector
+Next milestone: push/pull to another face, then a group inspector
 
 ---
 
@@ -27,6 +27,34 @@ verification goes through `tests/render_smoke.cpp` rather than running the app.
 `render_smoke` needs a GL context. In session 18 it could create one, and the full suite passed
 6/6. In sessions where the platform plugin has no GL integration the run is 5/6; that is an
 environment failure, not a geometry or rendering assertion failure.
+
+## Session 22 — per-axis scaling
+
+Scale stays uniform when driven by the mouse (one factor from the reference distance), but typed
+input now accepts three factors: `2,1,1` scales X by 2 and leaves Y and Z alone. `Viewport` parses
+those as plain numbers before the unit-aware length path, because a scale factor is not a project
+length (0.5 is legitimate even though fractional millimetres are not); Rotate's typed degrees moved
+to the same path. `Mesh::scaleVertices` gained a `Vec3 factors` overload; the single-factor version
+delegates to it.
+
+An affine map takes planes to planes, so a non-uniform world-axis scale cannot leave a face
+non-planar; the shared planarity guard therefore never refuses one. Zero, negative and non-finite
+factors are refused before touching the mesh. This is worth remembering for any future
+shear/skew transform: those *can* bend faces, and the guard will catch them.
+
+### Verification
+
+```
+cmake --build build           -> succeeds without warnings
+ctest --output-on-failure     -> 6/6 passed
+tools_test  2x2 face scaled 2,1,1: area 8, one face, valid; a face tilted about X then scaled
+            2,1,1 stays valid; a zero factor is refused and records no revision
+```
+
+### Limits
+
+- Per-axis scaling is typed only; the mouse path remains uniform, and there are no scale handles.
+- The three factors are along the world axes, not the selection's own axes.
 
 ## Session 21 — Offset
 
@@ -1183,9 +1211,9 @@ MSAA interaction with 1px lines — both need a machine with a display to confir
 
 In order:
 
-1. Non-uniform Scale (per-axis handles or a `x,y,z` factor entry).
-2. Push/pull to another face ("push/pull to here").
-3. Groups in the UI: a list or inspector, rename, and an explicit group-level transform.
+1. Push/pull to another face ("push/pull to here").
+2. Groups in the UI: a list or inspector, rename, and an explicit group-level transform.
+3. Scale handles for non-uniform scaling with the mouse.
 4. Offset for arcs/fillets and for loops with holes, once hole triangulation exists.
 5. Undo stack as command deltas if snapshot size ever becomes a problem.
 

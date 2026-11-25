@@ -864,6 +864,33 @@ bool Viewport::previewMeasurement(const QString& text)
 {
     if (tool_ == ToolKind::None) return false;
 
+    // Angles and scale factors are plain numbers, not project lengths, so they
+    // are parsed before the unit-aware path (a 0.5 scale factor is legitimate
+    // even though fractional millimetres are not).
+    if (tool_ == ToolKind::Rotate || tool_ == ToolKind::Scale) {
+        const std::vector<std::string> parts = wb::splitMeasurement(text.toStdString());
+        if (parts.empty() || parts.size() > 3) return false;
+
+        double numbers[3] = {0.0, 0.0, 0.0};
+        for (std::size_t i = 0; i < parts.size(); ++i) {
+            if (!parsePlainNumber(QString::fromStdString(parts[i]), &numbers[i])) return false;
+        }
+
+        const bool previewed =
+            tool_ == ToolKind::Rotate
+                ? parts.size() == 1 && rotateTool_.previewAngle(numbers[0] * kDegreesToRadians)
+                : parts.size() == 1
+                      ? scaleTool_.previewFactor(numbers[0])
+                      : scaleTool_.previewFactors(
+                            wb::Vec3(numbers[0], numbers[1], numbers[2]));
+        if (!previewed) return false;
+
+        updateOverlay();
+        emitToolStatus();
+        update();
+        return true;
+    }
+
     std::vector<double> values;
     for (const std::string& part : wb::splitMeasurement(text.toStdString())) {
         double value = 0.0;
@@ -962,8 +989,11 @@ bool Viewport::submitMeasurement(const QString& text, QString* error)
         return fail(tr("Tape Measure takes two clicks; there is nothing to type."));
 
     if (tool_ == ToolKind::Rotate) {
+        const std::vector<std::string> parts = wb::splitMeasurement(text.toStdString());
         double degrees = 0.0;
-        if (!parsePlainNumber(text, &degrees)) return fail(tr("Type an angle in degrees."));
+        if (parts.size() != 1 ||
+            !parsePlainNumber(QString::fromStdString(parts.front()), &degrees))
+            return fail(tr("Type an angle in degrees."));
         if (!rotateTool_.hasPivot()) return fail(tr("Click the pivot point first."));
         if (!rotateTool_.applyAngle(degrees * kDegreesToRadians))
             return fail(tr("That angle was not usable."));
@@ -975,10 +1005,22 @@ bool Viewport::submitMeasurement(const QString& text, QString* error)
     }
 
     if (tool_ == ToolKind::Scale) {
-        double factor = 0.0;
-        if (!parsePlainNumber(text, &factor)) return fail(tr("Type a scale factor."));
+        const std::vector<std::string> parts = wb::splitMeasurement(text.toStdString());
+        if (parts.empty() || parts.size() > 3)
+            return fail(tr("Type a factor, or x,y,z for per-axis scaling."));
+
+        double numbers[3] = {0.0, 0.0, 0.0};
+        for (std::size_t i = 0; i < parts.size(); ++i) {
+            if (!parsePlainNumber(QString::fromStdString(parts[i]), &numbers[i]))
+                return fail(tr("Type a factor, or x,y,z for per-axis scaling."));
+        }
         if (!scaleTool_.hasPivot()) return fail(tr("Click the pivot point first."));
-        if (!scaleTool_.applyFactor(factor)) return fail(tr("That factor was not usable."));
+
+        const bool changed =
+            parts.size() == 1
+                ? scaleTool_.applyFactor(numbers[0])
+                : scaleTool_.applyFactors(wb::Vec3(numbers[0], numbers[1], numbers[2]));
+        if (!changed) return fail(tr("That factor was not usable."));
         rebuildModel();
         updateHighlight();
         updateOverlay();

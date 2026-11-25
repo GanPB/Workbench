@@ -102,8 +102,9 @@ selection; with nothing selected, the first click picks the entity under the cur
   about the face's normal; in empty space, about the vertical axis. Typing a number enters degrees
   directly and previews the turn before Enter commits it.
 - **Scale**: click the pivot, then a reference point that represents the original size, then a
-  point at the new distance. Typing a number enters the scale factor (for example `2`) once the
-  pivot is set. Scaling is uniform, so faces stay planar.
+  point at the new distance. Typing one number enters a uniform factor (for example `2`) once the
+  pivot is set; typing three, such as `2,1,1`, scales X, Y and Z separately. Mouse scaling is
+  always uniform, and there are no scale handles yet.
 
 Both tools keep connected faces planar; an edit that would bend one is refused and changes
 nothing. Each committed rotation or scale is one undo step.
@@ -215,7 +216,8 @@ readable during close-up work. Typed values and readouts still use whole millime
 - Rectangles, circles, and polygons are currently drawn on the ground plane.
 - Loose lines are inferable and can close into faces, but are not yet part of edge/vertex selection.
 - Face box selection does not yet select edges or vertices.
-- Rotate turns about an edge, a face normal, or the vertical axis; Scale is always uniform.
+- Rotate turns about an edge, a face normal, or the vertical axis. Scale is uniform with the
+  mouse; per-axis factors are typed only, and they follow the world axes.
 - Offset works on one face at a time and uses straight miters; there are no arcs or fillets.
 - Groups are flat and have no inspector, rename dialog or nesting yet.
 - Grouped geometry is not isolated from its neighbours during push/pull.

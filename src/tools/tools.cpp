@@ -1354,7 +1354,7 @@ void ScaleTool::activate()
     hasPivot_ = false;
     hasReference_ = false;
     referenceDistance_ = 0.0;
-    factor_ = 1.0;
+    factors_ = Vec3(1.0, 1.0, 1.0);
     hoveredFace_ = -1;
     hoveredEdge_ = -1;
     hoveredVertex_ = -1;
@@ -1408,8 +1408,10 @@ void ScaleTool::hover(const InferQuery& query)
 
     if (hasReference_) {
         const double distance = glm::distance(cursor_, pivot_);
-        if (referenceDistance_ > kGeometryEpsilon)
-            factor_ = std::max(distance / referenceDistance_, kGeometryEpsilon);
+        if (referenceDistance_ > kGeometryEpsilon) {
+            const double factor = std::max(distance / referenceDistance_, kGeometryEpsilon);
+            factors_ = Vec3(factor, factor, factor);
+        }
         updatePreview();
     }
 }
@@ -1420,8 +1422,8 @@ void ScaleTool::updatePreview()
     if (!hasPivot_ || boundary_.empty()) return;
 
     for (std::size_t i = 0; i + 1 < boundary_.size(); i += 2) {
-        preview_.push_back(pivot_ + (boundary_[i] - pivot_) * factor_);
-        preview_.push_back(pivot_ + (boundary_[i + 1] - pivot_) * factor_);
+        preview_.push_back(pivot_ + (boundary_[i] - pivot_) * factors_);
+        preview_.push_back(pivot_ + (boundary_[i + 1] - pivot_) * factors_);
     }
 }
 
@@ -1443,7 +1445,7 @@ bool ScaleTool::click(const InferQuery& query)
         if (movingVertexIndices_.empty()) return false;
         pivot_ = cursor_;
         hasPivot_ = true;
-        factor_ = 1.0;
+        factors_ = Vec3(1.0, 1.0, 1.0);
         preview_.clear();
         return false;
     }
@@ -1452,34 +1454,47 @@ bool ScaleTool::click(const InferQuery& query)
         referenceDistance_ = glm::distance(cursor_, pivot_);
         if (referenceDistance_ <= kGeometryEpsilon) return false;
         hasReference_ = true;
-        factor_ = 1.0;
+        factors_ = Vec3(1.0, 1.0, 1.0);
         return false;
     }
 
-    if (!std::isfinite(factor_) || std::abs(factor_ - 1.0) <= kGeometryEpsilon) return false;
-    return applyFactor(factor_);
+    return applyFactors(factors_);
 }
 
 bool ScaleTool::applyFactor(double factor)
 {
-    if (!hasPivot_ || movingVertexIndices_.empty() || !std::isfinite(factor) ||
-        factor <= kGeometryEpsilon)
-        return false;
+    return applyFactors(Vec3(factor, factor, factor));
+}
 
-    const bool changed = document_.scaleVertices(movingVertexIndices_, pivot_, factor);
+bool ScaleTool::previewFactor(double factor)
+{
+    return previewFactors(Vec3(factor, factor, factor));
+}
+
+bool ScaleTool::applyFactors(const Vec3& factors)
+{
+    if (!hasPivot_ || movingVertexIndices_.empty()) return false;
+    for (int axis = 0; axis < 3; ++axis) {
+        if (!std::isfinite(factors[axis]) || factors[axis] <= kGeometryEpsilon) return false;
+    }
+
+    const bool changed = document_.scaleVertices(movingVertexIndices_, pivot_, factors);
     hasPivot_ = false;
     hasReference_ = false;
     referenceDistance_ = 0.0;
-    factor_ = 1.0;
+    factors_ = Vec3(1.0, 1.0, 1.0);
     preview_.clear();
     if (changed) setSelection(faces_, edges_, vertexIndices_);
     return changed;
 }
 
-bool ScaleTool::previewFactor(double factor)
+bool ScaleTool::previewFactors(const Vec3& factors)
 {
-    if (!hasPivot_ || !std::isfinite(factor) || factor <= kGeometryEpsilon) return false;
-    factor_ = factor;
+    if (!hasPivot_) return false;
+    for (int axis = 0; axis < 3; ++axis) {
+        if (!std::isfinite(factors[axis]) || factors[axis] <= kGeometryEpsilon) return false;
+    }
+    factors_ = factors;
     updatePreview();
     return true;
 }
@@ -1491,8 +1506,8 @@ std::string ScaleTool::prompt(Unit) const
     if (!hasPivot_) return "Scale: click the pivot point";
     if (!hasReference_)
         return "Scale: click a reference point to set the original size, or type a factor";
-    return "Scale: " + formatNumber(factor_, Unit::Meter) +
-           "x - click a point to set the size, or type a factor";
+    return "Scale: " + formatNumber(factors_.x, Unit::Meter) +
+           "x - click a point to set the size, or type a factor (x,y,z for per-axis)";
 }
 
 // ---------------------------------------------------------------------------
