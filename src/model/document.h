@@ -1,11 +1,35 @@
 #pragma once
 
 #include <cstdint>
+#include <string>
 #include <vector>
 
 #include "kernel/mesh.h"
 
 namespace wb {
+
+/// What the user has picked. It lives in the document so undo can put it back:
+/// after an undo the mesh is restored exactly as it was when the selection was
+/// made, so the indices it holds still refer to the same entities.
+struct Selection {
+    std::vector<int> faces;
+    std::vector<int> edges;
+    std::vector<int> vertices;
+
+    bool empty() const { return faces.empty() && edges.empty() && vertices.empty(); }
+    void clear()
+    {
+        faces.clear();
+        edges.clear();
+        vertices.clear();
+    }
+};
+
+/// A screen-facing text label anchored at a point in the model.
+struct TextLabel {
+    Vec3 position{0.0};
+    std::string text;
+};
 
 /// The model: owns the mesh and records every change with a revision number so
 /// the viewport can rebuild its buffers only when something actually moved.
@@ -41,6 +65,29 @@ public:
     /// Returns true when the model changed.
     bool addEdge(const Vec3& a, const Vec3& b);
 
+    /// Rotate: turns the given vertices around the line through `pivot` along
+    /// `axis` by `angle` radians, as one undo step.
+    bool rotateVertices(const std::vector<int>& vertices, const Vec3& pivot, const Vec3& axis,
+                        double angle);
+
+    /// Scale: scales the given vertices uniformly about `pivot`, as one step.
+    bool scaleVertices(const std::vector<int>& vertices, const Vec3& pivot, double factor);
+
+    /// Tape Measure: a guide line. Guides are reference geometry only: they are
+    /// drawn, but they are not part of the mesh and never snap or cut.
+    bool addGuide(const Vec3& a, const Vec3& b);
+    const std::vector<Segment>& guides() const { return guides_; }
+
+    /// Text: a screen-facing label anchored at a model point.
+    bool addText(const Vec3& position, const std::string& text);
+    const std::vector<TextLabel>& texts() const { return texts_; }
+
+    /// The current selection. Changing it is not itself an undo step; it is
+    /// captured by the snapshot so undo/redo restore what was selected when the
+    /// change being undone happened.
+    Selection& selection() { return selection_; }
+    const Selection& selection() const { return selection_; }
+
     const std::vector<Segment>& looseEdges() const { return looseEdges_; }
 
     void clear();
@@ -61,12 +108,15 @@ private:
     struct Snapshot {
         Mesh mesh;
         std::vector<Segment> looseEdges;
+        std::vector<Segment> guides;
+        std::vector<TextLabel> texts;
+        Selection selection;
     };
 
     static constexpr std::size_t kMaxUndo = 100;
 
     void touch() { ++revision_; }
-    Snapshot snapshot() const { return Snapshot{mesh_, looseEdges_}; }
+    Snapshot snapshot() const { return Snapshot{mesh_, looseEdges_, guides_, texts_, selection_}; }
     /// Records the state before an edit. Call only once the edit is committed,
     /// so a refused operation never leaves an undo step behind.
     void record(const Snapshot& before);
@@ -91,6 +141,9 @@ private:
 
     Mesh mesh_;
     std::vector<Segment> looseEdges_;
+    std::vector<Segment> guides_;
+    std::vector<TextLabel> texts_;
+    Selection selection_;
     std::uint64_t revision_ = 1;
     std::vector<Snapshot> undo_;
     std::vector<Snapshot> redo_;

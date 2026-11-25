@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <string>
 
 #include "infer/infer.h"
 #include "kernel/triangulate.h"
@@ -84,12 +85,51 @@ QColor snapQColor(wb::SnapKind kind, const wb::Vec3& axis)
     return QColor::fromRgbF(color.r, color.g, color.b);
 }
 
+/// SketchUp's side-count entry: "24s" sets a circle or polygon to 24 sides.
+bool parseSideCount(const QString& text, int* sides)
+{
+    QString value = text.trimmed();
+    if (value.size() < 2) return false;
+    const QChar last = value.back();
+    if (last != QLatin1Char('s') && last != QLatin1Char('S')) return false;
+
+    bool ok = false;
+    const int count = value.left(value.size() - 1).trimmed().toInt(&ok);
+    if (!ok || count < 3 || count > 96) return false;
+    *sides = count;
+    return true;
+}
+
+/// A bare number, for angles and scale factors (not affected by the project
+/// unit). Returns false on anything but a finite, fully consumed value.
+bool parsePlainNumber(const QString& text, double* value)
+{
+    const std::string text8 = text.trimmed().toStdString();
+    if (text8.empty()) return false;
+
+    try {
+        std::size_t used = 0;
+        const double parsed = std::stod(text8, &used);
+        if (used != text8.size() || !std::isfinite(parsed)) return false;
+        *value = parsed;
+        return true;
+    } catch (...) {
+        return false;
+    }
+}
+
+constexpr double kDegreesToRadians = 0.01745329251994329577;
+
 }  // namespace
 
 Viewport::Viewport(QWidget* parent)
     : QOpenGLWidget(parent),
       selectTool_(document_),
       moveTool_(document_),
+      rotateTool_(document_),
+      scaleTool_(document_),
+      tapeTool_(document_),
+      textTool_(document_),
       lineTool_(document_),
       rectangleTool_(document_),
       circleTool_(document_, 24, "Circle"),
@@ -216,6 +256,35 @@ void Viewport::paintGL()
             painter.drawText(box, Qt::AlignCenter, label);
         }
     }
+
+    // Model text labels: screen-facing, anchored at their model point, so they
+    // stay readable at any zoom or orbit.
+    if (!document_.texts().empty()) {
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing, true);
+        const glm::dvec2 viewport = camera_.viewportSize();
+        const double scaleX = viewport.x > 0.0 ? width() / viewport.x : 1.0;
+        const double scaleY = viewport.y > 0.0 ? height() / viewport.y : 1.0;
+
+        for (const wb::TextLabel& textLabel : document_.texts()) {
+            glm::dvec2 projected;
+            if (!camera_.project(textLabel.position, projected)) continue;
+            const QPointF point(projected.x * scaleX, projected.y * scaleY);
+            const QString label = QString::fromStdString(textLabel.text);
+            const QFontMetrics metrics(painter.font());
+            const QRectF box = metrics.boundingRect(label)
+                                   .translated(point.x() + 12.0, point.y() - 10.0)
+                                   .adjusted(-4.0, -2.0, 4.0, 2.0);
+
+            painter.setPen(QPen(QColor(60, 68, 82), 1.0));
+            painter.setBrush(Qt::NoBrush);
+            painter.drawEllipse(point, 2.5, 2.5);
+            painter.setBrush(QColor(255, 255, 255, 220));
+            painter.drawRoundedRect(box, 3.0, 3.0);
+            painter.setPen(QColor(28, 34, 44));
+            painter.drawText(box, Qt::AlignCenter, label);
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -233,6 +302,16 @@ void Viewport::rebuildModel()
     wb::RenderMesh render = wb::triangulate(document_.mesh());
     for (const wb::Segment& segment : document_.looseEdges()) {
         const wb::Vec3 points[2] = {segment.a, segment.b};
+        for (const wb::Vec3& point : points) {
+            render.linePositions.push_back(static_cast<float>(point.x));
+            render.linePositions.push_back(static_cast<float>(point.y));
+            render.linePositions.push_back(static_cast<float>(point.z));
+        }
+    }
+    // Guides are reference geometry: drawn with the edges, but never in the
+    // mesh, so they do not snap, cut, or push/pull.
+    for (const wb::Segment& guide : document_.guides()) {
+        const wb::Vec3 points[2] = {guide.a, guide.b};
         for (const wb::Vec3& point : points) {
             render.linePositions.push_back(static_cast<float>(point.x));
             render.linePositions.push_back(static_cast<float>(point.y));
@@ -281,7 +360,9 @@ const wb::SnapHit& Viewport::activeSnap() const
     if (tool_ == ToolKind::Rectangle) return rectangleTool_.snap();
     if (tool_ == ToolKind::Circle) return circleTool_.snap();
     if (tool_ == ToolKind::Polygon) return polygonTool_.snap();
-    return kNone;  // push/pull has no snap marker
+    if (tool_ == ToolKind::TapeMeasure) return tapeTool_.snap();
+    if (tool_ == ToolKind::Text) return textTool_.snap();
+    return kNone;  // push/pull, rotate and scale have no snap marker
 }
 
 const std::vector<wb::Vec3>& Viewport::activePreview() const
@@ -293,6 +374,9 @@ const std::vector<wb::Vec3>& Viewport::activePreview() const
     if (tool_ == ToolKind::Polygon) return polygonTool_.previewLines();
     if (tool_ == ToolKind::PushPull) return pushPullTool_.previewLines();
     if (tool_ == ToolKind::Move) return moveTool_.previewLines();
+    if (tool_ == ToolKind::Rotate) return rotateTool_.previewLines();
+    if (tool_ == ToolKind::Scale) return scaleTool_.previewLines();
+    if (tool_ == ToolKind::TapeMeasure) return tapeTool_.previewLines();
     return kNone;
 }
 
@@ -304,6 +388,10 @@ void Viewport::resetToolActions()
     snapLabelVisible_ = false;
     selectTool_.activate();
     moveTool_.activate();
+    rotateTool_.activate();
+    scaleTool_.activate();
+    tapeTool_.activate();
+    textTool_.activate();
     lineTool_.activate();
     rectangleTool_.activate();
     circleTool_.activate();
@@ -325,6 +413,10 @@ std::vector<int> Viewport::highlightFaces() const
         add(selectTool_.hoveredFace());
     else if (tool_ == ToolKind::Move)
         add(moveTool_.hoveredFace());
+    else if (tool_ == ToolKind::Rotate)
+        add(rotateTool_.hoveredFace());
+    else if (tool_ == ToolKind::Scale)
+        add(scaleTool_.hoveredFace());
     else if (tool_ == ToolKind::PushPull)
         add(pushPullTool_.highlightFace());
     else if (tool_ == ToolKind::Eraser)
@@ -345,11 +437,18 @@ void Viewport::setTool(ToolKind tool)
 {
     resetToolActions();
     tool_ = tool;
-    // Move works on the current selection; picking it up front means the user
-    // can select, hit M, and click a base point without re-picking anything.
+    // Move, Rotate and Scale work on the current selection; picking it up front
+    // means the user can select, hit the tool key, and click a base point
+    // without re-picking anything.
     if (tool_ == ToolKind::Move)
         moveTool_.setSelection(selectTool_.selection(), selectTool_.edgeSelection(),
                                selectTool_.vertexSelection());
+    else if (tool_ == ToolKind::Rotate)
+        rotateTool_.setSelection(selectTool_.selection(), selectTool_.edgeSelection(),
+                                 selectTool_.vertexSelection());
+    else if (tool_ == ToolKind::Scale)
+        scaleTool_.setSelection(selectTool_.selection(), selectTool_.edgeSelection(),
+                                selectTool_.vertexSelection());
     highlightedFaces_.clear();
     const bool arrow = tool_ == ToolKind::None || tool_ == ToolKind::Select;
     setCursor(arrow ? Qt::ArrowCursor : Qt::CrossCursor);
@@ -384,8 +483,8 @@ bool Viewport::undo()
     if (!document_.undo()) return false;
 
     resetToolActions();
-    // Face indices may no longer mean the same thing after a rebuild.
-    selectTool_.clearSelection();
+    // The undo snapshot restored the selection along with the mesh it referred
+    // to, so the indices are valid again; keep it instead of clearing.
     highlightedFaces_.clear();
 
     rebuildModel();
@@ -399,7 +498,6 @@ bool Viewport::redo()
     if (!document_.redo()) return false;
 
     resetToolActions();
-    selectTool_.clearSelection();
     highlightedFaces_.clear();
 
     rebuildModel();
@@ -434,12 +532,16 @@ void Viewport::hoverTool(const QPointF& position)
     switch (tool_) {
         case ToolKind::Select: selectTool_.hover(query); break;
         case ToolKind::Move: moveTool_.hover(query); break;
+        case ToolKind::Rotate: rotateTool_.hover(query); break;
+        case ToolKind::Scale: scaleTool_.hover(query); break;
         case ToolKind::Line: lineTool_.hover(query); break;
         case ToolKind::Rectangle: rectangleTool_.hover(query); break;
         case ToolKind::Circle: circleTool_.hover(query); break;
         case ToolKind::Polygon: polygonTool_.hover(query); break;
         case ToolKind::Eraser: eraserTool_.hover(query); break;
         case ToolKind::PushPull: pushPullTool_.hover(query); break;
+        case ToolKind::TapeMeasure: tapeTool_.hover(query); break;
+        case ToolKind::Text: textTool_.hover(query); break;
         case ToolKind::None: break;
     }
 
@@ -579,6 +681,32 @@ void Viewport::updateOverlay()
                 appendVertex(document_.mesh().vertices()[moveTool_.hoveredVertex()].position,
                              hoveredColor);
         }
+    } else if (tool_ == ToolKind::Rotate) {
+        for (int edge : rotateTool_.edges()) appendEdge(document_.mesh(), edge, selectedColor);
+        for (int vertex : rotateTool_.vertices()) {
+            if (vertex >= 0 && vertex < document_.mesh().vertexCount())
+                appendVertex(document_.mesh().vertices()[vertex].position, selectedColor);
+        }
+        if (!rotateTool_.hasPivot()) {
+            appendEdge(document_.mesh(), rotateTool_.hoveredEdge(), hoveredColor);
+            if (rotateTool_.hoveredVertex() >= 0 &&
+                rotateTool_.hoveredVertex() < document_.mesh().vertexCount())
+                appendVertex(document_.mesh().vertices()[rotateTool_.hoveredVertex()].position,
+                             hoveredColor);
+        }
+    } else if (tool_ == ToolKind::Scale) {
+        for (int edge : scaleTool_.edges()) appendEdge(document_.mesh(), edge, selectedColor);
+        for (int vertex : scaleTool_.vertices()) {
+            if (vertex >= 0 && vertex < document_.mesh().vertexCount())
+                appendVertex(document_.mesh().vertices()[vertex].position, selectedColor);
+        }
+        if (!scaleTool_.hasPivot()) {
+            appendEdge(document_.mesh(), scaleTool_.hoveredEdge(), hoveredColor);
+            if (scaleTool_.hoveredVertex() >= 0 &&
+                scaleTool_.hoveredVertex() < document_.mesh().vertexCount())
+                appendVertex(document_.mesh().vertices()[scaleTool_.hoveredVertex()].position,
+                             hoveredColor);
+        }
     } else if (tool_ == ToolKind::Select) {
         appendEdge(document_.mesh(), selection.hoveredEdge(), hoveredColor);
         if (selection.hoveredVertex() >= 0 &&
@@ -601,6 +729,18 @@ void Viewport::updateOverlay()
                                                                : polygonTool_.centre();
             appendCircle(overlay, centre, pointSize, viewNormal, pointColor);
         }
+        if ((tool_ == ToolKind::Rotate && rotateTool_.hasPivot()) ||
+            (tool_ == ToolKind::Scale && scaleTool_.hasPivot())) {
+            const wb::Vec3 pivot = tool_ == ToolKind::Rotate ? rotateTool_.pivot()
+                                                             : scaleTool_.pivot();
+            appendCircle(overlay, pivot, pointSize, viewNormal, pointColor);
+            // A short vertical staff makes a pivot off the ground readable.
+            appendLine(overlay, pivot, pivot + viewNormal * (pointSize * 6.0), pointColor);
+        }
+        if (tool_ == ToolKind::TapeMeasure && tapeTool_.hasStart())
+            appendCircle(overlay, tapeTool_.start(), pointSize, viewNormal, pointColor);
+        if (tool_ == ToolKind::Text && textTool_.hasAnchor())
+            appendCircle(overlay, textTool_.anchor(), pointSize, viewNormal, pointColor);
 
         const wb::SnapHit& snap = activeSnap();
         const std::vector<wb::Vec3>& preview = activePreview();
@@ -666,12 +806,16 @@ void Viewport::emitToolStatus()
     switch (tool_) {
         case ToolKind::Select: prompt = selectTool_.prompt(); break;
         case ToolKind::Move: prompt = moveTool_.prompt(unit_); break;
+        case ToolKind::Rotate: prompt = rotateTool_.prompt(unit_); break;
+        case ToolKind::Scale: prompt = scaleTool_.prompt(unit_); break;
         case ToolKind::Line: prompt = lineTool_.prompt(unit_); break;
         case ToolKind::Rectangle: prompt = rectangleTool_.prompt(unit_); break;
         case ToolKind::Circle: prompt = circleTool_.prompt(unit_); break;
         case ToolKind::Polygon: prompt = polygonTool_.prompt(unit_); break;
         case ToolKind::Eraser: prompt = eraserTool_.prompt(unit_); break;
         case ToolKind::PushPull: prompt = pushPullTool_.prompt(unit_); break;
+        case ToolKind::TapeMeasure: prompt = tapeTool_.prompt(unit_); break;
+        case ToolKind::Text: prompt = textTool_.prompt(); break;
         case ToolKind::None: break;
     }
     QString status = QString::fromStdString(prompt);
@@ -721,6 +865,20 @@ bool Viewport::previewMeasurement(const QString& text)
         case ToolKind::Move:
             previewed = values.size() == 1 && moveTool_.previewDistance(values.front());
             break;
+        case ToolKind::Rotate: {
+            double degrees = 0.0;
+            if (values.size() != 1 || !parsePlainNumber(text, &degrees)) return false;
+            previewed = rotateTool_.previewAngle(degrees * kDegreesToRadians);
+            break;
+        }
+        case ToolKind::Scale: {
+            double factor = 0.0;
+            if (values.size() != 1 || !parsePlainNumber(text, &factor)) return false;
+            previewed = scaleTool_.previewFactor(factor);
+            break;
+        }
+        case ToolKind::TapeMeasure:
+        case ToolKind::Text:
         case ToolKind::Select:
         case ToolKind::Eraser:
         case ToolKind::None:
@@ -743,6 +901,56 @@ bool Viewport::submitMeasurement(const QString& text, QString* error)
     };
 
     if (tool_ == ToolKind::None) return fail(tr("No drawing tool is active."));
+
+    // Side count for circles and polygons, as in SketchUp: "24s".
+    if (tool_ == ToolKind::Circle || tool_ == ToolKind::Polygon) {
+        int sides = 0;
+        if (parseSideCount(text, &sides)) {
+            wb::CircleTool& shape = tool_ == ToolKind::Circle ? circleTool_ : polygonTool_;
+            shape.setSegments(sides);
+            emitToolStatus();
+            update();
+            return true;
+        }
+    }
+
+    if (tool_ == ToolKind::Text) {
+        const QString label = text.trimmed();
+        if (!textTool_.hasAnchor()) return fail(tr("Click the point to label first."));
+        if (!textTool_.setText(label.toStdString())) return fail(tr("Type a label first."));
+        rebuildModel();
+        updateOverlay();
+        emitToolStatus();
+        return true;
+    }
+
+    if (tool_ == ToolKind::TapeMeasure)
+        return fail(tr("Tape Measure takes two clicks; there is nothing to type."));
+
+    if (tool_ == ToolKind::Rotate) {
+        double degrees = 0.0;
+        if (!parsePlainNumber(text, &degrees)) return fail(tr("Type an angle in degrees."));
+        if (!rotateTool_.hasPivot()) return fail(tr("Click the pivot point first."));
+        if (!rotateTool_.applyAngle(degrees * kDegreesToRadians))
+            return fail(tr("That angle was not usable."));
+        rebuildModel();
+        updateHighlight();
+        updateOverlay();
+        emitToolStatus();
+        return true;
+    }
+
+    if (tool_ == ToolKind::Scale) {
+        double factor = 0.0;
+        if (!parsePlainNumber(text, &factor)) return fail(tr("Type a scale factor."));
+        if (!scaleTool_.hasPivot()) return fail(tr("Click the pivot point first."));
+        if (!scaleTool_.applyFactor(factor)) return fail(tr("That factor was not usable."));
+        rebuildModel();
+        updateHighlight();
+        updateOverlay();
+        emitToolStatus();
+        return true;
+    }
 
     // Split and parse in the project unit: "20,20" means two dimensions.
     const std::vector<std::string> parts = wb::splitMeasurement(text.toStdString());
@@ -836,6 +1044,10 @@ void Viewport::mousePressEvent(QMouseEvent* event)
         switch (tool_) {
             case ToolKind::Select: break;  // handled on release, to allow a box drag
             case ToolKind::Move: changed = moveTool_.click(query); break;
+            case ToolKind::Rotate: changed = rotateTool_.click(query); break;
+            case ToolKind::Scale: changed = scaleTool_.click(query); break;
+            case ToolKind::TapeMeasure: changed = tapeTool_.click(query); break;
+            case ToolKind::Text: changed = textTool_.click(query); break;
             case ToolKind::Line: changed = lineTool_.click(query); break;
             case ToolKind::Rectangle: changed = rectangleTool_.click(query); break;
             case ToolKind::Circle: changed = circleTool_.click(query); break;

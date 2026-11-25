@@ -529,12 +529,78 @@ bool Mesh::moveVertices(const std::vector<int>& vertices, const Vec3& delta)
     }
     if (moved.empty()) return false;
 
-    std::vector<Vec3> before;
-    before.reserve(moved.size());
-    for (int index : moved) before.push_back(vertices_[index].position);
+    std::vector<Vec3> targets;
+    targets.reserve(moved.size());
+    for (int index : moved) targets.push_back(vertices_[index].position + delta);
+    return applyVertexTargets(moved, targets);
+}
 
-    const Vec3 offset = delta;
-    for (int index : moved) vertices_[index].position += offset;
+bool Mesh::rotateVertices(const std::vector<int>& vertices, const Vec3& pivot, const Vec3& axis,
+                          double angle)
+{
+    const double axisLength = glm::length(axis);
+    if (vertices.empty() || !std::isfinite(angle) ||
+        std::abs(angle) <= kGeometryEpsilon || axisLength <= kGeometryEpsilon)
+        return false;
+    const Vec3 normal = axis / axisLength;
+
+    std::vector<int> moved;
+    std::vector<Vec3> targets;
+    moved.reserve(vertices.size());
+    targets.reserve(vertices.size());
+    const double cosine = std::cos(angle);
+    const double sine = std::sin(angle);
+
+    for (int index : vertices) {
+        if (index < 0 || index >= vertexCount()) return false;
+        if (std::find(moved.begin(), moved.end(), index) != moved.end()) continue;
+
+        // Rodrigues' rotation formula, so any axis works, not just Z.
+        const Vec3 relative = vertices_[index].position - pivot;
+        const Vec3 rotated = relative * cosine + glm::cross(normal, relative) * sine +
+                             normal * (glm::dot(normal, relative) * (1.0 - cosine));
+        moved.push_back(index);
+        targets.push_back(pivot + rotated);
+    }
+    return applyVertexTargets(moved, targets);
+}
+
+bool Mesh::scaleVertices(const std::vector<int>& vertices, const Vec3& pivot, double factor)
+{
+    if (vertices.empty() || !std::isfinite(factor) || factor <= kGeometryEpsilon) return false;
+
+    std::vector<int> moved;
+    std::vector<Vec3> targets;
+    moved.reserve(vertices.size());
+    targets.reserve(vertices.size());
+
+    for (int index : vertices) {
+        if (index < 0 || index >= vertexCount()) return false;
+        if (std::find(moved.begin(), moved.end(), index) != moved.end()) continue;
+        moved.push_back(index);
+        targets.push_back(pivot + (vertices_[index].position - pivot) * factor);
+    }
+    return applyVertexTargets(moved, targets);
+}
+
+bool Mesh::applyVertexTargets(const std::vector<int>& vertices, const std::vector<Vec3>& targets)
+{
+    if (vertices.empty() || vertices.size() != targets.size()) return false;
+
+    std::vector<int> moved;
+    moved.reserve(vertices.size());
+    for (int index : vertices) {
+        if (index < 0 || index >= vertexCount()) return false;
+        if (std::find(moved.begin(), moved.end(), index) != moved.end()) continue;
+        moved.push_back(index);
+    }
+    if (moved.empty()) return false;
+
+    std::vector<Vec3> before;
+    before.reserve(vertices.size());
+    for (std::size_t i = 0; i < vertices.size(); ++i) before.push_back(vertices_[vertices[i]].position);
+
+    for (std::size_t i = 0; i < vertices.size(); ++i) vertices_[vertices[i]].position = targets[i];
 
     const auto recomputeNormals = [this] {
         for (int f = 0; f < faceCount(); ++f) faces_[f].normal = loopNormal(vertices_, faceLoop(f));
@@ -543,8 +609,8 @@ bool Mesh::moveVertices(const std::vector<int>& vertices, const Vec3& delta)
 
     // Neighbours are dragged along by the shared vertices, and a face that is no
     // longer planar means this push would have to create new geometry instead.
-    const auto rollback = [this, &moved, &before, &recomputeNormals] {
-        for (std::size_t i = 0; i < moved.size(); ++i) vertices_[moved[i]].position = before[i];
+    const auto rollback = [this, &vertices, &before, &recomputeNormals] {
+        for (std::size_t i = 0; i < vertices.size(); ++i) vertices_[vertices[i]].position = before[i];
         recomputeNormals();
         rebuildSpatialHash();
     };

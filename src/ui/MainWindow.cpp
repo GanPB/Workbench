@@ -14,6 +14,7 @@
 #include <QStatusBar>
 #include <QTimer>
 #include <QToolBar>
+#include <QVariant>
 #include <QVBoxLayout>
 #include <QWidget>
 
@@ -40,11 +41,11 @@ const ToolEntry kTools[] = {
     {"Polygon", "", true, ToolKind::Polygon},
     {"Push/Pull", "", true, ToolKind::PushPull},
     {"Move", "", true, ToolKind::Move},
-    {"Rotate", "M5", false, ToolKind::None},
-    {"Scale", "M5", false, ToolKind::None},
-    {"Tape Measure", "M5", false, ToolKind::None},
+    {"Rotate", "", true, ToolKind::Rotate},
+    {"Scale", "", true, ToolKind::Scale},
+    {"Tape Measure", "", true, ToolKind::TapeMeasure},
     {"Offset", "M6", false, ToolKind::None},
-    {"Text", "M5", false, ToolKind::None},
+    {"Text", "", true, ToolKind::Text},
 };
 
 }  // namespace
@@ -214,6 +215,14 @@ void MainWindow::createToolBar()
                 action->setShortcut(QKeySequence(Qt::Key_P));
             } else if (kind == ToolKind::Move) {
                 action->setShortcut(QKeySequence(Qt::Key_M));
+            } else if (kind == ToolKind::Rotate) {
+                action->setShortcut(QKeySequence(Qt::Key_Q));
+            } else if (kind == ToolKind::Scale) {
+                action->setShortcut(QKeySequence(Qt::Key_S));
+            } else if (kind == ToolKind::TapeMeasure) {
+                action->setShortcut(QKeySequence(Qt::Key_T));
+            } else if (kind == ToolKind::Text) {
+                action->setShortcut(QKeySequence(Qt::Key_X));
             }
 
             // Tool keys are viewport-scoped: a letter typed into the
@@ -221,6 +230,9 @@ void MainWindow::createToolBar()
             if (kind != ToolKind::Select) {
                 action->setShortcutContext(Qt::WidgetWithChildrenShortcut);
                 viewport_->addAction(action);
+                shortcutActions_.append(action);
+            } else {
+                shortcutActions_.append(action);
             }
         } else {
             action->setEnabled(false);
@@ -237,6 +249,21 @@ void MainWindow::activateTool(ToolKind tool)
     measurements_->clear();
     viewport_->setTool(tool);
     viewport_->setFocus();
+
+    // Text labels can contain any letter, so the single-key tool shortcuts have
+    // to stand down while that tool runs; the actions themselves stay enabled so
+    // the toolbar can still switch away.
+    for (QAction* action : shortcutActions_) {
+        if (tool == ToolKind::Text) {
+            if (!action->shortcut().isEmpty()) {
+                action->setProperty("wbShortcut", action->shortcut().toString());
+                action->setShortcut(QKeySequence());
+            }
+        } else if (action->property("wbShortcut").isValid()) {
+            action->setShortcut(QKeySequence(action->property("wbShortcut").toString()));
+            action->setProperty("wbShortcut", QVariant());
+        }
+    }
 }
 
 void MainWindow::createBottomBar()

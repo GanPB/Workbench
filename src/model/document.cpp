@@ -172,6 +172,49 @@ bool Document::moveVertices(const std::vector<int>& vertices, const Vec3& delta)
     return true;
 }
 
+bool Document::rotateVertices(const std::vector<int>& vertices, const Vec3& pivot, const Vec3& axis,
+                              double angle)
+{
+    const Snapshot before = snapshot();
+    if (!mesh_.rotateVertices(vertices, pivot, axis, angle)) return false;
+
+    record(before);
+    touch();
+    return true;
+}
+
+bool Document::scaleVertices(const std::vector<int>& vertices, const Vec3& pivot, double factor)
+{
+    const Snapshot before = snapshot();
+    if (!mesh_.scaleVertices(vertices, pivot, factor)) return false;
+
+    record(before);
+    touch();
+    return true;
+}
+
+bool Document::addGuide(const Vec3& a, const Vec3& b)
+{
+    if (glm::distance(a, b) <= kWeldTolerance) return false;
+
+    const Snapshot before = snapshot();
+    guides_.push_back(Segment{a, b});
+    record(before);
+    touch();
+    return true;
+}
+
+bool Document::addText(const Vec3& position, const std::string& text)
+{
+    if (text.empty()) return false;
+
+    const Snapshot before = snapshot();
+    texts_.push_back(TextLabel{position, text});
+    record(before);
+    touch();
+    return true;
+}
+
 bool Document::eraseFace(int face)
 {
     const Snapshot before = snapshot();
@@ -361,6 +404,9 @@ void Document::clear()
     const Snapshot before = snapshot();
     mesh_.clear();
     looseEdges_.clear();
+    guides_.clear();
+    texts_.clear();
+    selection_.clear();
     record(before);
     touch();
 }
@@ -386,6 +432,9 @@ bool Document::undo()
 
     mesh_ = std::move(state.mesh);
     looseEdges_ = std::move(state.looseEdges);
+    guides_ = std::move(state.guides);
+    texts_ = std::move(state.texts);
+    selection_ = std::move(state.selection);
     touch();
     return true;
 }
@@ -400,6 +449,9 @@ bool Document::redo()
 
     mesh_ = std::move(state.mesh);
     looseEdges_ = std::move(state.looseEdges);
+    guides_ = std::move(state.guides);
+    texts_ = std::move(state.texts);
+    selection_ = std::move(state.selection);
     touch();
     return true;
 }
@@ -431,6 +483,26 @@ void Document::bounds(Vec3& min, Vec3& max) const
                 min = glm::min(min, point);
                 max = glm::max(max, point);
             }
+        }
+    }
+    for (const Segment& guide : guides_) {
+        for (const Vec3& point : {guide.a, guide.b}) {
+            if (!any) {
+                min = max = point;
+                any = true;
+            } else {
+                min = glm::min(min, point);
+                max = glm::max(max, point);
+            }
+        }
+    }
+    for (const TextLabel& label : texts_) {
+        if (!any) {
+            min = max = label.position;
+            any = true;
+        } else {
+            min = glm::min(min, label.position);
+            max = glm::max(max, label.position);
         }
     }
     if (!any) min = max = Vec3(0.0);

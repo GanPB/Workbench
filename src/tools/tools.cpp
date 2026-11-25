@@ -31,6 +31,60 @@ SnapHit groundSnap(const InferQuery& query, const Vec3* anchor)
     return fallback;
 }
 
+/// Collects the mesh vertices a selection moves, plus its outline for the
+/// preview. Shared by Move, Rotate and Scale so all three treat faces, edges
+/// and vertices the same way.
+void collectSelection(const Document& document, const std::vector<int>& faces,
+                      const std::vector<int>& edges, const std::vector<int>& vertices,
+                      std::vector<int>* moving, std::vector<Vec3>* boundary)
+{
+    const Mesh& mesh = document.mesh();
+    const auto addVertex = [moving](int vertex) {
+        if (std::find(moving->begin(), moving->end(), vertex) == moving->end())
+            moving->push_back(vertex);
+    };
+
+    for (int face : faces) {
+        if (face < 0 || face >= mesh.faceCount()) continue;
+        const std::vector<int> loop = mesh.faceLoop(face);
+        for (std::size_t i = 0; i < loop.size(); ++i) {
+            addVertex(loop[i]);
+            boundary->push_back(mesh.vertices()[loop[i]].position);
+            boundary->push_back(mesh.vertices()[loop[(i + 1) % loop.size()]].position);
+        }
+    }
+
+    for (int edgeIndex : edges) {
+        if (edgeIndex < 0 || edgeIndex >= mesh.halfEdgeCount()) continue;
+        const HalfEdge& edge = mesh.halfEdges()[edgeIndex];
+        if (edge.origin < 0 || edge.next < 0) continue;
+        const int destination = mesh.halfEdges()[edge.next].origin;
+        if (destination < 0) continue;
+        addVertex(edge.origin);
+        addVertex(destination);
+        boundary->push_back(mesh.vertices()[edge.origin].position);
+        boundary->push_back(mesh.vertices()[destination].position);
+    }
+
+    for (int vertex : vertices) {
+        if (vertex < 0 || vertex >= mesh.vertexCount()) continue;
+        addVertex(vertex);
+    }
+}
+
+constexpr double kRadiansToDegrees = 57.2957795130823208768;
+constexpr double kDegreesToRadians = 0.01745329251994329577;
+
+glm::dvec2 horizontalDelta(const Vec3& from, const Vec3& to)
+{
+    return {to.x - from.x, to.y - from.y};
+}
+
+std::string degreesText(double radians)
+{
+    return formatNumber(radians * kRadiansToDegrees, Unit::Meter) + "°";
+}
+
 }  // namespace
 
 // ---------------------------------------------------------------------------
@@ -272,16 +326,17 @@ void SelectTool::activate()
 
 bool SelectTool::isSelected(int face) const
 {
-    return std::find(selection_.begin(), selection_.end(), face) != selection_.end();
+    const std::vector<int>& faces = document_.selection().faces;
+    return std::find(faces.begin(), faces.end(), face) != faces.end();
 }
 
 bool SelectTool::isSelected(SelectionKind kind, int index) const
 {
     const std::vector<int>* values = nullptr;
     switch (kind) {
-        case SelectionKind::Face: values = &selection_; break;
-        case SelectionKind::Edge: values = &edgeSelection_; break;
-        case SelectionKind::Vertex: values = &vertexSelection_; break;
+        case SelectionKind::Face: values = &document_.selection().faces; break;
+        case SelectionKind::Edge: values = &document_.selection().edges; break;
+        case SelectionKind::Vertex: values = &document_.selection().vertices; break;
         case SelectionKind::None: return false;
     }
     return std::find(values->begin(), values->end(), index) != values->end();
@@ -297,8 +352,9 @@ bool SelectTool::sameSelection(const std::vector<int>& faces, const std::vector<
         }
         return true;
     };
-    return same(selection_, faces) && same(edgeSelection_, edges) &&
-           same(vertexSelection_, vertices);
+    const Selection& current = document_.selection();
+    return same(current.faces, faces) && same(current.edges, edges) &&
+           same(current.vertices, vertices);
 }
 
 void SelectTool::setHovered(SelectionKind kind, int index)
@@ -335,9 +391,9 @@ void SelectTool::hover(const InferQuery& query)
 bool SelectTool::click(const InferQuery& query, bool additive)
 {
     hover(query);
+    Selection& current = document_.selection();
     if (hoveredKind_ == SelectionKind::None) {
-        const bool changed = !selection_.empty() || !edgeSelection_.empty() ||
-                             !vertexSelection_.empty();
+        const bool changed = !current.empty();
         clearSelection();
         return changed;
     }
@@ -348,8 +404,9 @@ bool SelectTool::click(const InferQuery& query, bool additive)
                                                            : hoveredKind_ == SelectionKind::Edge
                                                                  ? hoveredEdge_
                                                                  : hoveredVertex_);
-        if (already && selection_.size() + edgeSelection_.size() + vertexSelection_.size() == 1)
-            return false;
+        const std::size_t count = current.faces.size() + current.edges.size() +
+                                  current.vertices.size();
+        if (already && count == 1) return false;
 
         const std::vector<int> faces = hoveredKind_ == SelectionKind::Face
                                            ? std::vector<int>{hoveredFace_}
@@ -361,18 +418,16 @@ bool SelectTool::click(const InferQuery& query, bool additive)
                                               ? std::vector<int>{hoveredVertex_}
                                               : std::vector<int>{};
         if (sameSelection(faces, edges, vertices)) return false;
-        selection_ = faces;
-        edgeSelection_ = edges;
-        vertexSelection_ = vertices;
+        current = Selection{faces, edges, vertices};
         return true;
     }
 
     std::vector<int>* values = nullptr;
     int index = -1;
     switch (hoveredKind_) {
-        case SelectionKind::Face: values = &selection_; index = hoveredFace_; break;
-        case SelectionKind::Edge: values = &edgeSelection_; index = hoveredEdge_; break;
-        case SelectionKind::Vertex: values = &vertexSelection_; index = hoveredVertex_; break;
+        case SelectionKind::Face: values = &current.faces; index = hoveredFace_; break;
+        case SelectionKind::Edge: values = &current.edges; index = hoveredEdge_; break;
+        case SelectionKind::Vertex: values = &current.vertices; index = hoveredVertex_; break;
         case SelectionKind::None: return false;
     }
     const auto found = std::find(values->begin(), values->end(), index);
@@ -399,27 +454,28 @@ bool SelectTool::boxSelect(const InferQuery& query, const glm::dvec2& other, boo
         hits.push_back(face);
     }
 
+    Selection& current = document_.selection();
     if (additive) {
-        std::vector<int> merged = selection_;
+        std::vector<int> merged = current.faces;
         for (int face : hits) {
             if (std::find(merged.begin(), merged.end(), face) == merged.end())
                 merged.push_back(face);
         }
-        if (sameSelection(merged, edgeSelection_, vertexSelection_)) return false;
-        selection_ = merged;
+        if (sameSelection(merged, current.edges, current.vertices)) return false;
+        current.faces = merged;
         return true;
     }
 
     if (sameSelection(hits, {}, {})) return false;
-    edgeSelection_.clear();
-    vertexSelection_.clear();
-    selection_ = hits;
+    current = Selection{hits, {}, {}};
     return true;
 }
 
 std::string SelectTool::prompt() const
 {
-    const std::size_t count = selection_.size() + edgeSelection_.size() + vertexSelection_.size();
+    const Selection& current = document_.selection();
+    const std::size_t count = current.faces.size() + current.edges.size() +
+                              current.vertices.size();
     if (count == 0) return "Select: click a face, edge, or vertex, or drag a box";
 
     return "Select: " + std::to_string(count) +
@@ -722,6 +778,12 @@ bool CircleTool::click(const InferQuery& query)
     return commit(radius_);
 }
 
+void CircleTool::setSegments(int segments)
+{
+    segments_ = std::clamp(segments, 3, 96);
+    if (hasCentre_) updatePreview();
+}
+
 bool CircleTool::applyRadius(double radius)
 {
     if (!hasCentre_) return false;
@@ -910,6 +972,396 @@ std::string PushPullTool::prompt(Unit unit) const
 
     return "Push/Pull: " + formatLength(offset_, unit) +
            " - click to finish, or type a distance";
+}
+
+// ---------------------------------------------------------------------------
+// Rotate
+// ---------------------------------------------------------------------------
+
+void RotateTool::activate()
+{
+    hasPivot_ = false;
+    angle_ = 0.0;
+    hoveredFace_ = -1;
+    hoveredEdge_ = -1;
+    hoveredVertex_ = -1;
+    hoveredKind_ = SelectionKind::None;
+    preview_.clear();
+    boundary_.clear();
+    faces_.clear();
+    edges_.clear();
+    vertexIndices_.clear();
+    movingVertexIndices_.clear();
+}
+
+void RotateTool::setSelection(const std::vector<int>& faces, const std::vector<int>& edges,
+                              const std::vector<int>& vertices)
+{
+    faces_ = faces;
+    edges_ = edges;
+    vertexIndices_ = vertices;
+    movingVertexIndices_.clear();
+    boundary_.clear();
+    collectSelection(document_, faces_, edges_, vertexIndices_, &movingVertexIndices_, &boundary_);
+    preview_.clear();
+}
+
+void RotateTool::hover(const InferQuery& query)
+{
+    if (!query.camera || !query.mesh) return;
+
+    InferQuery local = query;
+    local.anchor = nullptr;
+    local.allowAxis = false;
+    const SnapHit hit = infer(local);
+    if (!hit.valid) return;
+    cursor_ = hit.point;
+
+    if (!hasPivot_) {
+        hoveredVertex_ = pickVertex(*query.mesh, *query.camera, query.screen,
+                                    query.tolerancePixels);
+        hoveredEdge_ = hoveredVertex_ < 0
+                           ? pickEdge(*query.mesh, *query.camera, query.screen,
+                                      query.tolerancePixels)
+                           : -1;
+        hoveredFace_ = pickFace(*query.mesh, *query.camera, query.screen);
+        hoveredKind_ = hoveredVertex_ >= 0
+                           ? SelectionKind::Vertex
+                           : hoveredEdge_ >= 0 ? SelectionKind::Edge
+                                              : hoveredFace_ >= 0 ? SelectionKind::Face
+                                                                  : SelectionKind::None;
+        return;
+    }
+
+    // Around the vertical axis: the angle is the direction from the pivot to
+    // the point under the cursor, measured from +X.
+    const glm::dvec2 delta = horizontalDelta(pivot_, cursor_);
+    if (glm::length(delta) > kGeometryEpsilon) angle_ = std::atan2(delta.y, delta.x);
+    updatePreview();
+}
+
+void RotateTool::updatePreview()
+{
+    preview_.clear();
+    if (!hasPivot_ || boundary_.empty()) return;
+
+    const double cosine = std::cos(angle_);
+    const double sine = std::sin(angle_);
+    const auto rotated = [this, cosine, sine](const Vec3& point) {
+        const glm::dvec2 relative = horizontalDelta(pivot_, point);
+        return Vec3(pivot_.x + relative.x * cosine - relative.y * sine,
+                    pivot_.y + relative.x * sine + relative.y * cosine, point.z);
+    };
+
+    for (std::size_t i = 0; i + 1 < boundary_.size(); i += 2) {
+        preview_.push_back(rotated(boundary_[i]));
+        preview_.push_back(rotated(boundary_[i + 1]));
+    }
+}
+
+bool RotateTool::click(const InferQuery& query)
+{
+    hover(query);
+
+    if (!hasPivot_) {
+        if (faces_.empty() && edges_.empty() && vertexIndices_.empty()) {
+            if (hoveredKind_ == SelectionKind::Face)
+                setSelection({hoveredFace_}, {}, {});
+            else if (hoveredKind_ == SelectionKind::Edge)
+                setSelection({}, {hoveredEdge_}, {});
+            else if (hoveredKind_ == SelectionKind::Vertex)
+                setSelection({}, {}, {hoveredVertex_});
+            else
+                return false;
+        }
+        if (movingVertexIndices_.empty()) return false;
+        pivot_ = cursor_;
+        hasPivot_ = true;
+        angle_ = 0.0;
+        preview_.clear();
+        return false;
+    }
+
+    if (std::abs(angle_) <= kGeometryEpsilon) return false;
+    return applyAngle(angle_);
+}
+
+bool RotateTool::applyAngle(double radians)
+{
+    if (!hasPivot_ || movingVertexIndices_.empty() || !std::isfinite(radians) ||
+        std::abs(radians) <= kGeometryEpsilon)
+        return false;
+
+    const bool changed = document_.rotateVertices(movingVertexIndices_, pivot_, Vec3(0.0, 0.0, 1.0),
+                                                  radians);
+    hasPivot_ = false;
+    angle_ = 0.0;
+    preview_.clear();
+    if (changed) setSelection(faces_, edges_, vertexIndices_);
+    return changed;
+}
+
+bool RotateTool::previewAngle(double radians)
+{
+    if (!hasPivot_ || !std::isfinite(radians)) return false;
+    angle_ = radians;
+    updatePreview();
+    return true;
+}
+
+std::string RotateTool::prompt(Unit) const
+{
+    const std::size_t count = faces_.size() + edges_.size() + vertexIndices_.size();
+    if (count == 0 && !hasPivot_) return "Rotate: select something, then click the pivot";
+    if (!hasPivot_) return "Rotate: click the pivot point";
+    return "Rotate: " + degreesText(angle_) +
+           " - click a point to set the angle, or type degrees (0 is +X)";
+}
+
+// ---------------------------------------------------------------------------
+// Scale
+// ---------------------------------------------------------------------------
+
+void ScaleTool::activate()
+{
+    hasPivot_ = false;
+    hasReference_ = false;
+    referenceDistance_ = 0.0;
+    factor_ = 1.0;
+    hoveredFace_ = -1;
+    hoveredEdge_ = -1;
+    hoveredVertex_ = -1;
+    hoveredKind_ = SelectionKind::None;
+    preview_.clear();
+    boundary_.clear();
+    faces_.clear();
+    edges_.clear();
+    vertexIndices_.clear();
+    movingVertexIndices_.clear();
+}
+
+void ScaleTool::setSelection(const std::vector<int>& faces, const std::vector<int>& edges,
+                             const std::vector<int>& vertices)
+{
+    faces_ = faces;
+    edges_ = edges;
+    vertexIndices_ = vertices;
+    movingVertexIndices_.clear();
+    boundary_.clear();
+    collectSelection(document_, faces_, edges_, vertexIndices_, &movingVertexIndices_, &boundary_);
+    preview_.clear();
+}
+
+void ScaleTool::hover(const InferQuery& query)
+{
+    if (!query.camera || !query.mesh) return;
+
+    InferQuery local = query;
+    local.anchor = nullptr;
+    local.allowAxis = false;
+    const SnapHit hit = infer(local);
+    if (!hit.valid) return;
+    cursor_ = hit.point;
+
+    if (!hasPivot_) {
+        hoveredVertex_ = pickVertex(*query.mesh, *query.camera, query.screen,
+                                    query.tolerancePixels);
+        hoveredEdge_ = hoveredVertex_ < 0
+                           ? pickEdge(*query.mesh, *query.camera, query.screen,
+                                      query.tolerancePixels)
+                           : -1;
+        hoveredFace_ = pickFace(*query.mesh, *query.camera, query.screen);
+        hoveredKind_ = hoveredVertex_ >= 0
+                           ? SelectionKind::Vertex
+                           : hoveredEdge_ >= 0 ? SelectionKind::Edge
+                                              : hoveredFace_ >= 0 ? SelectionKind::Face
+                                                                  : SelectionKind::None;
+        return;
+    }
+
+    if (hasReference_) {
+        const double distance = glm::distance(cursor_, pivot_);
+        if (referenceDistance_ > kGeometryEpsilon)
+            factor_ = std::max(distance / referenceDistance_, kGeometryEpsilon);
+        updatePreview();
+    }
+}
+
+void ScaleTool::updatePreview()
+{
+    preview_.clear();
+    if (!hasPivot_ || boundary_.empty()) return;
+
+    for (std::size_t i = 0; i + 1 < boundary_.size(); i += 2) {
+        preview_.push_back(pivot_ + (boundary_[i] - pivot_) * factor_);
+        preview_.push_back(pivot_ + (boundary_[i + 1] - pivot_) * factor_);
+    }
+}
+
+bool ScaleTool::click(const InferQuery& query)
+{
+    hover(query);
+
+    if (!hasPivot_) {
+        if (faces_.empty() && edges_.empty() && vertexIndices_.empty()) {
+            if (hoveredKind_ == SelectionKind::Face)
+                setSelection({hoveredFace_}, {}, {});
+            else if (hoveredKind_ == SelectionKind::Edge)
+                setSelection({}, {hoveredEdge_}, {});
+            else if (hoveredKind_ == SelectionKind::Vertex)
+                setSelection({}, {}, {hoveredVertex_});
+            else
+                return false;
+        }
+        if (movingVertexIndices_.empty()) return false;
+        pivot_ = cursor_;
+        hasPivot_ = true;
+        factor_ = 1.0;
+        preview_.clear();
+        return false;
+    }
+
+    if (!hasReference_) {
+        referenceDistance_ = glm::distance(cursor_, pivot_);
+        if (referenceDistance_ <= kGeometryEpsilon) return false;
+        hasReference_ = true;
+        factor_ = 1.0;
+        return false;
+    }
+
+    if (!std::isfinite(factor_) || std::abs(factor_ - 1.0) <= kGeometryEpsilon) return false;
+    return applyFactor(factor_);
+}
+
+bool ScaleTool::applyFactor(double factor)
+{
+    if (!hasPivot_ || movingVertexIndices_.empty() || !std::isfinite(factor) ||
+        factor <= kGeometryEpsilon)
+        return false;
+
+    const bool changed = document_.scaleVertices(movingVertexIndices_, pivot_, factor);
+    hasPivot_ = false;
+    hasReference_ = false;
+    referenceDistance_ = 0.0;
+    factor_ = 1.0;
+    preview_.clear();
+    if (changed) setSelection(faces_, edges_, vertexIndices_);
+    return changed;
+}
+
+bool ScaleTool::previewFactor(double factor)
+{
+    if (!hasPivot_ || !std::isfinite(factor) || factor <= kGeometryEpsilon) return false;
+    factor_ = factor;
+    updatePreview();
+    return true;
+}
+
+std::string ScaleTool::prompt(Unit) const
+{
+    const std::size_t count = faces_.size() + edges_.size() + vertexIndices_.size();
+    if (count == 0 && !hasPivot_) return "Scale: select something, then click the pivot";
+    if (!hasPivot_) return "Scale: click the pivot point";
+    if (!hasReference_)
+        return "Scale: click a reference point to set the original size, or type a factor";
+    return "Scale: " + formatNumber(factor_, Unit::Meter) +
+           "x - click a point to set the size, or type a factor";
+}
+
+// ---------------------------------------------------------------------------
+// Tape Measure
+// ---------------------------------------------------------------------------
+
+void TapeMeasureTool::activate()
+{
+    hasStart_ = false;
+    measured_ = 0.0;
+    snap_ = SnapHit{};
+    preview_.clear();
+}
+
+void TapeMeasureTool::hover(const InferQuery& query)
+{
+    InferQuery local = query;
+    local.anchor = hasStart_ ? &start_ : nullptr;
+    snap_ = infer(local);
+
+    preview_.clear();
+    if (hasStart_ && snap_.valid) {
+        preview_.push_back(start_);
+        preview_.push_back(snap_.point);
+    }
+}
+
+bool TapeMeasureTool::click(const InferQuery& query)
+{
+    hover(query);
+    if (!snap_.valid) return false;
+
+    if (!hasStart_) {
+        start_ = snap_.point;
+        hasStart_ = true;
+        return false;
+    }
+
+    const double distance = glm::distance(start_, snap_.point);
+    if (distance <= kWeldTolerance) return false;
+
+    const Vec3 end = snap_.point;
+    const bool changed = document_.addGuide(start_, end);
+    measured_ = distance;
+    hasStart_ = false;
+    preview_.clear();
+    return changed;
+}
+
+std::string TapeMeasureTool::prompt(Unit unit) const
+{
+    if (!hasStart_ && measured_ > kGeometryEpsilon)
+        return "Tape Measure: " + formatLength(measured_, unit) + " - click the next start point";
+    if (!hasStart_) return "Tape Measure: click the start point";
+    return "Tape Measure: " + formatLength(distance(), unit) +
+           " - click the end point to leave a guide";
+}
+
+// ---------------------------------------------------------------------------
+// Text
+// ---------------------------------------------------------------------------
+
+void TextTool::activate()
+{
+    hasAnchor_ = false;
+    snap_ = SnapHit{};
+}
+
+void TextTool::hover(const InferQuery& query)
+{
+    snap_ = infer(query);
+}
+
+bool TextTool::click(const InferQuery& query)
+{
+    hover(query);
+    if (!snap_.valid) return false;
+
+    anchor_ = snap_.point;
+    hasAnchor_ = true;
+    return false;
+}
+
+bool TextTool::setText(const std::string& text)
+{
+    if (!hasAnchor_ || text.empty()) return false;
+
+    const bool changed = document_.addText(anchor_, text);
+    hasAnchor_ = false;
+    return changed;
+}
+
+std::string TextTool::prompt() const
+{
+    if (!hasAnchor_) return "Text: click the point to label";
+    return "Text: type the label and press Enter";
 }
 
 }  // namespace wb

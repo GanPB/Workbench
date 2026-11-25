@@ -110,6 +110,9 @@ public:
     bool hasCentre() const { return hasCentre_; }
     const Vec3& centre() const { return centre_; }
     int segments() const { return segments_; }
+    /// Side count, SketchUp's `24s` entry. Kept between shapes; a pending
+    /// centre immediately previews with the new count.
+    void setSegments(int segments);
     double radius() const { return radius_; }
 
     void hover(const InferQuery& query);
@@ -148,29 +151,22 @@ public:
     /// what the user picked.
     void activate();
     void cancel() { activate(); }
-    void clearSelection()
-    {
-        selection_.clear();
-        edgeSelection_.clear();
-        vertexSelection_.clear();
-    }
+    // The selection lives in the document, so undo restores it along with the
+    // geometry it referred to.
+    void clearSelection() { document_.selection().clear(); }
     void setSelection(const std::vector<int>& faces)
     {
-        selection_ = faces;
-        edgeSelection_.clear();
-        vertexSelection_.clear();
+        document_.selection() = Selection{faces, {}, {}};
     }
     void setSelection(const std::vector<int>& faces, const std::vector<int>& edges,
                       const std::vector<int>& vertices)
     {
-        selection_ = faces;
-        edgeSelection_ = edges;
-        vertexSelection_ = vertices;
+        document_.selection() = Selection{faces, edges, vertices};
     }
 
-    const std::vector<int>& selection() const { return selection_; }
-    const std::vector<int>& edgeSelection() const { return edgeSelection_; }
-    const std::vector<int>& vertexSelection() const { return vertexSelection_; }
+    const std::vector<int>& selection() const { return document_.selection().faces; }
+    const std::vector<int>& edgeSelection() const { return document_.selection().edges; }
+    const std::vector<int>& vertexSelection() const { return document_.selection().vertices; }
     int hoveredFace() const { return hoveredFace_; }
     int hoveredEdge() const { return hoveredEdge_; }
     int hoveredVertex() const { return hoveredVertex_; }
@@ -196,9 +192,6 @@ private:
     void setHovered(SelectionKind kind, int index);
 
     Document& document_;
-    std::vector<int> selection_;
-    std::vector<int> edgeSelection_;
-    std::vector<int> vertexSelection_;
     int hoveredFace_ = -1;
     int hoveredEdge_ = -1;
     int hoveredVertex_ = -1;
@@ -253,6 +246,172 @@ private:
     int hoveredVertex_ = -1;
     SelectionKind hoveredKind_ = SelectionKind::None;
     std::vector<Vec3> preview_;
+};
+
+/// Rotate: pivot point, then an angle around the vertical axis (typed in
+/// degrees), applied to the selected faces, edges, or vertices.
+class RotateTool {
+public:
+    explicit RotateTool(Document& document) : document_(document) {}
+
+    void activate();
+    void cancel() { activate(); }
+
+    void setSelection(const std::vector<int>& faces, const std::vector<int>& edges,
+                      const std::vector<int>& vertices);
+    const std::vector<int>& faces() const { return faces_; }
+    const std::vector<int>& edges() const { return edges_; }
+    const std::vector<int>& vertices() const { return vertexIndices_; }
+
+    bool hasPivot() const { return hasPivot_; }
+    const Vec3& pivot() const { return pivot_; }
+    double angle() const { return angle_; }
+    int hoveredFace() const { return hoveredFace_; }
+    int hoveredEdge() const { return hoveredEdge_; }
+    int hoveredVertex() const { return hoveredVertex_; }
+    SelectionKind hoveredKind() const { return hoveredKind_; }
+
+    void hover(const InferQuery& query);
+    bool click(const InferQuery& query);
+    /// Rotates by `radians` around the vertical axis through the pivot.
+    bool applyAngle(double radians);
+    bool previewAngle(double radians);
+
+    const std::vector<Vec3>& previewLines() const { return preview_; }
+    std::string prompt(Unit unit) const;
+
+private:
+    void updatePreview();
+
+    Document& document_;
+    std::vector<int> faces_;
+    std::vector<int> edges_;
+    std::vector<int> vertexIndices_;
+    std::vector<int> movingVertexIndices_;
+    std::vector<Vec3> boundary_;
+    Vec3 pivot_{0.0};
+    Vec3 cursor_{0.0};
+    bool hasPivot_ = false;
+    double angle_ = 0.0;
+    int hoveredFace_ = -1;
+    int hoveredEdge_ = -1;
+    int hoveredVertex_ = -1;
+    SelectionKind hoveredKind_ = SelectionKind::None;
+    std::vector<Vec3> preview_;
+};
+
+/// Scale: a pivot, then a reference point that defines the original size, then
+/// a target point (or a typed factor) that defines the new size. Uniform, so a
+/// face stays planar and a solid stays similar.
+class ScaleTool {
+public:
+    explicit ScaleTool(Document& document) : document_(document) {}
+
+    void activate();
+    void cancel() { activate(); }
+
+    void setSelection(const std::vector<int>& faces, const std::vector<int>& edges,
+                      const std::vector<int>& vertices);
+    const std::vector<int>& faces() const { return faces_; }
+    const std::vector<int>& edges() const { return edges_; }
+    const std::vector<int>& vertices() const { return vertexIndices_; }
+
+    bool hasPivot() const { return hasPivot_; }
+    bool hasReference() const { return hasReference_; }
+    const Vec3& pivot() const { return pivot_; }
+    double factor() const { return factor_; }
+    int hoveredFace() const { return hoveredFace_; }
+    int hoveredEdge() const { return hoveredEdge_; }
+    int hoveredVertex() const { return hoveredVertex_; }
+    SelectionKind hoveredKind() const { return hoveredKind_; }
+
+    void hover(const InferQuery& query);
+    bool click(const InferQuery& query);
+    bool applyFactor(double factor);
+    bool previewFactor(double factor);
+
+    const std::vector<Vec3>& previewLines() const { return preview_; }
+    std::string prompt(Unit unit) const;
+
+private:
+    void updatePreview();
+
+    Document& document_;
+    std::vector<int> faces_;
+    std::vector<int> edges_;
+    std::vector<int> vertexIndices_;
+    std::vector<int> movingVertexIndices_;
+    std::vector<Vec3> boundary_;
+    Vec3 pivot_{0.0};
+    Vec3 cursor_{0.0};
+    bool hasPivot_ = false;
+    bool hasReference_ = false;
+    double referenceDistance_ = 0.0;
+    double factor_ = 1.0;
+    int hoveredFace_ = -1;
+    int hoveredEdge_ = -1;
+    int hoveredVertex_ = -1;
+    SelectionKind hoveredKind_ = SelectionKind::None;
+    std::vector<Vec3> preview_;
+};
+
+/// Tape Measure: click two points to read the distance and leave a guide line
+/// between them. The guide is reference geometry, not a mesh edge.
+class TapeMeasureTool {
+public:
+    explicit TapeMeasureTool(Document& document) : document_(document) {}
+
+    void activate();
+    void cancel() { activate(); }
+
+    bool hasStart() const { return hasStart_; }
+    const Vec3& start() const { return start_; }
+    double distance() const { return hasStart_ && snap_.valid
+                                        ? glm::length(snap_.point - start_)
+                                        : 0.0; }
+    double measured() const { return measured_; }
+
+    void hover(const InferQuery& query);
+    bool click(const InferQuery& query);
+
+    const SnapHit& snap() const { return snap_; }
+    const std::vector<Vec3>& previewLines() const { return preview_; }
+    std::string prompt(Unit unit) const;
+
+private:
+    Document& document_;
+    SnapHit snap_;
+    Vec3 start_{0.0};
+    bool hasStart_ = false;
+    double measured_ = 0.0;
+    std::vector<Vec3> preview_;
+};
+
+/// Text: click an anchor, then type the label into the measurements box and
+/// press Enter. Labels are screen-facing and anchored in the model.
+class TextTool {
+public:
+    explicit TextTool(Document& document) : document_(document) {}
+
+    void activate();
+    void cancel() { activate(); }
+
+    bool hasAnchor() const { return hasAnchor_; }
+    const Vec3& anchor() const { return anchor_; }
+
+    void hover(const InferQuery& query);
+    bool click(const InferQuery& query);
+    /// Places the label at the pending anchor. Empty text is refused.
+    bool setText(const std::string& text);
+
+    const SnapHit& snap() const { return snap_; }
+    std::string prompt() const;
+
+private:
+    Document& document_;
+    SnapHit snap_;
+    Vec3 anchor_{0.0};
+    bool hasAnchor_ = false;
 };
 
 /// Eraser: click a face or a line drawn in empty space to remove it. Faces lose

@@ -15,7 +15,21 @@
 #include "tools/tools.h"
 
 /// Which tool the viewport is running.
-enum class ToolKind { None, Select, Move, Eraser, Line, Rectangle, Circle, Polygon, PushPull };
+enum class ToolKind {
+    None,
+    Select,
+    Move,
+    Rotate,
+    Scale,
+    Eraser,
+    Line,
+    Rectangle,
+    Circle,
+    Polygon,
+    PushPull,
+    TapeMeasure,
+    Text
+};
 
 /// The 3D viewport: owns the GL context, the camera, the document and the tool
 /// state machines, and turns mouse input into geometry.
@@ -144,6 +158,10 @@ private:
     wb::Document document_;
     wb::SelectTool selectTool_;
     wb::MoveTool moveTool_;
+    wb::RotateTool rotateTool_;
+    wb::ScaleTool scaleTool_;
+    wb::TapeMeasureTool tapeTool_;
+    wb::TextTool textTool_;
     wb::LineTool lineTool_;
     wb::RectangleTool rectangleTool_;
     wb::CircleTool circleTool_;

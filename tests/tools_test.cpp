@@ -840,6 +840,167 @@ void moveTranslatesFaces()
     check(picker.faces().size() == 1, "the picked face becomes the moving set");
 }
 
+/// Rotate and Scale work on the same selection machinery as Move, keep faces
+/// planar, and each edit is one undo step.
+void rotateAndScaleSelection()
+{
+    const double pi = 3.14159265358979323846;
+
+    {
+        wb::Document document;
+        Camera camera = testCamera();
+        document.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(2.0, 0.0, 0.0),
+                          wb::Vec3(2.0, 1.0, 0.0), wb::Vec3(0.0, 1.0, 0.0)});
+
+        wb::RotateTool rotate(document);
+        rotate.activate();
+        rotate.setSelection({0}, {}, {});
+        check(rotate.faces().size() == 1, "Rotate receives the selected face");
+
+        check(!rotate.click(queryAt(camera, document, wb::Vec3(0.0, 0.0, 0.0))),
+              "the first rotate click only sets the pivot");
+        check(rotate.hasPivot(), "the pivot is held");
+        check(rotate.applyAngle(pi / 2.0), "a quarter turn rotates the face");
+
+        // (2,0) turns to (0,2) about the origin, and the face stays a face.
+        bool found = false;
+        for (const wb::Vertex& vertex : document.mesh().vertices()) {
+            if (near(vertex.position.x, 0.0, 1e-9) && near(vertex.position.y, 2.0, 1e-9))
+                found = true;
+        }
+        check(found, "the rotated corner ended up on +Y");
+        check(document.mesh().faceCount() == 1, "rotating adds no geometry");
+        check(near(area(document), 2.0, 1e-9), "rotating preserves the area");
+        checkValid(document, "after a rotation");
+
+        check(document.undo(), "a rotation is one undo step");
+        check(near(area(document), 2.0, 1e-9) &&
+                  near(document.mesh().vertices()[1].position.x, 2.0, 1e-9),
+              "undo puts the face back");
+    }
+
+    {
+        wb::Document document;
+        Camera camera = testCamera();
+        document.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(2.0, 0.0, 0.0),
+                          wb::Vec3(2.0, 2.0, 0.0), wb::Vec3(0.0, 2.0, 0.0)});
+
+        wb::ScaleTool scale(document);
+        scale.activate();
+        scale.setSelection({0}, {}, {});
+        check(!scale.click(queryAt(camera, document, wb::Vec3(0.0, 0.0, 0.0))),
+              "the first scale click sets the pivot");
+        check(!scale.click(queryAt(camera, document, wb::Vec3(1.0, 0.0, 0.0))),
+              "the second scale click sets the reference distance");
+        check(scale.hasReference(), "the reference size is held");
+        check(scale.applyFactor(2.0), "a typed factor scales the face");
+
+        check(near(area(document), 16.0, 1e-9), "doubling both sides quadruples the area, got " +
+                                                     std::to_string(area(document)));
+        check(document.mesh().faceCount() == 1, "scaling adds no geometry");
+        checkValid(document, "after a scale");
+
+        check(document.undo(), "a scale is one undo step");
+        check(near(area(document), 4.0, 1e-9), "undo restores the original size");
+    }
+}
+
+void tapeMeasureLeavesAGuide()
+{
+    wb::Document document;
+    Camera camera = testCamera();
+
+    wb::TapeMeasureTool tape(document);
+    tape.activate();
+    check(!tape.click(queryAt(camera, document, wb::Vec3(0.0, 0.0, 0.0))),
+          "the first tape click only sets the start");
+    check(tape.hasStart(), "the start point is held");
+
+    tape.hover(queryAt(camera, document, wb::Vec3(3.0, 4.0, 0.0)));
+    check(near(tape.distance(), 5.0, 1e-6), "the live distance is 3-4-5, got " +
+                                                std::to_string(tape.distance()));
+
+    check(tape.click(queryAt(camera, document, wb::Vec3(3.0, 4.0, 0.0))),
+          "the second click leaves a guide");
+    check(document.guides().size() == 1, "one guide exists");
+    check(near(tape.measured(), 5.0, 1e-3), "the measurement is kept, got " +
+                                                std::to_string(tape.measured()));
+    check(document.mesh().faceCount() == 0, "a guide is not mesh geometry");
+
+    check(document.undo(), "the guide is undoable");
+    check(document.guides().empty(), "undo removes the guide");
+}
+
+void textToolPlacesALabel()
+{
+    wb::Document document;
+    Camera camera = testCamera();
+
+    wb::TextTool text(document);
+    text.activate();
+    check(!text.click(queryAt(camera, document, wb::Vec3(1.0, 1.0, 0.0))),
+          "the text click only sets the anchor");
+    check(text.hasAnchor(), "the label anchor is held");
+    check(!text.setText(""), "an empty label is refused");
+
+    check(text.setText("Door"), "typing a label places it");
+    check(document.texts().size() == 1, "one label exists");
+    if (!document.texts().empty()) {
+        check(document.texts().front().text == "Door", "the label text is kept");
+        check(glm::distance(document.texts().front().position, wb::Vec3(1.0, 1.0, 0.0)) < 1e-6,
+              "the label sits at the clicked point");
+    }
+
+    check(document.undo(), "a label is undoable");
+    check(document.texts().empty(), "undo removes the label");
+}
+
+void circleSideCountCanBeSet()
+{
+    wb::Document document;
+    Camera camera = testCamera();
+
+    wb::CircleTool circle(document, 24, "Circle");
+    circle.activate();
+    circle.setSegments(12);
+    check(circle.segments() == 12, "the side count changes");
+    circle.setSegments(500);
+    check(circle.segments() == 96, "the side count is clamped at 96");
+    circle.setSegments(12);
+
+    check(!circle.click(queryAt(camera, document, wb::Vec3(0.0, 0.0, 0.0))),
+          "the circle centre is placed");
+    check(circle.applyRadius(1.0), "the circle with a custom side count commits");
+    check(document.mesh().vertexCount() == 12, "12 sides give 12 vertices, got " +
+                                                   std::to_string(document.mesh().vertexCount()));
+    checkValid(document, "after a 12-sided circle");
+}
+
+/// Undo restores the selection that was current when the undone edit happened.
+void selectionSurvivesUndo()
+{
+    wb::Document document;
+    Camera camera = testCamera();
+    document.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(2.0, 0.0, 0.0),
+                      wb::Vec3(2.0, 2.0, 0.0), wb::Vec3(0.0, 2.0, 0.0)});
+
+    wb::SelectTool select(document);
+    select.activate();
+    select.click(queryAt(camera, document, wb::Vec3(1.0, 1.0, 0.0)), false);
+    check(select.selection().size() == 1, "the face is selected");
+
+    wb::MoveTool move(document);
+    move.activate();
+    move.setSelection(select.selection());
+    move.click(queryAt(camera, document, wb::Vec3(1.0, 1.0, 0.0)));
+    check(move.click(queryAt(camera, document, wb::Vec3(2.0, 1.0, 0.0))),
+          "the selected face moves");
+
+    check(document.undo(), "the move is undone");
+    check(select.selection().size() == 1 && select.selection()[0] == 0,
+          "undo restores the selection with the geometry");
+}
+
 }  // namespace
 
 int main()
@@ -858,6 +1019,11 @@ int main()
     selectionPicksAndBoxes();
     selectionPicksEdgesAndVertices();
     moveTranslatesFaces();
+    rotateAndScaleSelection();
+    tapeMeasureLeavesAGuide();
+    textToolPlacesALabel();
+    circleSideCountCanBeSet();
+    selectionSurvivesUndo();
 
     if (g_failures == 0) {
         std::printf("tools_test: all checks passed\n");

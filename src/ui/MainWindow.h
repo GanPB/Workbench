@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QList>
 #include <QMainWindow>
 
 class Viewport;
@@ -47,6 +48,9 @@ private:
     QAction* lineAct_ = nullptr;
     QAction* rectangleAct_ = nullptr;
     QAction* pushPullAct_ = nullptr;
+    /// Tool shortcuts, disabled while the Text tool is running so letters can
+    /// be typed into a label instead of switching tools.
+    QList<QAction*> shortcutActions_;
 
     QAction* newAct_ = nullptr;
     QAction* openAct_ = nullptr;

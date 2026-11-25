@@ -96,6 +96,15 @@ public:
     /// become non-planar.
     bool moveVertices(const std::vector<int>& vertices, const Vec3& delta);
 
+    /// Rotates the given vertices around the line through `pivot` along `axis`
+    /// by `angle` radians. Connected faces are dragged with them and the edit is
+    /// refused (and rolled back) when any face would become non-planar.
+    bool rotateVertices(const std::vector<int>& vertices, const Vec3& pivot, const Vec3& axis,
+                        double angle);
+
+    /// Scales the given vertices uniformly about `pivot` by `factor`.
+    bool scaleVertices(const std::vector<int>& vertices, const Vec3& pivot, double factor);
+
     /// Translates every vertex used by `faces` by `delta`, dragging the
     /// neighbours that share them. Refused (and rolled back) when a face would
     /// be left non-planar, because that would need new geometry rather than a
@@ -159,6 +168,11 @@ private:
     /// Moves a fully stitched face's vertices along its normal, dragging the
     /// neighbours with it. Rolls back if any face would stop being planar.
     bool moveFaceAlongNormal(int face, double distance);
+
+    /// Applies absolute positions to the given vertices, then checks that every
+    /// face is still planar and rolls the whole edit back if not. The shared
+    /// path behind move, rotate and scale.
+    bool applyVertexTargets(const std::vector<int>& vertices, const std::vector<Vec3>& targets);
     void rebuildSpatialHash();
 
     /// Slot 0 holds the half-edge running low -> high, slot 1 high -> low.
