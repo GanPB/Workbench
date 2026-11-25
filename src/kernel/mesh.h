@@ -16,6 +16,9 @@ namespace wb {
 struct Vertex {
     Vec3 position{0.0};
     int halfEdge = -1;
+    /// Stable identity. Unlike the array index, it survives rebuilds, splits and
+    /// merges of unrelated geometry, so selections and groups can refer to it.
+    int id = -1;
 };
 
 /// A directed edge. Every undirected edge has two half-edges once both of its
@@ -26,6 +29,8 @@ struct HalfEdge {
     int next = -1;
     int prev = -1;
     int face = -1;
+    /// Identity of the undirected edge. Both half-edges of an edge share it.
+    int edgeId = -1;
 };
 
 /// A planar polygon. `normal` is derived from the loop winding (right-hand
@@ -33,6 +38,8 @@ struct HalfEdge {
 struct Face {
     int halfEdge = -1;
     Vec3 normal{0.0, 0.0, 1.0};
+    /// Stable identity; see Vertex::id.
+    int id = -1;
 };
 
 /// Half-edge mesh. This is the "sticky geometry" store: faces share edges and
@@ -122,6 +129,20 @@ public:
     const std::vector<HalfEdge>& halfEdges() const { return halfEdges_; }
     const std::vector<Face>& faces() const { return faces_; }
 
+    /// Stable identities of the current entities, in index order.
+    int faceId(int face) const;
+    int vertexId(int vertex) const;
+    /// Identity of the undirected edge that `halfEdge` belongs to.
+    int edgeId(int halfEdge) const;
+
+    /// Reverse lookups: index of the entity with that stable id, or -1 when it
+    /// no longer exists. For edges the returned index is any half-edge of the
+    /// edge, preferring the one whose twin index is larger (the representative
+    /// the pickers return).
+    int faceIndexById(int id) const;
+    int vertexIndexById(int id) const;
+    int halfEdgeByEdgeId(int id) const;
+
     /// Vertex loop of a face, in winding order.
     std::vector<int> faceLoop(int face) const;
     Vec3 faceCenter(int face) const;
@@ -159,8 +180,11 @@ private:
 
     std::vector<std::vector<int>> allLoops() const;
     /// Rebuilds faces, half-edges and edge slots from `loops`, keeping vertex
-    /// indices stable. Builds into a scratch mesh, so a failure changes nothing.
-    bool rebuildFromLoops(const std::vector<std::vector<int>>& loops);
+    /// indices stable and assigning each new face the id in `faceIds`. Edges that
+    /// still run between the same two vertices keep their id. Builds into a
+    /// scratch mesh, so a failure changes nothing.
+    bool rebuildFromLoops(const std::vector<std::vector<int>>& loops,
+                          const std::vector<int>& faceIds);
     /// Inserts `position` between two connected vertices in every loop that uses
     /// that edge, and returns the new vertex.
     int insertVertexOnEdge(int from, int to, const Vec3& position);
@@ -184,6 +208,10 @@ private:
     std::vector<Vertex> vertices_;
     std::vector<HalfEdge> halfEdges_;
     std::vector<Face> faces_;
+
+    int nextVertexId_ = 0;
+    int nextEdgeId_ = 0;
+    int nextFaceId_ = 0;
 
     std::map<std::pair<int, int>, std::array<int, 2>> edgeSlots_;
     std::unordered_map<CellKey, std::vector<int>, CellKeyHash> spatialHash_;

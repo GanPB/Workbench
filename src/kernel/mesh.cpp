@@ -44,7 +44,7 @@ void Mesh::indexVertex(int index)
 
 int Mesh::addVertex(const Vec3& position)
 {
-    vertices_.push_back(Vertex{position, -1});
+    vertices_.push_back(Vertex{position, -1, nextVertexId_++});
     const int index = static_cast<int>(vertices_.size()) - 1;
     indexVertex(index);
     return index;
@@ -106,6 +106,7 @@ int Mesh::addFace(const std::vector<int>& loop)
 
     const int faceIndex = faceCount();
     faces_.push_back(Face{});
+    faces_[faceIndex].id = nextFaceId_++;
 
     std::vector<int> loopHalfEdges;
     loopHalfEdges.reserve(count);
@@ -115,7 +116,7 @@ int Mesh::addFace(const std::vector<int>& loop)
         const int b = loop[(i + 1) % count];
 
         const int halfEdge = halfEdgeCount();
-        halfEdges_.push_back(HalfEdge{a, -1, -1, -1, faceIndex});
+        halfEdges_.push_back(HalfEdge{a, -1, -1, -1, faceIndex, -1});
         loopHalfEdges.push_back(halfEdge);
 
         std::array<int, 2>& slot = slotFor(a, b);
@@ -128,6 +129,10 @@ int Mesh::addFace(const std::vector<int>& loop)
         if (opposite != -1) {
             halfEdges_[halfEdge].twin = opposite;
             halfEdges_[opposite].twin = halfEdge;
+            // Both half-edges are the same undirected edge, so share its id.
+            halfEdges_[halfEdge].edgeId = halfEdges_[opposite].edgeId;
+        } else {
+            halfEdges_[halfEdge].edgeId = nextEdgeId_++;
         }
     }
 
@@ -287,32 +292,24 @@ int Mesh::mergeCoplanarFaces()
     if (static_cast<int>(groups.size()) == total) return 0;
 
     std::vector<std::vector<int>> loops;
+    std::vector<int> faceIds;
     loops.reserve(groups.size());
+    faceIds.reserve(groups.size());
     for (const auto& entry : groups) {
         const std::vector<int>& members = entry.second;
         if (members.size() == 1) {
             loops.push_back(faceLoop(members.front()));
-            continue;
+        } else {
+            std::vector<int> loop = boundaryLoopOf(members);
+            if (loop.size() < 3) return 0;
+            loops.push_back(std::move(loop));
         }
-        std::vector<int> loop = boundaryLoopOf(members);
-        if (loop.size() < 3) return 0;
-        loops.push_back(std::move(loop));
+        // The merged region inherits the first member's identity.
+        faceIds.push_back(faces_[members.front()].id);
     }
 
     // Rebuild into a scratch mesh so a failure cannot leave this one corrupt.
-    Mesh rebuilt;
-    rebuilt.vertices_ = vertices_;
-    for (Vertex& vertex : rebuilt.vertices_) vertex.halfEdge = -1;
-    rebuilt.spatialHash_ = spatialHash_;
-
-    for (const std::vector<int>& loop : loops) {
-        if (rebuilt.addFace(loop) < 0) return 0;
-    }
-
-    vertices_ = std::move(rebuilt.vertices_);
-    halfEdges_ = std::move(rebuilt.halfEdges_);
-    faces_ = std::move(rebuilt.faces_);
-    edgeSlots_ = std::move(rebuilt.edgeSlots_);
+    if (!rebuildFromLoops(loops, faceIds)) return 0;
 
     return total - static_cast<int>(groups.size());
 }
@@ -329,21 +326,58 @@ std::vector<std::vector<int>> Mesh::allLoops() const
     return loops;
 }
 
-bool Mesh::rebuildFromLoops(const std::vector<std::vector<int>>& loops)
+bool Mesh::rebuildFromLoops(const std::vector<std::vector<int>>& loops,
+                            const std::vector<int>& faceIds)
 {
+    if (loops.size() != faceIds.size()) return false;
+
     Mesh rebuilt;
     rebuilt.vertices_ = vertices_;
     for (Vertex& vertex : rebuilt.vertices_) vertex.halfEdge = -1;
     rebuilt.spatialHash_ = spatialHash_;
+    rebuilt.nextVertexId_ = nextVertexId_;
+    rebuilt.nextFaceId_ = nextFaceId_;
+    rebuilt.nextEdgeId_ = nextEdgeId_;
 
     for (const std::vector<int>& loop : loops) {
         if (rebuilt.addFace(loop) < 0) return false;
+    }
+
+    // Faces keep the identity the caller assigned them, rather than the scratch
+    // mesh's temporary numbering.
+    for (std::size_t i = 0; i < rebuilt.faces_.size(); ++i) {
+        rebuilt.faces_[i].id = faceIds[i];
+        rebuilt.nextFaceId_ = std::max(rebuilt.nextFaceId_, faceIds[i] + 1);
+    }
+
+    // An edge that still runs between the same two vertices is the same edge; it
+    // keeps its identity even though it was rebuilt. New edges have already been
+    // given fresh ids above that cannot collide with the old ones.
+    for (const auto& [pair, slot] : rebuilt.edgeSlots_) {
+        const auto before = edgeSlots_.find(pair);
+        if (before == edgeSlots_.end()) continue;
+
+        int preserved = -1;
+        for (int halfEdge : before->second) {
+            if (halfEdge >= 0 && halfEdge < halfEdgeCount()) {
+                preserved = halfEdges_[halfEdge].edgeId;
+                break;
+            }
+        }
+        if (preserved < 0) continue;
+
+        for (int halfEdge : slot) {
+            if (halfEdge >= 0) rebuilt.halfEdges_[halfEdge].edgeId = preserved;
+        }
     }
 
     vertices_ = std::move(rebuilt.vertices_);
     halfEdges_ = std::move(rebuilt.halfEdges_);
     faces_ = std::move(rebuilt.faces_);
     edgeSlots_ = std::move(rebuilt.edgeSlots_);
+    nextVertexId_ = rebuilt.nextVertexId_;
+    nextFaceId_ = rebuilt.nextFaceId_;
+    nextEdgeId_ = rebuilt.nextEdgeId_;
     return true;
 }
 
@@ -380,7 +414,11 @@ int Mesh::insertVertexOnEdge(int from, int to, const Vec3& position)
         }
     }
 
-    if (!rebuildFromLoops(loops)) return -1;
+    std::vector<int> faceIds;
+    faceIds.reserve(faces_.size());
+    for (const Face& face : faces_) faceIds.push_back(face.id);
+
+    if (!rebuildFromLoops(loops, faceIds)) return -1;
     return vertex;
 }
 
@@ -429,7 +467,14 @@ bool Mesh::splitFace(int face, int vertexA, int vertexB)
     std::vector<std::vector<int>> loops = allLoops();
     loops[face] = std::move(first);
     loops.push_back(std::move(second));
-    return rebuildFromLoops(loops);
+
+    // The first half inherits the original face's identity; the second half is
+    // a new entity.
+    std::vector<int> faceIds;
+    faceIds.reserve(loops.size());
+    for (const Face& faceEntry : faces_) faceIds.push_back(faceEntry.id);
+    faceIds.push_back(nextFaceId_++);
+    return rebuildFromLoops(loops, faceIds);
 }
 
 bool Mesh::removeFace(int face)
@@ -438,7 +483,13 @@ bool Mesh::removeFace(int face)
 
     std::vector<std::vector<int>> loops = allLoops();
     loops.erase(loops.begin() + face);
-    return rebuildFromLoops(loops);
+
+    std::vector<int> faceIds;
+    faceIds.reserve(loops.size());
+    for (int i = 0; i < faceCount(); ++i) {
+        if (i != face) faceIds.push_back(faces_[i].id);
+    }
+    return rebuildFromLoops(loops, faceIds);
 }
 
 int Mesh::extrudeFace(int face, double distance)
@@ -495,7 +546,14 @@ int Mesh::extrudeFace(int face, double distance)
     for (const std::vector<int>& wall : walls) loops.push_back(wall);
     loops.push_back(highOriginal);
 
-    if (!rebuildFromLoops(loops)) return -1;
+    // The source face keeps its identity as the low cap; the walls and the far
+    // cap are new entities.
+    std::vector<int> faceIds;
+    faceIds.reserve(loops.size());
+    for (const Face& faceEntry : faces_) faceIds.push_back(faceEntry.id);
+    for (int i = 0; i < count + 1; ++i) faceIds.push_back(nextFaceId_++);
+
+    if (!rebuildFromLoops(loops, faceIds)) return -1;
     return originalFaces + count;  // the cap at the far end
 }
 
@@ -648,6 +706,54 @@ void Mesh::clear()
     faces_.clear();
     edgeSlots_.clear();
     spatialHash_.clear();
+    nextVertexId_ = 0;
+    nextEdgeId_ = 0;
+    nextFaceId_ = 0;
+}
+
+int Mesh::faceId(int face) const
+{
+    return face >= 0 && face < faceCount() ? faces_[face].id : -1;
+}
+
+int Mesh::vertexId(int vertex) const
+{
+    return vertex >= 0 && vertex < vertexCount() ? vertices_[vertex].id : -1;
+}
+
+int Mesh::edgeId(int halfEdge) const
+{
+    return halfEdge >= 0 && halfEdge < halfEdgeCount() ? halfEdges_[halfEdge].edgeId : -1;
+}
+
+int Mesh::faceIndexById(int id) const
+{
+    if (id < 0) return -1;
+    for (int face = 0; face < faceCount(); ++face) {
+        if (faces_[face].id == id) return face;
+    }
+    return -1;
+}
+
+int Mesh::vertexIndexById(int id) const
+{
+    if (id < 0) return -1;
+    for (int vertex = 0; vertex < vertexCount(); ++vertex) {
+        if (vertices_[vertex].id == id) return vertex;
+    }
+    return -1;
+}
+
+int Mesh::halfEdgeByEdgeId(int id) const
+{
+    if (id < 0) return -1;
+    int representative = -1;
+    for (int h = 0; h < halfEdgeCount(); ++h) {
+        if (halfEdges_[h].edgeId != id) continue;
+        // Prefer the half-edge the pickers return (the larger of the twins).
+        if (representative < 0 || h > representative) representative = h;
+    }
+    return representative;
 }
 
 // ---------------------------------------------------------------------------

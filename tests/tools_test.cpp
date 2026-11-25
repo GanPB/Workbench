@@ -976,6 +976,75 @@ void circleSideCountCanBeSet()
     checkValid(document, "after a 12-sided circle");
 }
 
+/// Stable ids carry a selection across an edit that renumbers faces, and group
+/// membership is held by id so it survives an edit that removes a member.
+void stableIdsKeepSelectionAndGroups()
+{
+    {
+        wb::Document document;
+        Camera camera = testCamera();
+        document.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(1.0, 0.0, 0.0),
+                          wb::Vec3(1.0, 1.0, 0.0), wb::Vec3(0.0, 1.0, 0.0)});
+        document.addFace({wb::Vec3(3.0, 0.0, 0.0), wb::Vec3(4.0, 0.0, 0.0),
+                          wb::Vec3(4.0, 1.0, 0.0), wb::Vec3(3.0, 1.0, 0.0)});
+
+        wb::SelectTool select(document);
+        select.activate();
+        check(select.click(queryAt(camera, document, wb::Vec3(3.5, 0.5, 0.0)), false),
+              "the second face is selected");
+        const int selectedId = document.mesh().faceId(select.selection().front());
+
+        // Erasing the first face shifts the second face from index 1 to 0.
+        check(document.eraseFace(0), "the first face is erased");
+        check(select.selection().size() == 1 && select.selection().front() == 0,
+              "the selection follows the face to its new index");
+        check(document.mesh().faceId(select.selection().front()) == selectedId,
+              "the face kept its stable id");
+        check(document.mesh().faceIndexById(selectedId) == 0,
+              "the id resolves to the same face");
+    }
+
+    {
+        wb::Document document;
+        Camera camera = testCamera();
+        document.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(1.0, 0.0, 0.0),
+                          wb::Vec3(1.0, 1.0, 0.0), wb::Vec3(0.0, 1.0, 0.0)});
+        document.addFace({wb::Vec3(2.0, 0.0, 0.0), wb::Vec3(3.0, 0.0, 0.0),
+                          wb::Vec3(3.0, 1.0, 0.0), wb::Vec3(2.0, 1.0, 0.0)});
+
+        const int group = document.createGroup({0, 1}, "Pair");
+        check(group > 0, "the selected faces form a group");
+        check(document.faceIsGrouped(0) && document.faceIsGrouped(1),
+              "both faces report as grouped");
+
+        wb::SelectTool select(document);
+        select.activate();
+        check(select.click(queryAt(camera, document, wb::Vec3(0.5, 0.5, 0.0)), false),
+              "clicking one grouped face selects something");
+        check(select.selection().size() == 2, "the whole group is selected, got " +
+                                                   std::to_string(select.selection().size()));
+
+        check(select.click(queryAt(camera, document, wb::Vec3(0.5, 0.5, 0.0)), true),
+              "Shift-clicking a grouped face toggles the group");
+        check(select.selection().empty(), "the whole group is deselected");
+
+        // Removing a member prunes it from the group rather than leaving a
+        // dangling id behind.
+        check(document.eraseFace(0), "one grouped face is erased");
+        check(document.groups().size() == 1, "the group survives with its other member");
+        if (!document.groups().empty()) {
+            check(document.groups().front().faceIds.size() == 1,
+                  "the erased member is dropped from the group");
+            check(document.groupFacesForFace(0).size() == 1,
+                  "the remaining face still resolves as grouped");
+        }
+
+        check(document.undo(), "the erase is undoable");
+        check(document.groups().size() == 1 && document.groups().front().faceIds.size() == 2,
+              "undo restores the group membership too");
+    }
+}
+
 /// Undo restores the selection that was current when the undone edit happened.
 void selectionSurvivesUndo()
 {
@@ -1023,6 +1092,7 @@ int main()
     tapeMeasureLeavesAGuide();
     textToolPlacesALabel();
     circleSideCountCanBeSet();
+    stableIdsKeepSelectionAndGroups();
     selectionSurvivesUndo();
 
     if (g_failures == 0) {

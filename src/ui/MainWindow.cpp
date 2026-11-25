@@ -20,6 +20,8 @@
 #include <QVBoxLayout>
 #include <QWidget>
 
+#include <algorithm>
+
 #include "io/document_io.h"
 #include "render/Viewport.h"
 #include "units/units.h"
@@ -169,6 +171,55 @@ void MainWindow::createMenus()
     redoAct_->setShortcut(QKeySequence::Redo);
     redoAct_->setEnabled(false);
     connect(redoAct_, &QAction::triggered, this, [this] { viewport_->redo(); });
+
+    editMenu->addSeparator();
+    auto* groupAct = editMenu->addAction(tr("Make &Group"));
+    groupAct->setShortcut(QKeySequence(tr("Ctrl+G")));
+    groupAct->setShortcutContext(Qt::WidgetWithChildrenShortcut);
+    connect(groupAct, &QAction::triggered, this, [this] {
+        const std::vector<int>& faces = viewport_->document().selection().faces;
+        if (faces.empty()) {
+            statusBar()->showMessage(tr("Select faces to group first."), 3000);
+            return;
+        }
+        if (viewport_->document().createGroup(faces, std::string()) < 0) {
+            statusBar()->showMessage(tr("Could not group that selection."), 3000);
+            return;
+        }
+        viewport_->refreshView();
+        statusBar()->showMessage(tr("Grouped %n face(s).", nullptr,
+                                    static_cast<int>(faces.size())),
+                                 3000);
+    });
+    viewport_->addAction(groupAct);
+
+    auto* ungroupAct = editMenu->addAction(tr("&Ungroup"));
+    ungroupAct->setShortcut(QKeySequence(tr("Ctrl+Shift+G")));
+    ungroupAct->setShortcutContext(Qt::WidgetWithChildrenShortcut);
+    connect(ungroupAct, &QAction::triggered, this, [this] {
+        wb::Document& document = viewport_->document();
+        const std::vector<int>& faces = document.selection().faces;
+        if (faces.empty()) return;
+
+        // Ungroup the group that contains any selected face.
+        std::vector<int> ids;
+        for (int face : faces) {
+            const int id = document.mesh().faceId(face);
+            for (const wb::Group& group : document.groups()) {
+                if (std::find(group.faceIds.begin(), group.faceIds.end(), id) ==
+                    group.faceIds.end())
+                    continue;
+                if (std::find(ids.begin(), ids.end(), group.id) == ids.end())
+                    ids.push_back(group.id);
+            }
+        }
+        for (int id : ids) document.removeGroup(id);
+        viewport_->refreshView();
+        statusBar()->showMessage(ids.empty() ? tr("Nothing to ungroup.")
+                                             : tr("Ungrouped."),
+                                 3000);
+    });
+    viewport_->addAction(ungroupAct);
 
     QMenu* viewMenu = menuBar()->addMenu(tr("&View"));
     viewMenu->addAction(perspectiveAct_);

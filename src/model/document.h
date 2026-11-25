@@ -31,6 +31,15 @@ struct TextLabel {
     std::string text;
 };
 
+/// A flat group: a named set of faces that select, move, rotate and scale as
+/// one. Faces stay in the shared mesh (so sticky geometry still works across
+/// group boundaries); membership is held by stable face id, not index.
+struct Group {
+    int id = -1;
+    std::string name;
+    std::vector<int> faceIds;
+};
+
 /// The model: owns the mesh and records every change with a revision number so
 /// the viewport can rebuild its buffers only when something actually moved.
 class Document {
@@ -82,6 +91,16 @@ public:
     bool addText(const Vec3& position, const std::string& text);
     const std::vector<TextLabel>& texts() const { return texts_; }
 
+    /// Groups. `createGroup` takes face indices and records one undo step;
+    /// `removeGroup` ungroups without touching the faces themselves.
+    int createGroup(const std::vector<int>& faces, const std::string& name);
+    bool removeGroup(int id);
+    const std::vector<Group>& groups() const { return groups_; }
+    /// Every face of the group containing `face`, as current indices. Empty when
+    /// the face is not grouped.
+    std::vector<int> groupFacesForFace(int face) const;
+    bool faceIsGrouped(int face) const;
+
     /// The current selection. Changing it is not itself an undo step; it is
     /// captured by the snapshot so undo/redo restore what was selected when the
     /// change being undone happened.
@@ -110,13 +129,31 @@ private:
         std::vector<Segment> looseEdges;
         std::vector<Segment> guides;
         std::vector<TextLabel> texts;
+        std::vector<Group> groups;
         Selection selection;
+        int nextGroupId = 1;
+    };
+
+    /// Stable ids of the selected entities. Used to remap the selection after
+    /// a topology-changing edit, because the array indices may move.
+    struct SelectionIds {
+        std::vector<int> faces;
+        std::vector<int> edges;
+        std::vector<int> vertices;
     };
 
     static constexpr std::size_t kMaxUndo = 100;
 
+    SelectionIds selectionIds() const;
+    /// Rewrites the selection and group membership through stable ids, dropping
+    /// entities that no longer exist (for example the wall a push/pull removed).
+    void reconcileEntities(const SelectionIds& ids);
+
     void touch() { ++revision_; }
-    Snapshot snapshot() const { return Snapshot{mesh_, looseEdges_, guides_, texts_, selection_}; }
+    Snapshot snapshot() const
+    {
+        return Snapshot{mesh_, looseEdges_, guides_, texts_, groups_, selection_, nextGroupId_};
+    }
     /// Records the state before an edit. Call only once the edit is committed,
     /// so a refused operation never leaves an undo step behind.
     void record(const Snapshot& before);
@@ -143,7 +180,9 @@ private:
     std::vector<Segment> looseEdges_;
     std::vector<Segment> guides_;
     std::vector<TextLabel> texts_;
+    std::vector<Group> groups_;
     Selection selection_;
+    int nextGroupId_ = 1;
     std::uint64_t revision_ = 1;
     std::vector<Snapshot> undo_;
     std::vector<Snapshot> redo_;

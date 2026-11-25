@@ -122,6 +122,109 @@ bool Document::cutFace(int face, const Vec3& a, const Vec3& b)
     return mesh_.splitFace(face, vertexA, vertexB);
 }
 
+Document::SelectionIds Document::selectionIds() const
+{
+    SelectionIds ids;
+    for (int face : selection_.faces) ids.faces.push_back(mesh_.faceId(face));
+    for (int edge : selection_.edges) ids.edges.push_back(mesh_.edgeId(edge));
+    for (int vertex : selection_.vertices) ids.vertices.push_back(mesh_.vertexId(vertex));
+    return ids;
+}
+
+void Document::reconcileEntities(const SelectionIds& ids)
+{
+    Selection remapped;
+    for (int id : ids.faces) {
+        const int face = mesh_.faceIndexById(id);
+        if (face >= 0) remapped.faces.push_back(face);
+    }
+    for (int id : ids.edges) {
+        const int edge = mesh_.halfEdgeByEdgeId(id);
+        if (edge >= 0) remapped.edges.push_back(edge);
+    }
+    for (int id : ids.vertices) {
+        const int vertex = mesh_.vertexIndexById(id);
+        if (vertex >= 0) remapped.vertices.push_back(vertex);
+    }
+    selection_ = remapped;
+
+    // Group membership is by face id, so it survives the edit the same way. A
+    // face that disappeared leaves its group; a group left with no faces goes.
+    for (Group& group : groups_) {
+        std::vector<int> remaining;
+        for (int id : group.faceIds) {
+            if (mesh_.faceIndexById(id) >= 0) remaining.push_back(id);
+        }
+        group.faceIds = std::move(remaining);
+    }
+    groups_.erase(std::remove_if(groups_.begin(), groups_.end(),
+                                 [](const Group& group) { return group.faceIds.empty(); }),
+                  groups_.end());
+}
+
+int Document::createGroup(const std::vector<int>& faces, const std::string& name)
+{
+    std::vector<int> ids;
+    for (int face : faces) {
+        const int id = mesh_.faceId(face);
+        if (id < 0) continue;
+        if (std::find(ids.begin(), ids.end(), id) == ids.end()) ids.push_back(id);
+    }
+    if (ids.empty()) return -1;
+
+    const Snapshot before = snapshot();
+    Group group;
+    group.id = nextGroupId_++;
+    group.name = name.empty() ? "Group " + std::to_string(group.id) : name;
+    group.faceIds = std::move(ids);
+    groups_.push_back(std::move(group));
+    record(before);
+    touch();
+    return groups_.back().id;
+}
+
+bool Document::removeGroup(int id)
+{
+    const auto it = std::find_if(groups_.begin(), groups_.end(),
+                                 [id](const Group& group) { return group.id == id; });
+    if (it == groups_.end()) return false;
+
+    const Snapshot before = snapshot();
+    groups_.erase(it);
+    record(before);
+    touch();
+    return true;
+}
+
+std::vector<int> Document::groupFacesForFace(int face) const
+{
+    std::vector<int> indices;
+    const int id = mesh_.faceId(face);
+    if (id < 0) return indices;
+
+    for (const Group& group : groups_) {
+        if (std::find(group.faceIds.begin(), group.faceIds.end(), id) == group.faceIds.end())
+            continue;
+        for (int member : group.faceIds) {
+            const int index = mesh_.faceIndexById(member);
+            if (index >= 0) indices.push_back(index);
+        }
+        break;
+    }
+    return indices;
+}
+
+bool Document::faceIsGrouped(int face) const
+{
+    const int id = mesh_.faceId(face);
+    if (id < 0) return false;
+    for (const Group& group : groups_) {
+        if (std::find(group.faceIds.begin(), group.faceIds.end(), id) != group.faceIds.end())
+            return true;
+    }
+    return false;
+}
+
 bool Document::addFace(const std::vector<Vec3>& polygon)
 {
     std::vector<Vec3> cleaned;
@@ -135,7 +238,9 @@ bool Document::addFace(const std::vector<Vec3>& polygon)
     if (cleaned.size() < 3) return false;
 
     const Snapshot before = snapshot();
+    const SelectionIds selected = selectionIds();
     if (mesh_.addFaceWelded(cleaned) < 0) return false;
+    reconcileEntities(selected);
     record(before);
     touch();
     return true;
@@ -144,9 +249,11 @@ bool Document::addFace(const std::vector<Vec3>& polygon)
 int Document::extrudeFace(int face, double distance)
 {
     const Snapshot before = snapshot();
+    const SelectionIds selected = selectionIds();
     const int top = mesh_.extrudeFace(face, distance);
     if (top < 0) return -1;
 
+    reconcileEntities(selected);
     record(before);
     touch();
     return top;
@@ -218,8 +325,10 @@ bool Document::addText(const Vec3& position, const std::string& text)
 bool Document::eraseFace(int face)
 {
     const Snapshot before = snapshot();
+    const SelectionIds selected = selectionIds();
     if (!mesh_.removeFace(face)) return false;
 
+    reconcileEntities(selected);
     record(before);
     touch();
     return true;
@@ -243,6 +352,7 @@ bool Document::addEdge(const Vec3& a, const Vec3& b)
     if (glm::distance(start, end) <= kWeldTolerance) return false;
 
     const Snapshot before = snapshot();
+    const SelectionIds selected = selectionIds();
 
     for (int face = 0; face < mesh_.faceCount(); ++face) {
         if (!pointInFace(face, start) || !pointInFace(face, end)) continue;
@@ -250,6 +360,7 @@ bool Document::addEdge(const Vec3& a, const Vec3& b)
         // Cutting an existing face is the SketchUp behaviour: the edge becomes
         // real geometry shared by the two halves.
         if (cutFace(face, start, end)) {
+            reconcileEntities(selected);
             record(before);
             touch();
             return true;
@@ -266,6 +377,7 @@ bool Document::addEdge(const Vec3& a, const Vec3& b)
 
     looseEdges_.push_back(Segment{start, end});
     closeLoops();
+    reconcileEntities(selected);
     record(before);
     touch();
     return true;
@@ -406,7 +518,9 @@ void Document::clear()
     looseEdges_.clear();
     guides_.clear();
     texts_.clear();
+    groups_.clear();
     selection_.clear();
+    nextGroupId_ = 1;
     record(before);
     touch();
 }
@@ -434,7 +548,9 @@ bool Document::undo()
     looseEdges_ = std::move(state.looseEdges);
     guides_ = std::move(state.guides);
     texts_ = std::move(state.texts);
+    groups_ = std::move(state.groups);
     selection_ = std::move(state.selection);
+    nextGroupId_ = state.nextGroupId;
     touch();
     return true;
 }
@@ -451,7 +567,9 @@ bool Document::redo()
     looseEdges_ = std::move(state.looseEdges);
     guides_ = std::move(state.guides);
     texts_ = std::move(state.texts);
+    groups_ = std::move(state.groups);
     selection_ = std::move(state.selection);
+    nextGroupId_ = state.nextGroupId;
     touch();
     return true;
 }

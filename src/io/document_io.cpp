@@ -1,5 +1,6 @@
 #include "document_io.h"
 
+#include <algorithm>
 #include <cmath>
 #include <fstream>
 #include <iomanip>
@@ -101,6 +102,24 @@ bool saveDocument(const Document& document, std::ostream& out, std::string* erro
         out << "text " << label.position.x << ' ' << label.position.y << ' ' << label.position.z
             << ' ' << cleanText(label.text) << "\n";
 
+    // Groups refer to faces by their position in this file (0-based, the order
+    // the faces were written), because ids are reassigned when the file is
+    // loaded. The comma-separated list comes first so the free-form name can
+    // contain spaces and even leading digits.
+    for (const Group& group : document.groups()) {
+        if (group.faceIds.empty()) continue;
+        out << "group";
+        bool first = true;
+        for (int face = 0; face < mesh.faceCount(); ++face) {
+            if (std::find(group.faceIds.begin(), group.faceIds.end(), mesh.faceId(face)) ==
+                group.faceIds.end())
+                continue;
+            out << (first ? " " : ",") << face;
+            first = false;
+        }
+        out << ' ' << cleanText(group.name) << "\n";
+    }
+
     if (!out) return fail("Could not write the document.");
     return true;
 }
@@ -128,6 +147,12 @@ bool loadDocument(Document& document, std::istream& in, std::string* error)
     // Parse into a scratch document: a malformed file must not damage what the
     // user already has open.
     Document loaded;
+
+    struct PendingGroup {
+        std::vector<int> ordinals;
+        std::string name;
+    };
+    std::vector<PendingGroup> pendingGroups;
 
     std::string line;
     int lineNumber = 1;
@@ -164,9 +189,50 @@ bool loadDocument(Document& document, std::istream& in, std::string* error)
             text = trimLeft(text);
             if (text.empty()) return bad("a text label is empty.");
             if (!loaded.addText(position, text)) return bad("a text label is empty.");
+        } else if (kind == "group") {
+            std::string ordinals;
+            if (!(stream >> ordinals)) return bad("a group has no faces.");
+            std::string name;
+            std::getline(stream, name);
+            name = trimLeft(name);
+            if (name.empty()) return bad("a group has no name.");
+
+            PendingGroup group;
+            group.name = name;
+            std::size_t start = 0;
+            while (start <= ordinals.size()) {
+                const std::size_t comma = ordinals.find(',', start);
+                const std::string token = ordinals.substr(start, comma - start);
+                if (token.empty()) return bad("malformed group membership.");
+                try {
+                    std::size_t used = 0;
+                    const long value = std::stol(token, &used);
+                    if (used != token.size() || value < 0)
+                        return bad("malformed group membership.");
+                    group.ordinals.push_back(static_cast<int>(value));
+                } catch (...) {
+                    return bad("malformed group membership.");
+                }
+                if (comma == std::string::npos) break;
+                start = comma + 1;
+            }
+            pendingGroups.push_back(std::move(group));
         } else {
             return bad("unknown entry \"" + kind + "\".");
         }
+    }
+
+    // Groups are attached after all faces exist, mapping file ordinals to the
+    // face indices of the rebuilt mesh.
+    for (const PendingGroup& pending : pendingGroups) {
+        std::vector<int> faces;
+        for (int ordinal : pending.ordinals) {
+            if (ordinal < 0 || ordinal >= loaded.mesh().faceCount())
+                return fail("A group refers to a face that does not exist.");
+            faces.push_back(ordinal);
+        }
+        if (loaded.createGroup(faces, pending.name) < 0)
+            return fail("A group could not be rebuilt.");
     }
 
     loaded.clearHistory();

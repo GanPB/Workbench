@@ -398,19 +398,26 @@ bool SelectTool::click(const InferQuery& query, bool additive)
         return changed;
     }
 
+    // A grouped face selects its whole group: grouping is how the user says
+    // "these faces are one object".
+    const std::vector<int> groupFaces = hoveredKind_ == SelectionKind::Face
+                                            ? document_.groupFacesForFace(hoveredFace_)
+                                            : std::vector<int>{};
+
     if (!additive) {
-        const bool already = isSelected(hoveredKind_, hoveredKind_ == SelectionKind::Face
-                                                           ? hoveredFace_
-                                                           : hoveredKind_ == SelectionKind::Edge
-                                                                 ? hoveredEdge_
-                                                                 : hoveredVertex_);
+        const std::vector<int> faces = !groupFaces.empty()
+                                           ? groupFaces
+                                           : hoveredKind_ == SelectionKind::Face
+                                                 ? std::vector<int>{hoveredFace_}
+                                                 : std::vector<int>{};
+        const bool already = hoveredKind_ == SelectionKind::Face
+                                 ? sameSelection(faces, {}, {})
+                                 : isSelected(hoveredKind_, hoveredKind_ == SelectionKind::Edge
+                                                                       ? hoveredEdge_
+                                                                       : hoveredVertex_);
         const std::size_t count = current.faces.size() + current.edges.size() +
                                   current.vertices.size();
-        if (already && count == 1) return false;
-
-        const std::vector<int> faces = hoveredKind_ == SelectionKind::Face
-                                           ? std::vector<int>{hoveredFace_}
-                                           : std::vector<int>{};
+        if (already && count == faces.size()) return false;
         const std::vector<int> edges = hoveredKind_ == SelectionKind::Edge
                                            ? std::vector<int>{hoveredEdge_}
                                            : std::vector<int>{};
@@ -419,6 +426,21 @@ bool SelectTool::click(const InferQuery& query, bool additive)
                                               : std::vector<int>{};
         if (sameSelection(faces, edges, vertices)) return false;
         current = Selection{faces, edges, vertices};
+        return true;
+    }
+
+    if (!groupFaces.empty()) {
+        // Toggle the whole group, not just the face that was clicked.
+        const bool allSelected = std::all_of(groupFaces.begin(), groupFaces.end(), [this](int face) {
+            return isSelected(face);
+        });
+        for (int face : groupFaces) {
+            const auto found = std::find(current.faces.begin(), current.faces.end(), face);
+            if (allSelected && found != current.faces.end())
+                current.faces.erase(found);
+            else if (!allSelected && found == current.faces.end())
+                current.faces.push_back(face);
+        }
         return true;
     }
 
@@ -446,12 +468,21 @@ bool SelectTool::boxSelect(const InferQuery& query, const glm::dvec2& other, boo
     const glm::dvec2 high(std::max(query.screen.x, other.x), std::max(query.screen.y, other.y));
 
     std::vector<int> hits;
+    const auto addHit = [this, &hits](int face) {
+        if (std::find(hits.begin(), hits.end(), face) != hits.end()) return;
+        hits.push_back(face);
+        // A box that catches one face of a group takes the whole group.
+        for (int member : document_.groupFacesForFace(face)) {
+            if (std::find(hits.begin(), hits.end(), member) == hits.end()) hits.push_back(member);
+        }
+    };
+
     for (int face = 0; face < query.mesh->faceCount(); ++face) {
         glm::dvec2 centre;
         if (!query.camera->project(query.mesh->faceCenter(face), centre)) continue;
         if (centre.x < low.x || centre.x > high.x) continue;
         if (centre.y < low.y || centre.y > high.y) continue;
-        hits.push_back(face);
+        addHit(face);
     }
 
     Selection& current = document_.selection();

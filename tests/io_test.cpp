@@ -31,6 +31,7 @@ wb::Document makeDocument()
     document.addEdge(wb::Vec3(9.0, 0.0, 0.0), wb::Vec3(11.0, 0.0, 0.0));
     document.addGuide(wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(0.0, 0.0, 2.0));
     document.addText(wb::Vec3(1.0, 1.5, 0.0), "Front door");
+    document.createGroup({0}, "Walls 2");
     document.clearHistory();
     return document;
 }
@@ -84,6 +85,16 @@ void roundTrip()
               "the label keeps its anchor");
     }
 
+    check(loaded.groups().size() == 1, "the group comes back");
+    if (!loaded.groups().empty()) {
+        check(loaded.groups()[0].name == "Walls 2", "the group name keeps its spaces and digit, got \"" +
+                                                        loaded.groups()[0].name + "\"");
+        check(loaded.groups()[0].faceIds.size() == 1, "the group keeps its member face");
+        if (!loaded.groups()[0].faceIds.empty() && loaded.mesh().faceCount() == 1)
+            check(loaded.groupFacesForFace(0).size() == 1,
+                  "the group resolves to the rebuilt face");
+    }
+
     check(!loaded.canUndo(), "a loaded document starts with no undo history");
     check(loaded.revision() > 0, "a loaded document is ready to draw on");
 
@@ -107,6 +118,9 @@ void malformedFilesAreRefused()
         "workbench 1\ntext 1 1 0\n",
         "workbench 1\nwidget 1 2 3\n",
         "workbench 1\nedge 0 0 0 0 0 0\n",
+        "workbench 1\nface 0 0 0 1 0 0 1 1 0\ngroup 7 Some name\n",
+        "workbench 1\nface 0 0 0 1 0 0 1 1 0\ngroup a,b Some name\n",
+        "workbench 1\nface 0 0 0 1 0 0 1 1 0\ngroup 0\n",
     };
 
     for (const char* text : bad) {

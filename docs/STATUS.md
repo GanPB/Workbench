@@ -2,11 +2,10 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
-Last updated: 2026-11-25 (session 18: Rotate, Scale, Tape Measure, Text, undoable
-selection, file I/O)
-Current milestone: **M1–M4 — done**, **M5 — done** (selection, Move, Rotate, Scale,
-Tape Measure, Text)
-Next milestone: **M6** — groups, then stable entity ids
+Last updated: 2026-11-25 (session 19: stable entity ids, flat groups)
+Current milestone: **M1–M6 — done** (draw, modify, measure, annotate, selection, file I/O,
+groups)
+Next milestone: polish — arbitrary-axis Rotate, infinite guides, inference upgrades, Offset
 
 ---
 
@@ -29,6 +28,60 @@ verification goes through `tests/render_smoke.cpp` rather than running the app.
 `render_smoke` needs a GL context. In session 18 it could create one, and the full suite passed
 6/6. In sessions where the platform plugin has no GL integration the run is 5/6; that is an
 environment failure, not a geometry or rendering assertion failure.
+
+## Session 19 — stable entity ids and flat groups
+
+### Stable ids
+
+`Vertex`, `HalfEdge` and `Face` gained an `id` field, assigned from monotonic counters in the
+`Mesh`. The id is part of the entity, so it survives copies and undo snapshots. `rebuildFromLoops`
+takes a parallel `faceIds` vector: `splitFace` keeps the original id on the first half and mints one
+for the second, `removeFace` drops only the erased face's id, `extrudeFace` keeps the source face's
+id on the low cap, and `mergeCoplanarFaces` gives the merged region the first member's id. Edge ids
+are preserved across a rebuild by matching the same undirected vertex pair, so splitting one edge
+does not renumber the rest. Reverse lookups (`faceIndexById`, `vertexIndexById`,
+`halfEdgeByEdgeId`) are on the mesh.
+
+The selected entities' ids are captured before every topology-changing edit and mapped back to
+indices afterwards (`Document::reconcileEntities`), dropping entities that no longer exist. That is
+what lets the selection follow a face when an earlier face is erased and it shifts from index 1 to
+0. Position-only edits do not remap anything.
+
+### Groups
+
+`Group { id, name, faceIds }` is a named set of faces, stored by stable face id. It is deliberately
+*flat*: grouped faces stay in the shared mesh, so sticky geometry still splits and heals across
+group boundaries; a group is a selection and transform unit, not an isolated geometry context
+(unlike SketchUp, which copies grouped geometry out of the active context).
+
+- `Document::createGroup` / `removeGroup`, both one undo step; membership is pruned to surviving
+  faces after topology edits and empty groups disappear.
+- `SelectTool` expands a click or a box hit on a grouped face to the whole group; Shift-click
+  toggles the whole group.
+- Edit -> Make Group (Ctrl+G) and Ungroup (Ctrl+Shift+G).
+- The `.wb` format writes groups as a comma-separated list of the face ordinals in the file plus a
+  free-form name, then attaches them to the rebuilt faces on load.
+
+### Verification
+
+```
+cmake --build build           -> succeeds without warnings
+ctest --output-on-failure     -> 6/6 passed
+tools_test  erase face 0 while face 1 is selected: selection becomes index 0 and keeps its id;
+            grouping two faces makes one click select both; Shift-click toggles both off;
+            erasing one member leaves the group with one face; undo restores both members
+io_test     a group named "Walls 2" and its member come back after a round trip; groups that
+            refer to a missing face, malformed membership, or an empty name are refused
+```
+
+### Limits
+
+- Groups do not isolate geometry: a grouped face is still part of the same mesh, so pushing one
+  grouped face stretches the faces it shares edges with, grouped or not.
+- A group has one name and membership only; there is no nested group, no group-level transform
+  stored separately, and the UI has no list or rename dialog.
+- Edge and vertex ids exist in the kernel, but groups only hold faces.
+- A face split in two keeps its id on one half; a group containing it therefore follows that half.
 
 ## Session 18 — the rest of M5, undoable selection, file I/O
 
@@ -916,12 +969,12 @@ projected pixels. Frame inspected: correct occlusion, clean 1px edges, grid and 
 | `src/render/Camera.{h,cpp}` | Turntable camera, `f64`, perspective/ortho, `rayThrough()`, `project()` |
 | `src/render/Grid.{h,cpp}` | Procedural antialiased ground grid + axis lines |
 | `src/render/MeshRenderer.{h,cpp}` | Flat-shaded solid pass, depth-biased edges, coloured overlay pass |
-| `src/model/document.{h,cpp}` | Owns the mesh + loose edges, revision counter, `addFace`/`addEdge`/`closeLoops` |
+| `src/model/document.{h,cpp}` | Owns the mesh, loose edges, guides, text labels, groups, selection, revision counter, history |
 | `src/infer/infer.{h,cpp}` | Screen-space snapping: endpoint, midpoint, edge, axis, face, ground |
 | `src/tools/tools.{h,cpp}` | `LineTool`, `RectangleTool`, `CircleTool`, `EraserTool`, `PushPullTool`, `SelectTool`, `MoveTool`, `RotateTool`, `ScaleTool`, `TapeMeasureTool`, `TextTool` (no Qt, no GL) |
 | `src/io/document_io.{h,cpp}` | Save/load the `.wb` text format (no Qt) |
 | `src/kernel/types.h` | `Vec3`, tolerances |
-| `src/kernel/mesh.{h,cpp}` | Half-edge mesh, welding, face stitching, coplanar merge, validation |
+| `src/kernel/mesh.{h,cpp}` | Half-edge mesh, stable entity ids, welding, face stitching, coplanar merge, transforms, validation |
 | `src/kernel/triangulate.{h,cpp}` | Planar ear clipping → flat render buffers |
 | `src/kernel/shapes.{h,cpp}` | `makeBox()` |
 | `tests/render_smoke.cpp` | Offscreen FBO render + pixel assertions, including a drawn frame |
@@ -1037,18 +1090,16 @@ MSAA interaction with 1px lines — both need a machine with a display to confir
 - Tool bar entries are present but disabled (they document the scope).
 - `File ▸ New/Open/Save` are present but disabled until M6.
 
-## Next up — M6 and the remaining edge cases
+## Next up — polish
 
 In order:
 
-1. **Groups** (`Document`-level membership and a transform per group). This needs stable entity
-   ids first, because membership cannot be stored as face indices once a split renumbers faces.
-2. **Stable entity ids** for faces, edges and vertices, preserved across rebuilds and snapshots, so
-   selection and group membership survive topology edits.
-3. Rotate about an arbitrary axis (pick an edge as the axis) and non-uniform Scale.
-4. Guide lines that extend to infinity, and an eraser that removes them.
-5. Parallel/perpendicular inference, and push/pull to another face ("push/pull to here").
-6. Offset tool (already listed as M6 in the toolbar).
+1. Rotate about an arbitrary axis (pick an edge as the axis) and non-uniform Scale.
+2. Guide lines that extend to infinity, and an eraser that removes them.
+3. Groups in the UI: a list or inspector, rename, and an explicit group-level transform.
+4. Parallel/perpendicular inference, and push/pull to another face ("push/pull to here").
+5. Offset tool (still disabled in the toolbar).
+6. Undo stack as command deltas if snapshot size ever becomes a problem.
 
 Known gaps worth remembering: no parallel/perpendicular inference, no push/pull onto another face
 ("push/pull to here"), and erasing one face of a closed body leaves the rest open (correct for the

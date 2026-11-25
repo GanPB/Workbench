@@ -76,7 +76,20 @@ letters typed into the Measurements box do not change tools.
 
 The selection is stored with the document, so undo restores the selection that was current when the
 undone edit happened, along with the geometry it referred to. Choosing a selection is not itself an
-undo step.
+undo step. Entities carry stable ids, so a selection follows its geometry when another edit
+renumbers the mesh (for example erasing an earlier face).
+
+### Groups
+
+Select one or more faces and choose Edit -> Make Group (Ctrl+G). A grouped face behaves like one
+object for selection: clicking any member selects the whole group, Shift-clicking toggles the whole
+group, and Move, Rotate and Scale act on all of its faces. Box selection that catches one member
+takes the group too. Edit -> Ungroup (Ctrl+Shift+G) removes the grouping without touching the
+geometry.
+
+Groups are flat: the grouped faces are still part of the same mesh, so push/pull can still affect
+neighbouring faces across a group boundary. Membership is tracked by stable face id, so it survives
+undo, erasing one member, and saving/opening the document.
 
 ### Rotate and Scale
 
@@ -115,8 +128,8 @@ as usual.
 ## Files
 
 File -> New starts an empty document, Open and Save use Workbench's own `.wb` text format, and Save
-As picks a new path. The file stores faces, loose edges, guide lines, and text labels; undo history
-is not saved. Opening a malformed file leaves the current document untouched.
+As picks a new path. The file stores faces, loose edges, guide lines, text labels and groups; undo
+history is not saved. Opening a malformed file leaves the current document untouched.
 
 ## Inference and snap labels
 
@@ -186,8 +199,8 @@ readable during close-up work. Typed values and readouts still use whole millime
 - Loose lines are inferable and can close into faces, but are not yet part of edge/vertex selection.
 - Face box selection does not yet select edges or vertices.
 - Rotate measures around the vertical axis only; Scale is always uniform.
-- Groups are not implemented yet, and selection is still index-based between edits (undo restores
-  both geometry and selection consistently).
+- Groups are flat and have no inspector, rename dialog or nesting yet.
+- Grouped geometry is not isolated from its neighbours during push/pull.
 - There is no SketchUp file compatibility, parametric history, materials, or web stack.
 
 For architecture and design constraints, see [PROJECT_GUIDE.md](PROJECT_GUIDE.md). For the current
