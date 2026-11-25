@@ -35,7 +35,8 @@ check uses a separate offscreen OpenGL harness; it does not launch the widget ap
 | Perspective/parallel | View menu |
 | Frame model | View -> Zoom Extents |
 | X-ray on/off | Settings -> X-Ray, or Ctrl+Shift+X |
-| Cancel the current tool action | Right-click or Esc |
+| Context menu | Right-click an object or empty ground |
+| Cancel the current tool action | Esc, or choose Cancel Current Tool from the context menu |
 
 X-ray draws faces as glass, so the edges and corners on the far side of a solid show through it,
 and the grid and axes stay visible behind the model. It changes only how the model is drawn:
@@ -98,6 +99,11 @@ two faces with it; a border edge takes the single face behind it. Every erase is
 - Click a face, edge, or vertex to replace the selection.
 - Shift-click adds or removes an entity.
 - Dragging a selection box selects face centres inside the box.
+- The Properties panel on the right reports dimensions and other details for the selection. It
+  can be minimized with its header button and restored from View -> Properties.
+- Right-clicking a face, edge, vertex, or empty ground opens actions for the current context,
+  including Properties, Delete, Move, Push/Pull where applicable, Clear Selection, Zoom Extents,
+  and Reset View.
 - Press Delete to remove the selected faces, edges or vertices as one undo step. Deleting a vertex
   takes the faces around it with it.
 - Select first, then press M to move the selection.

@@ -15,7 +15,9 @@ class QFrame;
 class QGridLayout;
 class QLabel;
 class QLineEdit;
+class QSplitter;
 class QToolButton;
+class PropertiesPanel;
 
 enum class ToolKind;
 
@@ -47,6 +49,7 @@ private slots:
     void onMeasurementsEdited(const QString& text);
     void onUnitsChanged(int index);
     void refreshStatus();
+    void refreshProperties();
     void about();
 
 private:
@@ -57,6 +60,7 @@ private:
     void createBottomBar();
     void setProjection(bool orthographic);
     void activateTool(ToolKind tool);
+    void setPropertiesVisible(bool visible);
     void updateMeasurementPreview();
 
     /// True when the model has changed since it was last saved (or created).
@@ -67,6 +71,8 @@ private:
     void updateWindowTitle();
 
     Viewport* viewport_ = nullptr;
+    QSplitter* centralSplitter_ = nullptr;
+    PropertiesPanel* propertiesPanel_ = nullptr;
     /// The floating tool palette, a child of the viewport so it overlays the
     /// scene instead of taking a column of its own.
     QFrame* toolPalette_ = nullptr;
@@ -100,6 +106,8 @@ private:
     QAction* parallelAct_ = nullptr;
     QAction* zoomExtentsAct_ = nullptr;
     QAction* resetViewAct_ = nullptr;
+    QAction* propertiesAct_ = nullptr;
     QAction* xrayAct_ = nullptr;
     QAction* aboutAct_ = nullptr;
+    int propertiesWidth_ = 280;
 };

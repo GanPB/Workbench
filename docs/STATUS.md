@@ -2,9 +2,24 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
-Last updated: 2026-11-25 (session 36: keep push/pull stable during camera movement)
+Last updated: 2026-11-25 (session 37: properties panel, edge selection readouts, and context menu)
 Current milestone: **M1–M6 — done**, every toolbar tool works, plus push/pull-to-here
 Next milestone: arcs/fillets and hole support; scale handles
+
+## Session 37 — properties panel and context actions
+
+Added a persistent, collapsible properties panel on the right side of the main window. It
+updates from the document selection and reports selected edge lengths, endpoints, adjacent-face
+count, face area/perimeter/normal, vertex positions, and document counts when nothing is selected.
+The existing selection tool's edge and vertex support is now surfaced through these readouts.
+
+Right-clicking the viewport now opens a context menu for faces, edges, vertices, and empty ground.
+It can show properties, delete or clear the selection, start Move or Push/Pull for applicable
+selection types, cancel the current tool, zoom extents, and reset the view. The View menu can
+reopen the panel after it is minimized.
+
+Build succeeds. Camera, kernel, tools, IO, and units tests pass; `render_smoke` remains unavailable
+in this environment because Qt's offscreen platform cannot create a GL context without a display.
 
 ## Session 36 — push/pull follows cursor movement only
 

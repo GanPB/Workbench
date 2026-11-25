@@ -29,6 +29,7 @@
 #include <QPolygonF>
 #include <QPushButton>
 #include <QStatusBar>
+#include <QSplitter>
 #include <QTimer>
 #include <QToolButton>
 #include <QVariant>
@@ -41,6 +42,7 @@
 
 #include "io/document_io.h"
 #include "render/Viewport.h"
+#include "ui/PropertiesPanel.h"
 #include "units/units.h"
 
 namespace {
@@ -235,7 +237,7 @@ MainWindow::MainWindow(QWidget* parent)
 {
     setWindowTitle(tr("Workbench"));
 
-    viewport_ = new Viewport(this);
+    viewport_ = new Viewport;
 
     createActions();
     createMenus();
@@ -249,8 +251,14 @@ MainWindow::MainWindow(QWidget* parent)
     connect(viewport_, &Viewport::viewChanged, this, &MainWindow::refreshStatus);
     connect(viewport_, &Viewport::documentChanged, this, &MainWindow::refreshStatus);
     connect(viewport_, &Viewport::documentChanged, this, &MainWindow::updateWindowTitle);
+    connect(viewport_, &Viewport::documentChanged, this, &MainWindow::refreshProperties);
+    connect(viewport_, &Viewport::selectionChanged, this, &MainWindow::refreshProperties);
+    connect(viewport_, &Viewport::propertiesRequested, this, [this] {
+        setPropertiesVisible(true);
+    });
     savedRevision_ = viewport_->document().revision();
     updateWindowTitle();
+    refreshProperties();
     connect(viewport_, &Viewport::toolStatusChanged, this,
             [this](const QString& status) { statusBar()->showMessage(status); });
 
@@ -321,6 +329,12 @@ void MainWindow::createActions()
     resetViewAct_ = new QAction(tr("&Reset View"), this);
     resetViewAct_->setShortcut(QKeySequence(tr("Ctrl+0")));
     connect(resetViewAct_, &QAction::triggered, this, &MainWindow::resetView);
+
+    propertiesAct_ = new QAction(tr("&Properties"), this);
+    propertiesAct_->setCheckable(true);
+    propertiesAct_->setChecked(true);
+    propertiesAct_->setStatusTip(tr("Show the selected object's properties."));
+    connect(propertiesAct_, &QAction::toggled, this, &MainWindow::setPropertiesVisible);
 
     aboutAct_ = new QAction(tr("&About Workbench"), this);
     connect(aboutAct_, &QAction::triggered, this, &MainWindow::about);
@@ -420,6 +434,8 @@ void MainWindow::createMenus()
     viewMenu->addSeparator();
     viewMenu->addAction(zoomExtentsAct_);
     viewMenu->addAction(resetViewAct_);
+    viewMenu->addSeparator();
+    viewMenu->addAction(propertiesAct_);
 
     QMenu* settingsMenu = menuBar()->addMenu(tr("&Settings"));
     xrayAct_ = settingsMenu->addAction(tr("&X-Ray"));
@@ -682,10 +698,47 @@ void MainWindow::createBottomBar()
     auto* outer = new QVBoxLayout(container);
     outer->setContentsMargins(0, 0, 0, 0);
     outer->setSpacing(0);
-    outer->addWidget(viewport_, 1);
+    centralSplitter_ = new QSplitter(Qt::Horizontal, container);
+    centralSplitter_->setChildrenCollapsible(false);
+    centralSplitter_->setStretchFactor(0, 1);
+    centralSplitter_->setStretchFactor(1, 0);
+    centralSplitter_->addWidget(viewport_);
+    propertiesPanel_ = new PropertiesPanel(centralSplitter_);
+    connect(propertiesPanel_, &PropertiesPanel::collapseRequested, this, [this] {
+        setPropertiesVisible(false);
+    });
+    centralSplitter_->addWidget(propertiesPanel_);
+    centralSplitter_->setSizes({900, propertiesWidth_});
+    outer->addWidget(centralSplitter_, 1);
     outer->addWidget(bar);
 
     setCentralWidget(container);
+}
+
+void MainWindow::setPropertiesVisible(bool visible)
+{
+    if (!propertiesPanel_ || !centralSplitter_) return;
+
+    if (!visible) {
+        const QList<int> sizes = centralSplitter_->sizes();
+        if (sizes.size() > 1 && sizes[1] > 0) propertiesWidth_ = sizes[1];
+        propertiesPanel_->hide();
+    } else {
+        propertiesPanel_->show();
+        const int total = std::max(1, centralSplitter_->width());
+        propertiesWidth_ = std::clamp(propertiesWidth_, 235, std::max(235, total - 320));
+        centralSplitter_->setSizes({std::max(320, total - propertiesWidth_), propertiesWidth_});
+        refreshProperties();
+    }
+
+    if (propertiesAct_ && propertiesAct_->isChecked() != visible)
+        propertiesAct_->setChecked(visible);
+}
+
+void MainWindow::refreshProperties()
+{
+    if (propertiesPanel_ && viewport_)
+        propertiesPanel_->setDocument(viewport_->document(), viewport_->unit());
 }
 
 void MainWindow::showGroups()
@@ -907,6 +960,7 @@ void MainWindow::onUnitsChanged(int index)
                                  "active tool.")
                                   .arg(QString::fromLatin1(wb::unitName(unit)).toLower()));
     refreshStatus();
+    refreshProperties();
     // Hand focus back so typing a dimension keeps working after a unit change.
     viewport_->setFocus();
 }

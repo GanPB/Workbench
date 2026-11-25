@@ -49,6 +49,8 @@ set(WORKBENCH_SOURCES
     src/main.cpp
     src/ui/MainWindow.h
     src/ui/MainWindow.cpp
+    src/ui/PropertiesPanel.h
+    src/ui/PropertiesPanel.cpp
     src/render/Camera.h
     src/render/Camera.cpp
     src/render/Grid.h

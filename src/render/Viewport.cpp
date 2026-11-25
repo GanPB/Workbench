@@ -1,7 +1,9 @@
 #include "Viewport.h"
 
+#include <QContextMenuEvent>
 #include <QDebug>
 #include <QKeyEvent>
+#include <QMenu>
 #include <QMouseEvent>
 #include <QOpenGLContext>
 #include <QPainter>
@@ -539,7 +541,9 @@ void Viewport::setXray(bool on)
 void Viewport::cancelTool()
 {
     resetToolActions();
+    const bool hadSelection = !document_.selection().empty();
     selectTool_.clearSelection();
+    if (hadSelection) emit selectionChanged();
     updateHighlight();
     updateOverlay();
     emitToolStatus();
@@ -548,7 +552,11 @@ void Viewport::cancelTool()
 
 void Viewport::selectFaces(const std::vector<int>& faces)
 {
+    const wb::Selection before = document_.selection();
     selectTool_.setSelection(faces);
+    if (before.faces != document_.selection().faces || !before.edges.empty() ||
+        !before.vertices.empty())
+        emit selectionChanged();
     updateHighlight();
     updateOverlay();
     emitToolStatus();
@@ -672,7 +680,7 @@ void Viewport::applyBoxSelect(const QPointF& to)
     const wb::InferQuery query = inferQueryAt(boxStart_);
     const wb::InferQuery end = inferQueryAt(to);
 
-    selectTool_.boxSelect(query, end.screen, boxAdditive_);
+    if (selectTool_.boxSelect(query, end.screen, boxAdditive_)) emit selectionChanged();
     updateHighlight();
     emitToolStatus();
 }
@@ -1288,7 +1296,8 @@ void Viewport::mouseReleaseEvent(QMouseEvent* event)
         if (boxSelecting_) {
             applyBoxSelect(event->position());
         } else {
-            selectTool_.click(inferQueryAt(event->position()), boxAdditive_);
+            if (selectTool_.click(inferQueryAt(event->position()), boxAdditive_))
+                emit selectionChanged();
             updateHighlight();
             emitToolStatus();
         }
@@ -1308,6 +1317,90 @@ void Viewport::mouseReleaseEvent(QMouseEvent* event)
         return;
     }
     QOpenGLWidget::mouseReleaseEvent(event);
+}
+
+void Viewport::contextMenuEvent(QContextMenuEvent* event)
+{
+    cursorPosition_ = event->pos();
+    hasCursor_ = true;
+
+    const wb::InferQuery query = inferQueryAt(event->pos());
+    selectTool_.hover(query);
+    const wb::SelectionKind kind = selectTool_.hoveredKind();
+    const int index = kind == wb::SelectionKind::Face
+                          ? selectTool_.hoveredFace()
+                          : kind == wb::SelectionKind::Edge ? selectTool_.hoveredEdge()
+                                                            : selectTool_.hoveredVertex();
+    const bool hasTarget = kind != wb::SelectionKind::None && index >= 0;
+    bool targetSelected = false;
+    if (hasTarget) {
+        const std::vector<int>* selected = kind == wb::SelectionKind::Face
+                                               ? &document_.selection().faces
+                                               : kind == wb::SelectionKind::Edge
+                                                     ? &document_.selection().edges
+                                                     : &document_.selection().vertices;
+        targetSelected = std::find(selected->begin(), selected->end(), index) != selected->end();
+        if (!targetSelected) {
+            if (selectTool_.click(query, false)) emit selectionChanged();
+            updateHighlight();
+            updateOverlay();
+            emitToolStatus();
+        }
+    }
+
+    QMenu menu(this);
+    if (hasTarget) {
+        const QString label = kind == wb::SelectionKind::Face
+                                  ? tr("Face")
+                                  : kind == wb::SelectionKind::Edge ? tr("Edge") : tr("Vertex");
+        QAction* target = menu.addAction(tr("%1 selected").arg(label));
+        target->setEnabled(false);
+        menu.addSeparator();
+    }
+
+    QAction* properties = menu.addAction(tr("Properties"));
+    connect(properties, &QAction::triggered, this, &Viewport::propertiesRequested);
+
+    if (hasTarget || !document_.selection().empty()) {
+        QAction* deleteAction = menu.addAction(tr("Delete"));
+        connect(deleteAction, &QAction::triggered, this, [this] {
+            deleteSelection();
+        });
+
+        QAction* moveAction = menu.addAction(tr("Move"));
+        connect(moveAction, &QAction::triggered, this, [this] { setTool(ToolKind::Move); });
+
+        if (kind == wb::SelectionKind::Face) {
+            QAction* pushPullAction = menu.addAction(tr("Push/Pull"));
+            connect(pushPullAction, &QAction::triggered, this,
+                    [this] { setTool(ToolKind::PushPull); });
+        }
+
+        QAction* clearAction = menu.addAction(tr("Clear Selection"));
+        connect(clearAction, &QAction::triggered, this, [this] { cancelTool(); });
+    } else {
+        QAction* clearAction = menu.addAction(tr("Clear Selection"));
+        clearAction->setEnabled(!document_.selection().empty());
+        connect(clearAction, &QAction::triggered, this, [this] { cancelTool(); });
+    }
+
+    if (tool_ != ToolKind::None) {
+        menu.addSeparator();
+        QAction* cancelAction = menu.addAction(tr("Cancel Current Tool"));
+        connect(cancelAction, &QAction::triggered, this, [this] { cancelTool(); });
+    }
+
+    menu.addSeparator();
+    QAction* zoomAction = menu.addAction(tr("Zoom Extents"));
+    connect(zoomAction, &QAction::triggered, this, &Viewport::zoomExtents);
+    QAction* resetAction = menu.addAction(tr("Reset View"));
+    connect(resetAction, &QAction::triggered, this, [this] {
+        camera_.reset();
+        refreshView();
+    });
+
+    menu.exec(event->globalPos());
+    event->accept();
 }
 
 void Viewport::mouseDoubleClickEvent(QMouseEvent* event)

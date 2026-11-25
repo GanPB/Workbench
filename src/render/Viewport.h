@@ -8,6 +8,8 @@
 
 #include <vector>
 
+class QContextMenuEvent;
+
 #include "Camera.h"
 #include "Grid.h"
 #include "MeshRenderer.h"
@@ -117,6 +119,13 @@ signals:
     /// Emitted after the document changed and the render buffers were rebuilt.
     void documentChanged();
 
+    /// Emitted whenever the current face, edge, or vertex selection changes.
+    void selectionChanged();
+
+    /// Requests that the shell show the properties panel, typically from a
+    /// context-menu action.
+    void propertiesRequested();
+
     /// Prompt for the status bar: what the tool expects next, and what the
     /// cursor is currently snapped to.
     void toolStatusChanged(const QString& status);
@@ -134,6 +143,7 @@ protected:
     void mouseMoveEvent(QMouseEvent* event) override;
     void mouseReleaseEvent(QMouseEvent* event) override;
     void mouseDoubleClickEvent(QMouseEvent* event) override;
+    void contextMenuEvent(QContextMenuEvent* event) override;
     void wheelEvent(QWheelEvent* event) override;
     void keyPressEvent(QKeyEvent* event) override;
 
