@@ -41,6 +41,8 @@ set(WORKBENCH_MODEL_SOURCES
     src/infer/infer.cpp
     src/tools/tools.h
     src/tools/tools.cpp
+    src/io/document_io.h
+    src/io/document_io.cpp
 )
 
 set(WORKBENCH_SOURCES
@@ -164,6 +166,25 @@ if (BUILD_TESTING)
     endif()
 
     add_test(NAME tools_test COMMAND tools_test)
+
+    # Document save/load: plain text in, plain text out, no Qt or GL.
+    add_executable(io_test
+        tests/io_test.cpp
+        src/render/Camera.h
+        src/render/Camera.cpp
+        ${WORKBENCH_KERNEL_SOURCES}
+        ${WORKBENCH_MODEL_SOURCES}
+    )
+    target_include_directories(io_test PRIVATE src)
+    workbench_warnings(io_test)
+
+    if (glm_FOUND)
+        target_link_libraries(io_test PRIVATE glm::glm)
+    else()
+        target_include_directories(io_test PRIVATE ${GLM_INCLUDE_DIR})
+    endif()
+
+    add_test(NAME io_test COMMAND io_test)
 
     # Unit parsing and formatting: pure string/number work.
     add_executable(units_test

@@ -4,6 +4,8 @@
 #include <QActionGroup>
 #include <QComboBox>
 #include <QDebug>
+#include <QFileDialog>
+#include <QFileInfo>
 #include <QHBoxLayout>
 #include <QKeySequence>
 #include <QLabel>
@@ -18,6 +20,7 @@
 #include <QVBoxLayout>
 #include <QWidget>
 
+#include "io/document_io.h"
 #include "render/Viewport.h"
 #include "units/units.h"
 
@@ -101,18 +104,18 @@ void MainWindow::createActions()
 {
     newAct_ = new QAction(tr("&New"), this);
     newAct_->setShortcut(QKeySequence::New);
-    newAct_->setEnabled(false);
-    newAct_->setStatusTip(tr("Documents and file I/O arrive in M6."));
+    newAct_->setStatusTip(tr("Start an empty document."));
+    connect(newAct_, &QAction::triggered, this, &MainWindow::newDocument);
 
     openAct_ = new QAction(tr("&Open…"), this);
     openAct_->setShortcut(QKeySequence::Open);
-    openAct_->setEnabled(false);
-    openAct_->setStatusTip(tr("Documents and file I/O arrive in M6."));
+    openAct_->setStatusTip(tr("Open a Workbench document."));
+    connect(openAct_, &QAction::triggered, this, &MainWindow::openDocument);
 
     saveAct_ = new QAction(tr("&Save"), this);
     saveAct_->setShortcut(QKeySequence::Save);
-    saveAct_->setEnabled(false);
-    saveAct_->setStatusTip(tr("Documents and file I/O arrive in M6."));
+    saveAct_->setStatusTip(tr("Save the document."));
+    connect(saveAct_, &QAction::triggered, this, &MainWindow::saveDocument);
 
     exitAct_ = new QAction(tr("E&xit"), this);
     exitAct_->setShortcut(QKeySequence::Quit);
@@ -150,6 +153,9 @@ void MainWindow::createMenus()
     fileMenu->addAction(openAct_);
     fileMenu->addSeparator();
     fileMenu->addAction(saveAct_);
+    auto* saveAsAct = fileMenu->addAction(tr("Save &As…"));
+    saveAsAct->setShortcut(QKeySequence::SaveAs);
+    connect(saveAsAct, &QAction::triggered, this, &MainWindow::saveDocumentAs);
     fileMenu->addSeparator();
     fileMenu->addAction(exitAct_);
 
@@ -312,6 +318,65 @@ void MainWindow::createBottomBar()
     outer->addWidget(bar);
 
     setCentralWidget(container);
+}
+
+void MainWindow::newDocument()
+{
+    viewport_->document().clear();
+    viewport_->document().clearHistory();
+    currentPath_.clear();
+    setWindowTitle(tr("Workbench"));
+    viewport_->reloadDocument();
+}
+
+void MainWindow::openDocument()
+{
+    const QString path = QFileDialog::getOpenFileName(
+        this, tr("Open Workbench Document"), QString(),
+        tr("Workbench documents (*.wb);;All files (*)"));
+    if (path.isEmpty()) return;
+
+    std::string error;
+    if (!wb::loadDocumentFile(viewport_->document(), path.toStdString(), &error)) {
+        QMessageBox::warning(this, tr("Workbench"),
+                             tr("Could not open that document.\n\n%1")
+                                 .arg(QString::fromStdString(error)));
+        return;
+    }
+
+    currentPath_ = path;
+    setWindowTitle(tr("%1 — Workbench").arg(QFileInfo(path).fileName()));
+    viewport_->reloadDocument();
+}
+
+void MainWindow::saveDocument()
+{
+    if (currentPath_.isEmpty()) {
+        saveDocumentAs();
+        return;
+    }
+
+    std::string error;
+    if (!wb::saveDocumentFile(viewport_->document(), currentPath_.toStdString(), &error)) {
+        QMessageBox::warning(this, tr("Workbench"),
+                             tr("Could not save the document.\n\n%1")
+                                 .arg(QString::fromStdString(error)));
+        return;
+    }
+    statusBar()->showMessage(tr("Saved %1").arg(QFileInfo(currentPath_).fileName()), 3000);
+}
+
+void MainWindow::saveDocumentAs()
+{
+    QString path = QFileDialog::getSaveFileName(
+        this, tr("Save Workbench Document"), currentPath_.isEmpty() ? tr("untitled.wb") : currentPath_,
+        tr("Workbench documents (*.wb);;All files (*)"));
+    if (path.isEmpty()) return;
+    if (!path.endsWith(QLatin1String(".wb"), Qt::CaseInsensitive)) path += QLatin1String(".wb");
+
+    currentPath_ = path;
+    setWindowTitle(tr("%1 — Workbench").arg(QFileInfo(path).fileName()));
+    saveDocument();
 }
 
 void MainWindow::setProjection(bool orthographic)

@@ -55,6 +55,10 @@ The toolbar and the following shortcuts select tools:
 | Polygon | G | Draw a six-sided polygon |
 | Push/Pull | P | Extrude a planar face or move a connected face |
 | Move | M | Move selected faces, edges, or vertices |
+| Rotate | Q | Turn the selection around the vertical axis through a pivot |
+| Scale | S | Scale the selection uniformly about a pivot |
+| Tape Measure | T | Measure between two points and leave a guide line |
+| Text | X | Place a screen-facing text label |
 
 Most tools use the same interaction pattern: click points, watch the preview, type a measurement
 if needed, then click or press Enter to commit. Tool shortcuts are scoped to the viewport, so
@@ -70,8 +74,49 @@ letters typed into the Measurements box do not change tools.
 - Move preserves planar faces. A move that would bend a connected face is refused and leaves the
   document unchanged.
 
-Selection is currently based on mesh indices. Undo/redo clears it because topology edits can change
-those indices.
+The selection is stored with the document, so undo restores the selection that was current when the
+undone edit happened, along with the geometry it referred to. Choosing a selection is not itself an
+undo step.
+
+### Rotate and Scale
+
+Select faces, edges, or vertices, then press Q or S. Both tools take their target from the current
+selection; with nothing selected, the first click picks the entity under the cursor, as Move does.
+
+- **Rotate**: click the pivot, then click a point whose direction from the pivot sets the angle.
+  The angle is measured around the vertical axis, with 0 in the +X direction. Typing a number
+  enters degrees directly and previews the turn before Enter commits it.
+- **Scale**: click the pivot, then a reference point that represents the original size, then a
+  point at the new distance. Typing a number enters the scale factor (for example `2`) once the
+  pivot is set. Scaling is uniform, so faces stay planar.
+
+Both tools keep connected faces planar; an edit that would bend one is refused and changes
+nothing. Each committed rotation or scale is one undo step.
+
+### Tape Measure
+
+Click a start point and an end point. The status bar shows the live distance, and the committed
+measurement leaves a guide line between the two points. Guides are reference geometry: they are
+drawn but never join the mesh, so they do not snap, cut, or push/pull. Undo removes a guide.
+
+### Text
+
+Click the point to label, type the label into the Measurements box, and press Enter. Labels are
+screen-facing, so they stay readable at any orbit or zoom. While the Text tool is running the
+single-letter tool shortcuts are suspended so the label can contain any letters; use the toolbar or
+Esc to leave the tool.
+
+### Circle side count
+
+Before drawing a circle or polygon, type a side count with an `s` suffix: `12s` makes the next
+circle a 12-sided polygon. Counts from 3 to 96 are accepted. The radius can then be typed or clicked
+as usual.
+
+## Files
+
+File -> New starts an empty document, Open and Save use Workbench's own `.wb` text format, and Save
+As picks a new path. The file stores faces, loose edges, guide lines, and text labels; undo history
+is not saved. Opening a malformed file leaves the current document untouched.
 
 ## Inference and snap labels
 
@@ -140,7 +185,9 @@ readable during close-up work. Typed values and readouts still use whole millime
 - Rectangles, circles, and polygons are currently drawn on the ground plane.
 - Loose lines are inferable and can close into faces, but are not yet part of edge/vertex selection.
 - Face box selection does not yet select edges or vertices.
-- Rotate, Scale, Tape Measure, Text, groups, and file I/O are planned work.
+- Rotate measures around the vertical axis only; Scale is always uniform.
+- Groups are not implemented yet, and selection is still index-based between edits (undo restores
+  both geometry and selection consistently).
 - There is no SketchUp file compatibility, parametric history, materials, or web stack.
 
 For architecture and design constraints, see [PROJECT_GUIDE.md](PROJECT_GUIDE.md). For the current

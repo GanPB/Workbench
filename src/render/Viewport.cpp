@@ -348,6 +348,17 @@ void Viewport::refreshView()
     update();
 }
 
+void Viewport::reloadDocument()
+{
+    resetToolActions();
+    highlightedFaces_.clear();
+    rebuildModel();
+    zoomExtents();
+    updateOverlay();
+    emitToolStatus();
+    update();
+}
+
 // ---------------------------------------------------------------------------
 // Tools
 // ---------------------------------------------------------------------------

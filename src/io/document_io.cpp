@@ -1,0 +1,197 @@
+#include "document_io.h"
+
+#include <cmath>
+#include <fstream>
+#include <iomanip>
+#include <sstream>
+#include <vector>
+
+#include "model/document.h"
+
+namespace wb {
+namespace {
+
+constexpr int kFormatVersion = 1;
+
+std::string cleanText(const std::string& text)
+{
+    std::string cleaned = text;
+    for (char& character : cleaned) {
+        if (character == '\n' || character == '\r' || character == '\t') character = ' ';
+    }
+    return cleaned;
+}
+
+std::string trimLeft(const std::string& text)
+{
+    const std::size_t first = text.find_first_not_of(' ');
+    return first == std::string::npos ? std::string() : text.substr(first);
+}
+
+bool parsePoint(std::istringstream& line, Vec3* point)
+{
+    double x = 0.0;
+    double y = 0.0;
+    double z = 0.0;
+    if (!(line >> x >> y >> z)) return false;
+    if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(z)) return false;
+    *point = Vec3(x, y, z);
+    return true;
+}
+
+bool atEnd(std::istringstream& line)
+{
+    line >> std::ws;
+    return line.eof();
+}
+
+/// A planar polygon with real area, i.e. one the kernel can honestly store.
+/// Newell's method gives the normal, including for a winding that is not flat.
+bool usableFace(const std::vector<Vec3>& polygon)
+{
+    Vec3 normal(0.0);
+    for (std::size_t i = 0; i < polygon.size(); ++i) {
+        const Vec3& current = polygon[i];
+        const Vec3& next = polygon[(i + 1) % polygon.size()];
+        normal.x += (current.y - next.y) * (current.z + next.z);
+        normal.y += (current.z - next.z) * (current.x + next.x);
+        normal.z += (current.x - next.x) * (current.y + next.y);
+    }
+    if (glm::length(normal) <= kGeometryEpsilon) return false;
+
+    const Vec3 unit = glm::normalize(normal);
+    const Vec3& origin = polygon.front();
+    for (const Vec3& point : polygon) {
+        if (std::abs(glm::dot(point - origin, unit)) > 1e-6) return false;
+    }
+    return true;
+}
+
+}  // namespace
+
+bool saveDocument(const Document& document, std::ostream& out, std::string* error)
+{
+    const auto fail = [error](const std::string& message) {
+        if (error) *error = message;
+        return false;
+    };
+
+    out << "workbench " << kFormatVersion << "\n";
+    out << std::setprecision(17);
+
+    const Mesh& mesh = document.mesh();
+    for (int face = 0; face < mesh.faceCount(); ++face) {
+        out << "face";
+        for (int vertex : mesh.faceLoop(face)) {
+            const Vec3& position = mesh.vertices()[vertex].position;
+            out << ' ' << position.x << ' ' << position.y << ' ' << position.z;
+        }
+        out << "\n";
+    }
+
+    for (const Segment& edge : document.looseEdges())
+        out << "edge " << edge.a.x << ' ' << edge.a.y << ' ' << edge.a.z << ' ' << edge.b.x << ' '
+            << edge.b.y << ' ' << edge.b.z << "\n";
+
+    for (const Segment& guide : document.guides())
+        out << "guide " << guide.a.x << ' ' << guide.a.y << ' ' << guide.a.z << ' ' << guide.b.x
+            << ' ' << guide.b.y << ' ' << guide.b.z << "\n";
+
+    for (const TextLabel& label : document.texts())
+        out << "text " << label.position.x << ' ' << label.position.y << ' ' << label.position.z
+            << ' ' << cleanText(label.text) << "\n";
+
+    if (!out) return fail("Could not write the document.");
+    return true;
+}
+
+bool loadDocument(Document& document, std::istream& in, std::string* error)
+{
+    const auto fail = [error](const std::string& message) {
+        if (error) *error = message;
+        return false;
+    };
+
+    std::string header;
+    if (!std::getline(in, header)) return fail("The file is empty.");
+
+    int version = 0;
+    {
+        std::istringstream line(header);
+        std::string magic;
+        if (!(line >> magic >> version) || magic != "workbench")
+            return fail("Not a Workbench file.");
+        if (version != kFormatVersion)
+            return fail("Unsupported file version " + std::to_string(version) + ".");
+    }
+
+    // Parse into a scratch document: a malformed file must not damage what the
+    // user already has open.
+    Document loaded;
+
+    std::string line;
+    int lineNumber = 1;
+    while (std::getline(in, line)) {
+        ++lineNumber;
+        std::istringstream stream(line);
+        std::string kind;
+        if (!(stream >> kind)) continue;  // blank line
+
+        const auto bad = [&fail, lineNumber](const std::string& what) {
+            return fail("Line " + std::to_string(lineNumber) + ": " + what);
+        };
+
+        if (kind == "face") {
+            std::vector<Vec3> polygon;
+            Vec3 point;
+            while (parsePoint(stream, &point)) polygon.push_back(point);
+            if (!atEnd(stream)) return bad("malformed face coordinates.");
+            if (polygon.size() < 3) return bad("a face needs at least three corners.");
+            if (!usableFace(polygon)) return bad("a face is degenerate or non-planar.");
+            if (!loaded.addFace(polygon)) return bad("a face could not be rebuilt.");
+        } else if (kind == "edge" || kind == "guide") {
+            Vec3 a;
+            Vec3 b;
+            if (!parsePoint(stream, &a) || !parsePoint(stream, &b) || !atEnd(stream))
+                return bad("malformed line coordinates.");
+            const bool added = kind == "edge" ? loaded.addEdge(a, b) : loaded.addGuide(a, b);
+            if (!added) return bad("a zero-length or duplicate line.");
+        } else if (kind == "text") {
+            Vec3 position;
+            if (!parsePoint(stream, &position)) return bad("malformed text position.");
+            std::string text;
+            std::getline(stream, text);
+            text = trimLeft(text);
+            if (text.empty()) return bad("a text label is empty.");
+            if (!loaded.addText(position, text)) return bad("a text label is empty.");
+        } else {
+            return bad("unknown entry \"" + kind + "\".");
+        }
+    }
+
+    loaded.clearHistory();
+    document = std::move(loaded);
+    return true;
+}
+
+bool saveDocumentFile(const Document& document, const std::string& path, std::string* error)
+{
+    std::ofstream out(path, std::ios::binary | std::ios::trunc);
+    if (!out) {
+        if (error) *error = "Could not open " + path + " for writing.";
+        return false;
+    }
+    return saveDocument(document, out, error);
+}
+
+bool loadDocumentFile(Document& document, const std::string& path, std::string* error)
+{
+    std::ifstream in(path, std::ios::binary);
+    if (!in) {
+        if (error) *error = "Could not open " + path + " for reading.";
+        return false;
+    }
+    return loadDocument(document, in, error);
+}
+
+}  // namespace wb

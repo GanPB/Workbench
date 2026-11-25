@@ -2,9 +2,11 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
-Last updated: 2026-11-25 (session 17: zoom precision and snap-marker sizing)
-Current milestone: **M1–M4 — done**, M5 started (selection, Move)
-Next milestone: **M5** — Rotate/Scale, Tape Measure, Text
+Last updated: 2026-11-25 (session 18: Rotate, Scale, Tape Measure, Text, undoable
+selection, file I/O)
+Current milestone: **M1–M4 — done**, **M5 — done** (selection, Move, Rotate, Scale,
+Tape Measure, Text)
+Next milestone: **M6** — groups, then stable entity ids
 
 ---
 
@@ -24,9 +26,72 @@ platform plugin has no GL integration, so `paintGL` used to run with null 3.3-co
 pointers and segfaulted. `QOpenGLContext` + `QOffscreenSurface` **do** work. That is why
 verification goes through `tests/render_smoke.cpp` rather than running the app.
 
-`render_smoke` needs a GL context. In session 17 it could create one, and the full suite passed
-5/5. In sessions where the platform plugin has no GL integration the run is 4/5; that is an
+`render_smoke` needs a GL context. In session 18 it could create one, and the full suite passed
+6/6. In sessions where the platform plugin has no GL integration the run is 5/6; that is an
 environment failure, not a geometry or rendering assertion failure.
+
+## Session 18 — the rest of M5, undoable selection, file I/O
+
+### M5 tools
+
+- **RotateTool**: click a pivot, then a point whose direction from the pivot sets the angle. The
+  angle is measured around +Z with 0 along +X; typed input is in degrees and previews before Enter.
+  `Mesh::rotateVertices` uses Rodrigues' formula, so the kernel supports any axis, and the existing
+  planarity guard rolls the edit back if a neighbouring face would bend.
+- **ScaleTool**: pivot, reference point (original size), then a target point or a typed factor.
+  Scaling is uniform; `Mesh::scaleVertices` shares `applyVertexTargets` with move and rotate, so the
+  planarity refusal and one-step undo behave identically across all three.
+- **TapeMeasureTool**: two clicks measure and call `Document::addGuide`. Guides are stored apart
+  from the mesh and drawn with the edges, so they never snap, cut, or extrude. Undo removes a guide.
+- **TextTool**: click an anchor, then type the label into the measurements box. Labels are
+  `TextLabel{position, text}` in the document and are painted screen-facing in `paintGL` with a
+  QPainter pass, so they stay readable at any zoom. Tool shortcuts are temporarily cleared while
+  the Text tool is active, otherwise a letter in the label would switch tools.
+- **Circle side count**: `CircleTool::setSegments` (clamped 3–96), driven by SketchUp's `24s` entry
+  in `Viewport::submitMeasurement`.
+
+### Selection is now document state
+
+`Selection` moved from `SelectTool` into `Document`, and every snapshot carries it. Undo/redo
+restore the mesh, guides, labels and the selection together; the viewport no longer clears the
+selection after undo. Choosing a selection is deliberately not an undo step, matching SketchUp.
+
+This also closes the practical half of the stable-id gap: indices remain valid across undo because
+the snapshot restores the exact mesh the selection referred to. Index-based identity between
+topology-changing edits (a split renumbering faces) is still open and is the reason groups have not
+been started.
+
+### File I/O
+
+New `src/io/document_io.{h,cpp}` (Qt-free) writes and reads a small line-oriented `.wb` format:
+`workbench 1`, then `face`, `edge`, `guide` and `text` lines with 17-digit doubles. Loading parses
+into a scratch document, so a malformed file leaves the open document untouched, rejects
+non-planar/degenerate faces and zero-length lines, and clears the undo history. File -> New/Open/
+Save/Save As are enabled in `MainWindow`; Save As appends `.wb` when no suffix is given.
+
+### Verification
+
+```
+cmake --build build              -> succeeds without warnings
+ctest --output-on-failure        -> 6/6 passed (io_test added)
+tools_test  rotate: pivot click then 90 deg puts (2,0) at (0,2), area preserved, one undo step;
+            scale: pivot + reference + 2x turns a 2x2 face into area 16, undo restores;
+            tape: 3-4-5 gives distance 5 and one guide, undo removes it;
+            text: empty refused, "Door" placed at the anchor, undo removes it;
+            12s circle has 12 vertices and clamps at 96; undo restores the selection
+io_test     face, loose edge, guide and a label with spaces round-trip; empty, wrong magic,
+            wrong version, collinear face, short edge, empty text and unknown entries are
+            refused without touching the open document
+```
+
+### Limits
+
+- Rotate is around the vertical axis only, and Scale is always uniform.
+- Guides do not extend to infinity and cannot be erased individually yet.
+- Text is screen-facing Qt-painted text; no 3D text geometry and no editing after placement.
+- Groups are not implemented (see next milestone).
+- The UI paths (dialog wiring, label painting, shortcut suspension) compile and are reviewed but
+  have not been seen on a display.
 
 ## Session 17 — zoom precision and snap-marker sizing
 
@@ -853,7 +918,8 @@ projected pixels. Frame inspected: correct occlusion, clean 1px edges, grid and 
 | `src/render/MeshRenderer.{h,cpp}` | Flat-shaded solid pass, depth-biased edges, coloured overlay pass |
 | `src/model/document.{h,cpp}` | Owns the mesh + loose edges, revision counter, `addFace`/`addEdge`/`closeLoops` |
 | `src/infer/infer.{h,cpp}` | Screen-space snapping: endpoint, midpoint, edge, axis, face, ground |
-| `src/tools/tools.{h,cpp}` | `LineTool`, `RectangleTool`, `CircleTool`, `EraserTool`, `PushPullTool` (no Qt, no GL) |
+| `src/tools/tools.{h,cpp}` | `LineTool`, `RectangleTool`, `CircleTool`, `EraserTool`, `PushPullTool`, `SelectTool`, `MoveTool`, `RotateTool`, `ScaleTool`, `TapeMeasureTool`, `TextTool` (no Qt, no GL) |
+| `src/io/document_io.{h,cpp}` | Save/load the `.wb` text format (no Qt) |
 | `src/kernel/types.h` | `Vec3`, tolerances |
 | `src/kernel/mesh.{h,cpp}` | Half-edge mesh, welding, face stitching, coplanar merge, validation |
 | `src/kernel/triangulate.{h,cpp}` | Planar ear clipping → flat render buffers |
@@ -861,13 +927,14 @@ projected pixels. Frame inspected: correct occlusion, clean 1px edges, grid and 
 | `tests/render_smoke.cpp` | Offscreen FBO render + pixel assertions, including a drawn frame |
 | `tests/camera_test.cpp` | Camera maths invariants, no GL needed |
 | `tests/kernel_test.cpp` | Topology, orientation, volume, stitching, merge |
-| `tests/tools_test.cpp` | Inference, both tools, face splitting, typed dimensions |
+| `tests/tools_test.cpp` | Inference, drawing and editing tools, selection, typed dimensions |
+| `tests/io_test.cpp` | Document save/load round-trip and malformed input |
 | `AGENTS.md` | Entry point for AI sessions; rules |
 | `docs/PROJECT_GUIDE.md` | Vision, stack, architecture, decisions |
 | `docs/USER_GUIDE.md` | User-facing workflow, tools, snapping, units, and limitations |
 
 Not yet present (by design): `src/io/` (M6). Selection and push/pull are the next milestones.
-`CMakeLists.txt` builds the app plus four test executables.
+`CMakeLists.txt` builds the app plus six test executables.
 
 ## What was done — session 2026-11-24
 
@@ -970,19 +1037,18 @@ MSAA interaction with 1px lines — both need a machine with a display to confir
 - Tool bar entries are present but disabled (they document the scope).
 - `File ▸ New/Open/Save` are present but disabled until M6.
 
-## Next up — the rest of M5
+## Next up — M6 and the remaining edge cases
 
 In order:
 
-1. **Edge and vertex selection** in `SelectTool`, reusing the eraser's screen-distance picking, so
-   Move works on single edges too.
-2. **Rotate / Scale** on the same selection machinery (both are `moveFaces`-style vertex transforms
-   with a planarity check).
-3. **Tape Measure** and **Text**, the last two M5 tools.
-4. Undoable selection, and stable entity ids (faces are referred to by index, which the document
-   keeps valid across edits but not across undo).
-5. Circle segment count: let the user type `24s` (SketchUp's side count) before the radius.
-6. Groups and file I/O (M6).
+1. **Groups** (`Document`-level membership and a transform per group). This needs stable entity
+   ids first, because membership cannot be stored as face indices once a split renumbers faces.
+2. **Stable entity ids** for faces, edges and vertices, preserved across rebuilds and snapshots, so
+   selection and group membership survive topology edits.
+3. Rotate about an arbitrary axis (pick an edge as the axis) and non-uniform Scale.
+4. Guide lines that extend to infinity, and an eraser that removes them.
+5. Parallel/perpendicular inference, and push/pull to another face ("push/pull to here").
+6. Offset tool (already listed as M6 in the toolbar).
 
 Known gaps worth remembering: no parallel/perpendicular inference, no push/pull onto another face
 ("push/pull to here"), and erasing one face of a closed body leaves the rest open (correct for the

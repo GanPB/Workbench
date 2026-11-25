@@ -2,6 +2,7 @@
 
 #include <QList>
 #include <QMainWindow>
+#include <QString>
 
 class Viewport;
 class QAction;
@@ -22,6 +23,10 @@ public:
     Viewport* viewport() const { return viewport_; }
 
 private slots:
+    void newDocument();
+    void openDocument();
+    void saveDocument();
+    void saveDocumentAs();
     void resetView();
     void zoomExtents();
     void onMeasurementsEntered();
@@ -42,6 +47,7 @@ private:
     void updateMeasurementPreview();
 
     Viewport* viewport_ = nullptr;
+    QString currentPath_;
     QLineEdit* measurements_ = nullptr;
     QComboBox* units_ = nullptr;
     QLabel* modeLabel_ = nullptr;

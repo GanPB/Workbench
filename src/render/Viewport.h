@@ -56,6 +56,10 @@ public:
     /// the viewport (projection switch, Reset View) and repaints.
     void refreshView();
 
+    /// Rebuilds every buffer after the document was replaced (New, Open), and
+    /// frames the new contents.
+    void reloadDocument();
+
     ToolKind tool() const { return tool_; }
     void setTool(ToolKind tool);
     /// Abandons the current tool action (the tool stays selected).

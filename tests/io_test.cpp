@@ -1,0 +1,139 @@
+// Document save/load tests. The format is plain text, so these exercise the
+// writer and reader together with no Qt, no GL and no window.
+
+#include <cmath>
+#include <cstdio>
+#include <sstream>
+#include <string>
+
+#include "io/document_io.h"
+#include "model/document.h"
+
+namespace {
+
+int g_failures = 0;
+
+void check(bool condition, const std::string& what)
+{
+    if (!condition) {
+        std::printf("io_test: FAIL - %s\n", what.c_str());
+        ++g_failures;
+    }
+}
+
+bool near(double a, double b, double epsilon = 1e-9) { return std::abs(a - b) <= epsilon; }
+
+wb::Document makeDocument()
+{
+    wb::Document document;
+    document.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(2.0, 0.0, 0.0),
+                      wb::Vec3(2.0, 3.0, 0.0), wb::Vec3(0.0, 3.0, 0.0)});
+    document.addEdge(wb::Vec3(9.0, 0.0, 0.0), wb::Vec3(11.0, 0.0, 0.0));
+    document.addGuide(wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(0.0, 0.0, 2.0));
+    document.addText(wb::Vec3(1.0, 1.5, 0.0), "Front door");
+    document.clearHistory();
+    return document;
+}
+
+void roundTrip()
+{
+    const wb::Document original = makeDocument();
+
+    std::stringstream stream;
+    std::string error;
+    check(wb::saveDocument(original, stream, &error), "saving succeeds: " + error);
+
+    wb::Document loaded;
+    check(wb::loadDocument(loaded, stream, &error), "loading succeeds: " + error);
+
+    check(loaded.mesh().faceCount() == 1, "the face comes back");
+    check(loaded.mesh().vertexCount() == 4, "four corners come back, got " +
+                                                std::to_string(loaded.mesh().vertexCount()));
+    check(loaded.mesh().edgeCount() == 4, "four edges come back, got " +
+                                               std::to_string(loaded.mesh().edgeCount()));
+
+    if (loaded.mesh().faceCount() == 1) {
+        bool all = true;
+        for (const wb::Vec3& corner : {wb::Vec3(2.0, 3.0, 0.0), wb::Vec3(0.0, 3.0, 0.0)}) {
+            bool found = false;
+            for (const wb::Vertex& vertex : loaded.mesh().vertices())
+                if (near(vertex.position.x, corner.x) && near(vertex.position.y, corner.y))
+                    found = true;
+            all = all && found;
+        }
+        check(all, "the corners are at their original positions");
+        check(near(loaded.mesh().faceNormal(0).z, 1.0, 1e-9), "the face still points up");
+    }
+
+    check(loaded.looseEdges().size() == 1, "the loose edge comes back");
+    if (!loaded.looseEdges().empty()) {
+        check(near(loaded.looseEdges()[0].a.x, 9.0) && near(loaded.looseEdges()[0].b.x, 11.0),
+              "the loose edge keeps its endpoints");
+    }
+
+    check(loaded.guides().size() == 1, "the guide comes back");
+    if (!loaded.guides().empty())
+        check(near(loaded.guides()[0].b.z, 2.0), "the guide keeps its endpoints");
+
+    check(loaded.texts().size() == 1, "the text label comes back");
+    if (!loaded.texts().empty()) {
+        check(loaded.texts()[0].text == "Front door", "the label text keeps its spaces, got \"" +
+                                                          loaded.texts()[0].text + "\"");
+        check(near(loaded.texts()[0].position.x, 1.0) &&
+                  near(loaded.texts()[0].position.y, 1.5),
+              "the label keeps its anchor");
+    }
+
+    check(!loaded.canUndo(), "a loaded document starts with no undo history");
+    check(loaded.revision() > 0, "a loaded document is ready to draw on");
+
+    std::string meshError;
+    check(loaded.mesh().validate(&meshError), "the loaded mesh is valid: " + meshError);
+}
+
+void malformedFilesAreRefused()
+{
+    const wb::Document original = makeDocument();
+    wb::Document document = makeDocument();
+    const int facesBefore = document.mesh().faceCount();
+
+    const char* bad[] = {
+        "",
+        "not workbench\n",
+        "workbench 999\n",
+        "workbench 1\nface 0 0 0\n",
+        "workbench 1\nface 0 0 0 1 0 0 2 0 0\n",          // collinear corners
+        "workbench 1\nedge 0 0 0\n",
+        "workbench 1\ntext 1 1 0\n",
+        "workbench 1\nwidget 1 2 3\n",
+        "workbench 1\nedge 0 0 0 0 0 0\n",
+    };
+
+    for (const char* text : bad) {
+        std::stringstream stream(text);
+        std::string error;
+        check(!wb::loadDocument(document, stream, &error), std::string("a bad file is refused: \"") +
+                                                             text + "\"");
+        check(!error.empty(), "the refusal explains itself");
+        check(document.mesh().faceCount() == facesBefore,
+              "a refused load leaves the open document untouched");
+    }
+
+    // The original is untouched too (makeDocument is not modified by parsing).
+    check(original.mesh().faceCount() == 1, "the source document is unchanged");
+}
+
+}  // namespace
+
+int main()
+{
+    roundTrip();
+    malformedFilesAreRefused();
+
+    if (g_failures == 0) {
+        std::printf("io_test: all checks passed\n");
+        return 0;
+    }
+    std::printf("io_test: %d failure(s)\n", g_failures);
+    return 1;
+}
