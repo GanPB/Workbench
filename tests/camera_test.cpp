@@ -31,7 +31,8 @@ bool near(double a, double b, double epsilon = 1e-9)
 }
 
 /// World point under a screen position: the cursor ray intersected with the
-/// plane through the orbit target. Mirrors what zoom() anchors on.
+/// plane through the orbit target. Parallel zoom anchors this point; perspective
+/// zoom anchors the whole cursor ray.
 glm::dvec3 groundPointUnderCursor(const Camera& camera, const glm::dvec2& cursor)
 {
     const Ray ray = camera.rayThrough(cursor);
@@ -146,6 +147,47 @@ void testZoomKeepsTheCursorAnchored(bool orthographic)
                        : "perspective zoom keeps the point under the cursor fixed");
 }
 
+void testZoomKeepsNearbyGeometryUnderTheCursor()
+{
+    Camera camera;
+    camera.setViewport(kWidth, kHeight);
+
+    const glm::dvec2 cursor{980.0, 240.0};
+    const glm::dvec3 onTargetPlane = groundPointUnderCursor(camera, cursor);
+    // A point on the cursor ray but well in front of the target plane, like the
+    // face of a box the cursor is actually over.
+    const glm::dvec3 nearby = camera.eye() + (onTargetPlane - camera.eye()) * 0.35;
+
+    const glm::dvec2 before = projectToPixels(camera, nearby, kWidth, kHeight);
+    camera.zoom(3.0, cursor);
+    const glm::dvec2 after = projectToPixels(camera, nearby, kWidth, kHeight);
+
+    check(std::abs(after.x - cursor.x) <= 1.0 && std::abs(after.y - cursor.y) <= 1.0,
+          "perspective zoom keeps a point in front of the target plane under the cursor");
+    check(std::abs(before.x - after.x) <= 1.0 && std::abs(before.y - after.y) <= 1.0,
+          "zooming does not slide nearby geometry across the screen");
+}
+
+void testZoomReachesFineDetail()
+{
+    const glm::dvec2 cursor{kWidth * 0.5, kHeight * 0.5};
+
+    // The floor is chosen so the 1 mm grid still shows at least ten cells; a
+    // one-centimetre view is what millimetre placement needs.
+    Camera perspective;
+    perspective.setViewport(kWidth, kHeight);
+    for (int i = 0; i < 300; ++i) perspective.zoom(1.0, cursor);
+    check(perspective.viewHeight() <= 0.02,
+          "perspective zoom reaches a one-centimetre view height");
+
+    Camera parallel;
+    parallel.setViewport(kWidth, kHeight);
+    parallel.setOrthographic(true);
+    for (int i = 0; i < 300; ++i) parallel.zoom(1.0, cursor);
+    check(parallel.viewHeight() <= 0.02,
+          "parallel zoom reaches a one-centimetre view height");
+}
+
 void testZoomRepeatsAndRespectsLimits()
 {
     Camera camera;
@@ -210,6 +252,8 @@ int main()
     testPanMovesExactlyByPixels();
     testZoomKeepsTheCursorAnchored(false);
     testZoomKeepsTheCursorAnchored(true);
+    testZoomKeepsNearbyGeometryUnderTheCursor();
+    testZoomReachesFineDetail();
     testZoomRepeatsAndRespectsLimits();
     testProjectionSwitchKeepsTheCentre();
     testFrameFitsTheRadius();

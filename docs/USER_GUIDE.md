@@ -30,6 +30,7 @@ check uses a separate offscreen OpenGL harness; it does not launch the widget ap
 | Orbit | Drag with the middle mouse button |
 | Pan | Shift + middle-drag |
 | Zoom | Mouse wheel; zoom is anchored under the cursor |
+| Fine zoom | Shift + wheel (quarter steps, for millimetre work) |
 | Perspective/parallel | View menu |
 | Frame model | View -> Zoom Extents |
 | Cancel the current tool action | Right-click or Esc |
@@ -72,19 +73,21 @@ The status bar and the viewport label the active inference:
 
 | Label | Meaning | Marker |
 |---|---|---|
-| Endpoint | A mesh or loose-line endpoint | Green circle |
-| Midpoint | The centre of an edge or loose line | Blue circle |
-| On Edge | A point along an edge | Red circle |
+| Endpoint | A mesh or loose-line endpoint | Green dot |
+| Midpoint | The centre of an edge or loose line | Blue dot |
+| On Edge | A point along an edge | Red dot |
 | On Axis | The cursor is aligned to the active X, Y, or Z axis | Axis-coloured cross |
 | On Face | The cursor is on a face interior | Blue cross |
 | Ground Plane | The fallback XY drawing plane | Neutral cross |
 
-Snap tolerance is measured in screen pixels, so inference remains usable while zooming. Endpoint
-and midpoint snaps have priority over an ordinary point along the same edge. Snap names appear only
-after the cursor rests briefly on an endpoint, midpoint, or edge; ground-plane and face labels are
-not shown as cursor popups.
+Snap tolerance is measured in screen pixels, so inference remains usable while zooming. The
+inference under the cursor is recomputed as the view changes, so the marker stays on the point
+nearest the cursor instead of drifting with the old zoom level. Endpoint and midpoint snaps have
+priority over an ordinary point along the same edge. Snap names appear only after the cursor rests
+briefly on an endpoint, midpoint, or edge; ground-plane and face labels are not shown as cursor
+popups.
 
-Once a drawing tool has created a point, that point remains marked with a green circle while the
+Once a drawing tool has created a point, that point remains marked with a green dot while the
 tool waits for the next point. This makes the current line anchor, rectangle corner, or circle
 centre easy to find while moving the cursor.
 

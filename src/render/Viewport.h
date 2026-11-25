@@ -38,6 +38,10 @@ public:
     /// Frames the whole document, or the origin when there is nothing in it.
     void zoomExtents();
 
+    /// Rebuilds the screen-sized overlay after the camera changed from outside
+    /// the viewport (projection switch, Reset View) and repaints.
+    void refreshView();
+
     ToolKind tool() const { return tool_; }
     void setTool(ToolKind tool);
     /// Abandons the current tool action (the tool stays selected).
@@ -107,6 +111,9 @@ private:
     wb::InferQuery inferQueryAt(const QPointF& position) const;
 
     void hoverTool(const QPointF& position);
+    /// Re-runs inference at the cursor after the camera changed, so the stored
+    /// snap belongs to the current view rather than the previous zoom level.
+    void refreshHoverAtCursor();
     void updateOverlay();
     void scheduleSnapLabel();
     /// Re-uploads the document to the GPU. Requires a current context.
@@ -151,6 +158,8 @@ private:
     QString glRenderer_;
 
     QPoint lastMouse_;
+    QPointF cursorPosition_;
+    bool hasCursor_ = false;
     bool orbiting_ = false;
     bool panning_ = false;
 

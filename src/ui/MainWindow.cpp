@@ -290,14 +290,14 @@ void MainWindow::createBottomBar()
 void MainWindow::setProjection(bool orthographic)
 {
     viewport_->camera().setOrthographic(orthographic);
-    viewport_->update();
+    viewport_->refreshView();
     refreshStatus();
 }
 
 void MainWindow::resetView()
 {
     viewport_->camera().reset();
-    viewport_->update();
+    viewport_->refreshView();
     refreshStatus();
 }
 

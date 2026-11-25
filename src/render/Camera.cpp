@@ -12,9 +12,12 @@ constexpr double kPi = std::numbers::pi;
 constexpr double kOrbitRadiansPerPixel = 0.006;
 constexpr double kZoomFactorPerNotch = 0.88;
 constexpr double kMaxPitch = 89.0 * kPi / 180.0;
-constexpr double kMinDistance = 0.01;
+// The grid bottoms out at a 1 mm cell, so the zoom floors are set to leave at
+// least ten cells on screen at maximum zoom. That is roughly a 1 cm view
+// height: precise enough to place a point a millimetre away from an endpoint.
+constexpr double kMinDistance = 0.018;      // ~11 mm visible height
 constexpr double kMaxDistance = 50000.0;
-constexpr double kMinOrthoHeight = 0.01;
+constexpr double kMinOrthoHeight = 0.012;   // 12 mm visible height
 constexpr double kMaxOrthoHeight = 100000.0;
 
 }  // namespace
@@ -68,17 +71,32 @@ void Camera::zoom(double steps, const glm::dvec2& cursorPixels)
 {
     if (steps == 0.0) return;
 
-    // Keep the world point under the cursor fixed: measure it, zoom, measure
-    // again, then translate the target by the difference.
-    const glm::dvec3 before = viewPlanePoint(cursorPixels);
     const double factor = std::pow(kZoomFactorPerNotch, steps);
 
-    if (ortho_)
+    if (ortho_) {
+        // Parallel projection: scaling about the cursor is exactly a translation
+        // of the target in the view plane, so measure, scale, measure again and
+        // shift by the difference.
+        const glm::dvec3 before = viewPlanePoint(cursorPixels);
         orthoHeight_ = std::clamp(orthoHeight_ * factor, kMinOrthoHeight, kMaxOrthoHeight);
-    else
-        distance_ = std::clamp(distance_ * factor, kMinDistance, kMaxDistance);
+        target_ += before - viewPlanePoint(cursorPixels);
+        return;
+    }
 
-    target_ += before - viewPlanePoint(cursorPixels);
+    const double newDistance = std::clamp(distance_ * factor, kMinDistance, kMaxDistance);
+    if (newDistance == distance_) return;
+
+    // Dolly the eye along the cursor ray instead of translating it parallel to
+    // the view plane. Every world point on that ray keeps the same pixel, so
+    // geometry at any depth stays under the cursor while zooming. Translating
+    // the target only anchors the point where the ray meets the target plane,
+    // which is why zooming on a nearby face used to slide it away.
+    const glm::dvec3 anchor = viewPlanePoint(cursorPixels);
+    const double scale = newDistance / distance_;
+    const glm::dvec3 newEye = anchor + (eye() - anchor) * scale;
+
+    distance_ = newDistance;
+    target_ = newEye - offsetDirection() * distance_;
 }
 
 void Camera::setDistance(double distance)

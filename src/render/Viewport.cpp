@@ -16,6 +16,13 @@ namespace {
 
 constexpr float kInk[] = {0.13f, 0.14f, 0.17f};
 
+// Screen-space marker sizes, in pixels. These stay small on purpose: at
+// millimetre zoom a large ring covers the very point being placed. The snap
+// markers read as dots rather than rings at this size.
+constexpr double kSnapMarkerPixels = 2.5;
+constexpr double kAnchorMarkerPixels = 3.5;
+constexpr double kVertexMarkerPixels = 4.0;
+
 glm::vec3 axisColor(const wb::Vec3& axis)
 {
     if (std::abs(axis.x) > 0.5) return {0.78f, 0.16f, 0.16f};
@@ -53,7 +60,7 @@ void appendLine(std::vector<float>& data, const wb::Vec3& a, const wb::Vec3& b,
 void appendCircle(std::vector<float>& data, const wb::Vec3& center, double radius,
                   const wb::Vec3& normal, const glm::vec3& color)
 {
-    constexpr int kSegments = 24;
+    constexpr int kSegments = 16;
     const wb::Vec3 helper = std::abs(normal.z) < 0.9 ? wb::Vec3(0.0, 0.0, 1.0)
                                                      : wb::Vec3(0.0, 1.0, 0.0);
     const wb::Vec3 u = glm::normalize(glm::cross(normal, helper));
@@ -149,6 +156,9 @@ void Viewport::initializeGL()
 void Viewport::resizeGL(int w, int h)
 {
     camera_.setViewport(w, h);
+    // worldPerPixel() changed with the height, so the screen-sized markers need
+    // rebuilding as well.
+    updateOverlay();
 }
 
 void Viewport::paintGL()
@@ -246,6 +256,14 @@ void Viewport::zoomExtents()
         document_.bounds(min, max);
         camera_.frame(0.5 * (min + max), std::max(0.5 * glm::length(max - min), 1e-3));
     }
+    refreshHoverAtCursor();
+    emit viewChanged();
+    update();
+}
+
+void Viewport::refreshView()
+{
+    refreshHoverAtCursor();
     emit viewChanged();
     update();
 }
@@ -432,6 +450,14 @@ void Viewport::hoverTool(const QPointF& position)
     update();
 }
 
+void Viewport::refreshHoverAtCursor()
+{
+    if (hasCursor_ && tool_ != ToolKind::None)
+        hoverTool(cursorPosition_);
+    else
+        updateOverlay();
+}
+
 void Viewport::scheduleSnapLabel()
 {
     snapLabelTimer_.stop();
@@ -474,7 +500,7 @@ void Viewport::updateOverlay()
 
     const glm::vec3 selectedColor(0.18f, 0.34f, 0.78f);
     const glm::vec3 hoveredColor(0.02f, 0.62f, 0.72f);
-    const double vertexSize = 6.0 * camera_.worldPerPixel();
+    const double vertexSize = kVertexMarkerPixels * camera_.worldPerPixel();
     const auto appendVertex = [&overlay, vertexSize](const wb::Vec3& point,
                                                      const glm::vec3& color) {
         appendLine(overlay, point - wb::Vec3(vertexSize, 0.0, 0.0),
@@ -525,7 +551,7 @@ void Viewport::updateOverlay()
 
     if (tool_ != ToolKind::None) {
         const wb::Vec3 viewNormal = glm::normalize(camera_.eye() - camera_.target());
-        const double pointSize = 6.0 * camera_.worldPerPixel();
+        const double pointSize = kAnchorMarkerPixels * camera_.worldPerPixel();
         const glm::vec3 pointColor(0.06f, 0.62f, 0.24f);
         if (tool_ == ToolKind::Line && lineTool_.hasAnchor())
             appendCircle(overlay, lineTool_.anchor(), pointSize, viewNormal, pointColor);
@@ -552,7 +578,7 @@ void Viewport::updateOverlay()
             // blue midpoints, and red points elsewhere along an edge. Axis and
             // face inference keeps the cross because it communicates a line or
             // plane rather than a point on an edge.
-            const double size = 5.0 * camera_.worldPerPixel();
+            const double size = kSnapMarkerPixels * camera_.worldPerPixel();
             const glm::vec3 marker = snapColor(snap.kind, snap.axis);
             const wb::Vec3 point = snap.point;
             if (snap.kind == wb::SnapKind::Endpoint || snap.kind == wb::SnapKind::Midpoint ||
@@ -741,6 +767,9 @@ bool Viewport::submitMeasurement(const QString& text, QString* error)
 
 void Viewport::mousePressEvent(QMouseEvent* event)
 {
+    cursorPosition_ = event->position();
+    hasCursor_ = true;
+
     if (event->button() == Qt::MiddleButton) {
         lastMouse_ = event->position().toPoint();
         const bool shift = event->modifiers().testFlag(Qt::ShiftModifier);
@@ -798,6 +827,9 @@ void Viewport::mousePressEvent(QMouseEvent* event)
 
 void Viewport::mouseMoveEvent(QMouseEvent* event)
 {
+    cursorPosition_ = event->position();
+    hasCursor_ = true;
+
     if (orbiting_ || panning_) {
         const QPoint now = event->position().toPoint();
         const double dx = now.x() - lastMouse_.x();
@@ -809,6 +841,10 @@ void Viewport::mouseMoveEvent(QMouseEvent* event)
         else
             camera_.orbit(dx, dy);
 
+        // Snap markers are sized in world units for a constant screen size and
+        // circles face the camera, so a camera move invalidates the overlay.
+        // The inference result is stale too: re-run it under the cursor.
+        refreshHoverAtCursor();
         emit viewChanged();
         update();
         event->accept();
@@ -862,17 +898,28 @@ void Viewport::mouseReleaseEvent(QMouseEvent* event)
 
 void Viewport::wheelEvent(QWheelEvent* event)
 {
-    const double steps = static_cast<double>(event->angleDelta().y()) / 120.0;
+    double steps = static_cast<double>(event->angleDelta().y()) / 120.0;
     if (steps == 0.0) {
         event->ignore();
         return;
     }
 
+    // Shift gives a quarter-step zoom for placing points at millimetre
+    // distances, where a full notch can overshoot the neighbourhood.
+    if (event->modifiers().testFlag(Qt::ShiftModifier)) steps *= 0.25;
+
     const QPointF pos = event->position();
+    cursorPosition_ = pos;
+    hasCursor_ = true;
+
     const glm::dvec2 viewport = camera_.viewportSize();
     const double sx = viewport.x / std::max(1.0, static_cast<double>(width()));
     const double sy = viewport.y / std::max(1.0, static_cast<double>(height()));
     camera_.zoom(steps, glm::dvec2(pos.x() * sx, pos.y() * sy));
+    // The stored snap was inferred for the old scale. Zooming magnifies its
+    // pixel offset from the cursor, so recompute it here instead of waiting for
+    // the next mouse move; the markers are also resized for the new scale.
+    refreshHoverAtCursor();
     emit viewChanged();
     update();
     event->accept();

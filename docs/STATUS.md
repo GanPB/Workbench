@@ -2,7 +2,7 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
-Last updated: 2026-11-25 (session 16: whole-millimetre units)
+Last updated: 2026-11-25 (session 17: zoom precision and snap-marker sizing)
 Current milestone: **M1–M4 — done**, M5 started (selection, Move)
 Next milestone: **M5** — Rotate/Scale, Tape Measure, Text
 
@@ -24,10 +24,83 @@ platform plugin has no GL integration, so `paintGL` used to run with null 3.3-co
 pointers and segfaulted. `QOpenGLContext` + `QOffscreenSurface` **do** work. That is why
 verification goes through `tests/render_smoke.cpp` rather than running the app.
 
-The latest headless checks pass `camera_test`, `kernel_test`, `tools_test`, and `units_test`;
-`render_smoke` cannot create its GL context under the current session, so the run is 4/5 rather
-than a complete pass. This is an environment failure, not a reported geometry or rendering
-assertion failure.
+`render_smoke` needs a GL context. In session 17 it could create one, and the full suite passed
+5/5. In sessions where the platform plugin has no GL integration the run is 4/5; that is an
+environment failure, not a geometry or rendering assertion failure.
+
+## Session 17 — zoom precision and snap-marker sizing
+
+### Reported
+
+Placing a point 1 mm away from an endpoint of a 600 mm square was awkward: zooming felt coarse and
+sometimes overshot the object, and the snap/anchor circles grew on screen as you zoomed in until
+they covered the very detail being placed.
+
+### Marker growth was a stale-overlay bug
+
+Snap markers and anchor dots are sized in world units as `pixels * camera.worldPerPixel()`, so
+they stay a constant size on screen. That size is only correct for the camera state they were
+built with, but `updateOverlay()` ran only on mouse moves and tool actions. `wheelEvent()` zoomed
+without rebuilding the overlay, so the circles kept their pre-zoom world radius and therefore grew
+on screen as the view magnified. Orbiting had the same problem in the other direction: the
+camera-facing circles kept the old view direction and went edge-on.
+
+The overlay is now rebuilt after every camera change: wheel zoom, orbit and pan, Zoom Extents,
+resize, projection switch and Reset View (`Viewport::refreshView()` for the last two, which are
+driven from `MainWindow`).
+
+### Perspective zoom now dollies along the cursor ray
+
+Zoom used to translate the target so that the point where the cursor ray met the target plane
+stayed fixed. Geometry closer or farther than that plane still slid across the screen while
+zooming, which is what made it easy to zoom past the object. Perspective zoom now moves the eye
+along the cursor ray itself (`newEye = anchor + (eye - anchor) * scale`), so every point on that
+ray keeps its pixel at any depth. Parallel zoom keeps the translation method, which is exact there.
+
+Shift + wheel gives quarter-step zoom for fine placement. The status bar and other camera
+behaviour are unchanged.
+
+### Zoom floors follow the grid
+
+Session 16 floored the grid at a 1 mm cell. At the old perspective zoom floor the visible height
+was 6.3 mm, so only about six cells remained and the grid looked nearly blank; `render_smoke`'s
+minimum-cell check had been failing unseen because it could not get a GL context. The floors are
+now `kMinDistance = 0.018` m (~11 mm visible height) and `kMinOrthoHeight = 0.012` m, which keeps
+at least ten 1 mm cells on screen at maximum zoom. A millimetre spans roughly 80 screen pixels
+there, which is ample for placing a point 1 mm from an endpoint.
+
+This deliberately gives up some maximum zoom compared with the old 6.3 mm view. If deeper zoom is
+wanted later, the 1 mm grid floor has to be revisited at the same time, or the grid will go blank.
+
+### Follow-up after user testing — stale snap and marker size
+
+Zooming still left the snap marker away from the cursor: the snap point is stored in world space,
+and zooming magnifies its pixel offset from the cursor, so a point inferred at the old scale drifts
+away while the mouse is still. `wheelEvent()` now re-runs inference at the cursor position after
+zooming, and the same refresh happens after orbiting, panning, Zoom Extents, projection switch and
+Reset View. The marker therefore lands on the point nearest the cursor at the current scale.
+
+The markers were also smaller than they needed to be large: snap dots dropped from a 5 px to a
+2.5 px radius, anchor dots from 6 px to 3.5 px, and the vertex cross from 6 px to 4 px. At those
+sizes the rings read as small dots and stop covering the millimetre detail being placed.
+
+### Verification
+
+```
+cmake --build build              -> succeeds without warnings
+camera_test                      -> PASS (new: nearby off-plane geometry stays under the cursor;
+                                    both projections reach a ~1 cm view height)
+ctest --output-on-failure        -> 5/5 passed, including render_smoke
+```
+
+### Limits
+
+- Markers remain a fixed size in *screen* pixels by design (2.5–4 px); they no longer grow in world
+  terms as you zoom in.
+- The overlay is rebuilt on camera and tool events, not every frame. Fine while the camera only
+  moves in response to input.
+- Maximum zoom is now a ~11 mm perspective view and a 12 mm parallel view.
+- The cursor itself is the system crosshair; the app does not draw its own cursor dot.
 
 ## Session 16 — whole-millimetre units
 
