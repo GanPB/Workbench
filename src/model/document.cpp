@@ -183,6 +183,22 @@ int Document::createGroup(const std::vector<int>& faces, const std::string& name
     return groups_.back().id;
 }
 
+bool Document::renameGroup(int id, const std::string& name)
+{
+    const auto it = std::find_if(groups_.begin(), groups_.end(),
+                                 [id](const Group& group) { return group.id == id; });
+    if (it == groups_.end()) return false;
+
+    const std::string cleaned = name.empty() ? "Group " + std::to_string(id) : name;
+    if (it->name == cleaned) return false;
+
+    const Snapshot before = snapshot();
+    it->name = cleaned;
+    record(before);
+    touch();
+    return true;
+}
+
 bool Document::removeGroup(int id)
 {
     const auto it = std::find_if(groups_.begin(), groups_.end(),

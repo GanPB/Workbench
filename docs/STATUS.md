@@ -2,9 +2,9 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
-Last updated: 2026-11-25 (session 23: push/pull to a face)
+Last updated: 2026-11-25 (session 24: group inspector)
 Current milestone: **M1–M6 — done**, every toolbar tool works, plus push/pull-to-here
-Next milestone: a group inspector; then arcs and hole support
+Next milestone: arcs/fillets and hole support; scale handles
 
 ---
 
@@ -27,6 +27,24 @@ verification goes through `tests/render_smoke.cpp` rather than running the app.
 `render_smoke` needs a GL context. In session 18 it could create one, and the full suite passed
 6/6. In sessions where the platform plugin has no GL integration the run is 5/6; that is an
 environment failure, not a geometry or rendering assertion failure.
+
+## Session 24 — group inspector
+
+`Document::renameGroup` renames a group as one undo step (renaming to the same name records
+nothing). Edit -> Groups… opens a small dialog listing each group with its face count; Select
+replaces the selection with the group's faces through the new `Viewport::selectFaces`, Rename edits
+the name, and Ungroup removes the grouping. The dialog rebuilds its list after each action, so it
+never holds a stale group pointer between operations.
+
+### Verification
+
+```
+cmake --build build           -> succeeds without warnings
+ctest --output-on-failure     -> 6/6 passed
+tools_test  rename a group, same-name rename is a no-op, undo restores the old name
+```
+
+The dialog itself compiles and is reviewed but has not been opened on a display (none here).
 
 ## Session 23 — push/pull to a face
 
@@ -1241,11 +1259,10 @@ MSAA interaction with 1px lines — both need a machine with a display to confir
 
 In order:
 
-1. Groups in the UI: a list or inspector, rename, and an explicit group-level transform.
-2. Scale handles for non-uniform scaling with the mouse.
-3. Arcs/fillets and hole support, which would also let an extrusion collapse a solid cleanly and
+1. Scale handles for non-uniform scaling with the mouse, and a stored group-level transform.
+2. Arcs/fillets and hole support, which would also let an extrusion collapse a solid cleanly and
    give Offset a fillet option.
-4. Undo stack as command deltas if snapshot size ever becomes a problem.
+3. Undo stack as command deltas if snapshot size ever becomes a problem.
 
 Known gaps worth remembering: erasing one face of a closed body leaves the rest open (correct for
 the model, but SketchUp would also clear the orphan edges' faces), and the grid is not

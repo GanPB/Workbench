@@ -66,6 +66,10 @@ public:
     /// Abandons the current tool action (the tool stays selected).
     void cancelTool();
 
+    /// Replaces the selection with these faces, as the group inspector does.
+    /// Does not change the active tool.
+    void selectFaces(const std::vector<int>& faces);
+
     /// Unit used for typed input, prompts and readouts. Geometry is always in
     /// metres, so changing this never moves anything.
     wb::Unit unit() const { return unit_; }

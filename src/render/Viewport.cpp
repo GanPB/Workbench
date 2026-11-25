@@ -507,6 +507,15 @@ void Viewport::cancelTool()
     update();
 }
 
+void Viewport::selectFaces(const std::vector<int>& faces)
+{
+    selectTool_.setSelection(faces);
+    updateHighlight();
+    updateOverlay();
+    emitToolStatus();
+    update();
+}
+
 bool Viewport::undo()
 {
     if (!document_.undo()) return false;

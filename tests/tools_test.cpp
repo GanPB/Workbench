@@ -1348,6 +1348,19 @@ void stableIdsKeepSelectionAndGroups()
         check(document.groups().size() == 1 && document.groups().front().faceIds.size() == 2,
               "undo restores the group membership too");
     }
+
+    {
+        wb::Document document;
+        document.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(1.0, 0.0, 0.0),
+                          wb::Vec3(1.0, 1.0, 0.0), wb::Vec3(0.0, 1.0, 0.0)});
+        const int group = document.createGroup({0}, "Old name");
+        check(document.renameGroup(group, "New name"), "a group can be renamed");
+        check(document.groups().front().name == "New name", "the new name is stored");
+        check(!document.renameGroup(group, "New name"),
+              "renaming to the same name records nothing");
+        check(document.undo(), "a rename is undoable");
+        check(document.groups().front().name == "Old name", "undo restores the old name");
+    }
 }
 
 /// Undo restores the selection that was current when the undone edit happened.

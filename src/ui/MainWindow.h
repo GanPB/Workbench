@@ -27,6 +27,7 @@ private slots:
     void openDocument();
     void saveDocument();
     void saveDocumentAs();
+    void showGroups();
     void resetView();
     void zoomExtents();
     void onMeasurementsEntered();

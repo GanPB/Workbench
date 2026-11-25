@@ -97,6 +97,9 @@ Groups are flat: the grouped faces are still part of the same mesh, so push/pull
 neighbouring faces across a group boundary. Membership is tracked by stable face id, so it survives
 undo, erasing one member, and saving/opening the document.
 
+Edit -> Groups… lists every group with its face count, and lets you select a group's faces, rename
+it, or ungroup it. Renaming is undoable.
+
 ### Rotate and Scale
 
 Select faces, edges, or vertices, then press Q or S. Both tools take their target from the current
@@ -224,7 +227,8 @@ readable during close-up work. Typed values and readouts still use whole millime
 - Rotate turns about an edge, a face normal, or the vertical axis. Scale is uniform with the
   mouse; per-axis factors are typed only, and they follow the world axes.
 - Offset works on one face at a time and uses straight miters; there are no arcs or fillets.
-- Groups are flat and have no inspector, rename dialog or nesting yet.
+- Groups are flat and have no nesting, and clicking a group does not move an independent
+group-level transform.
 - Grouped geometry is not isolated from its neighbours during push/pull.
 - Arcs, holes, and scale handles are not implemented; per-axis scaling is typed only.
 - There is no SketchUp file compatibility, parametric history, materials, or web stack.

@@ -102,6 +102,7 @@ public:
     /// Groups. `createGroup` takes face indices and records one undo step;
     /// `removeGroup` ungroups without touching the faces themselves.
     int createGroup(const std::vector<int>& faces, const std::string& name);
+    bool renameGroup(int id, const std::string& name);
     bool removeGroup(int id);
     const std::vector<Group>& groups() const { return groups_; }
     /// Every face of the group containing `face`, as current indices. Empty when

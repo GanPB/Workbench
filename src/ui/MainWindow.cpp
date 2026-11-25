@@ -4,15 +4,19 @@
 #include <QActionGroup>
 #include <QComboBox>
 #include <QDebug>
+#include <QDialog>
 #include <QFileDialog>
+#include <QInputDialog>
 #include <QFileInfo>
 #include <QHBoxLayout>
 #include <QKeySequence>
 #include <QLabel>
 #include <QLineEdit>
+#include <QListWidget>
 #include <QMenu>
 #include <QMenuBar>
 #include <QMessageBox>
+#include <QPushButton>
 #include <QStatusBar>
 #include <QTimer>
 #include <QToolBar>
@@ -21,6 +25,7 @@
 #include <QWidget>
 
 #include <algorithm>
+#include <functional>
 
 #include "io/document_io.h"
 #include "render/Viewport.h"
@@ -221,6 +226,9 @@ void MainWindow::createMenus()
     });
     viewport_->addAction(ungroupAct);
 
+    auto* groupsAct = editMenu->addAction(tr("G&roups…"));
+    connect(groupsAct, &QAction::triggered, this, &MainWindow::showGroups);
+
     QMenu* viewMenu = menuBar()->addMenu(tr("&View"));
     viewMenu->addAction(perspectiveAct_);
     viewMenu->addAction(parallelAct_);
@@ -371,6 +379,85 @@ void MainWindow::createBottomBar()
     outer->addWidget(bar);
 
     setCentralWidget(container);
+}
+
+void MainWindow::showGroups()
+{
+    wb::Document& document = viewport_->document();
+
+    QDialog dialog(this);
+    dialog.setWindowTitle(tr("Groups"));
+    dialog.resize(380, 280);
+
+    auto* layout = new QVBoxLayout(&dialog);
+    auto* list = new QListWidget(&dialog);
+    layout->addWidget(list, 1);
+
+    auto* buttons = new QHBoxLayout();
+    auto* selectButton = new QPushButton(tr("Select"), &dialog);
+    auto* renameButton = new QPushButton(tr("Rename…"), &dialog);
+    auto* ungroupButton = new QPushButton(tr("Ungroup"), &dialog);
+    buttons->addWidget(selectButton);
+    buttons->addWidget(renameButton);
+    buttons->addWidget(ungroupButton);
+    buttons->addStretch(1);
+    layout->addLayout(buttons);
+
+    const auto selectedGroup = [list, &document]() -> const wb::Group* {
+        QListWidgetItem* item = list->currentItem();
+        if (!item) return nullptr;
+        const int id = item->data(Qt::UserRole).toInt();
+        for (const wb::Group& group : document.groups()) {
+            if (group.id == id) return &group;
+        }
+        return nullptr;
+    };
+
+    const std::function<void()> refresh = [list, &document] {
+        list->clear();
+        for (const wb::Group& group : document.groups()) {
+            auto* item = new QListWidgetItem(
+                tr("%1 — %n face(s)", nullptr, static_cast<int>(group.faceIds.size()))
+                    .arg(QString::fromStdString(group.name)),
+                list);
+            item->setData(Qt::UserRole, group.id);
+        }
+        if (list->count() > 0) list->setCurrentRow(0);
+    };
+
+    connect(selectButton, &QPushButton::clicked, this, [this, &selectedGroup] {
+        const wb::Group* group = selectedGroup();
+        if (!group) return;
+        std::vector<int> faces;
+        for (int faceId : group->faceIds) {
+            const int face = viewport_->document().mesh().faceIndexById(faceId);
+            if (face >= 0) faces.push_back(face);
+        }
+        viewport_->selectFaces(faces);
+    });
+
+    connect(renameButton, &QPushButton::clicked, this, [this, &selectedGroup, &refresh] {
+        const wb::Group* group = selectedGroup();
+        if (!group) return;
+        bool accepted = false;
+        const QString name = QInputDialog::getText(
+            this, tr("Rename Group"), tr("Name:"), QLineEdit::Normal,
+            QString::fromStdString(group->name), &accepted);
+        if (!accepted || name.trimmed().isEmpty()) return;
+        viewport_->document().renameGroup(group->id, name.trimmed().toStdString());
+        refresh();
+    });
+
+    connect(ungroupButton, &QPushButton::clicked, this, [this, &selectedGroup, &refresh] {
+        const wb::Group* group = selectedGroup();
+        if (!group) return;
+        viewport_->document().removeGroup(group->id);
+        refresh();
+        viewport_->refreshView();
+    });
+
+    refresh();
+    dialog.exec();
 }
 
 void MainWindow::newDocument()
