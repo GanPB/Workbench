@@ -42,6 +42,7 @@ glm::vec3 snapColor(wb::SnapKind kind, const wb::Vec3& axis)
         case wb::SnapKind::Perpendicular: return {0.72f, 0.16f, 0.62f};
         case wb::SnapKind::Axis: return axisColor(axis);
         case wb::SnapKind::OnFace: return {0.18f, 0.34f, 0.78f};
+        case wb::SnapKind::OnGuide: return {0.52f, 0.30f, 0.80f};
         case wb::SnapKind::None: break;
     }
     return {0.30f, 0.32f, 0.36f};
@@ -563,6 +564,7 @@ wb::InferQuery Viewport::inferQueryAt(const QPointF& position) const
     wb::InferQuery query;
     query.mesh = &document_.mesh();
     query.segments = &document_.looseEdges();
+    query.guides = &document_.guides();
     query.camera = &camera_;
 
     // Mouse events are in logical pixels; the camera works in its own pixel

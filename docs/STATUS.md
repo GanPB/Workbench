@@ -2,7 +2,7 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
-Last updated: 2026-11-25 (session 28: Delete key, label erasing)
+Last updated: 2026-11-25 (session 29: guides snap)
 Current milestone: **M1–M6 — done**, every toolbar tool works, plus push/pull-to-here
 Next milestone: arcs/fillets and hole support; scale handles
 
@@ -27,6 +27,29 @@ verification goes through `tests/render_smoke.cpp` rather than running the app.
 `render_smoke` needs a GL context. In session 18 it could create one, and the full suite passed
 6/6. In sessions where the platform plugin has no GL integration the run is 5/6; that is an
 environment failure, not a geometry or rendering assertion failure.
+
+## Session 29 — guides are snap targets
+
+A tape measure guide was decorative: the inference engine never saw it. `InferQuery` now carries
+`guides`, and `infer` adds a `SnapKind::OnGuide` candidate at the on-edge rank. The point is found
+by solving the closest approach between the cursor ray and the guide segment in 3D, then projecting
+it; interpolating in screen space is visibly off under perspective (and was off by ~3e-8 here even
+across a short segment, so the test tolerance is 1e-5 rather than 1e-9). `Viewport::inferQueryAt`
+passes `document_.guides()`, the snap marker and status label are purple ("On Guide"), and
+`tools_test::queryAt` does the same so the tools test the query the app really builds.
+
+### Verification
+
+```
+cmake --build build           -> succeeds without warnings
+ctest --output-on-failure     -> 6/6 passed
+tools_test   a query aimed at the middle of a guide returns On Guide at (2, 0, 0) within 1e-5;
+             a query 2 m off the guide does not snap to it
+```
+
+Limits: only the stored segment snaps, not the visual extension; a guide parallel to the view ray
+is skipped, and the guide cannot be used as a direction source (parallel/perpendicular inference
+still looks at mesh edges and loose lines only).
 
 ## Session 28 — Delete key and removable labels
 

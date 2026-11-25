@@ -74,6 +74,7 @@ wb::InferQuery queryAt(const Camera& camera, const wb::Document& document, const
     wb::InferQuery query;
     query.mesh = &document.mesh();
     query.segments = &document.looseEdges();
+    query.guides = &document.guides();
     query.camera = &camera;
     query.tolerancePixels = tolerance;
 
@@ -1305,6 +1306,26 @@ void groupingMovesFacesBetweenGroups()
         check(document.groups().front().name == "left", "the original group is back");
 }
 
+void guidesSnapPoints()
+{
+    wb::Document document;
+    Camera camera = testCamera();
+    check(document.addGuide(wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(4.0, 0.0, 0.0)),
+          "a guide is placed");
+
+    const wb::InferQuery query = queryAt(camera, document, wb::Vec3(2.0, 0.0, 0.0));
+    const wb::SnapHit hit = wb::infer(query);
+    check(hit.valid && hit.kind == wb::SnapKind::OnGuide, "a point on a guide snaps to it");
+    // The point comes from a ray/line intersection, so it is good to a few
+    // nanometres rather than to the last bit.
+    check(near(hit.point.x, 2.0, 1e-5) && near(hit.point.y, 0.0, 1e-5),
+          "the snapped point lies on the guide");
+
+    // Away from the guide, ordinary inference is unaffected.
+    const wb::InferQuery offGuide = queryAt(camera, document, wb::Vec3(2.0, 2.0, 0.0));
+    check(wb::infer(offGuide).kind != wb::SnapKind::OnGuide, "a guide does not magnetise the area");
+}
+
 void deleteRemovesTheSelection()
 {
     wb::Document document;
@@ -1524,6 +1545,7 @@ int main()
     lineAlongAnEdgeChangesNothing();
     eraserErasesMeshEdges();
     eraserRemovesTextLabels();
+    guidesSnapPoints();
     deleteRemovesTheSelection();
     groupingMovesFacesBetweenGroups();
     stableIdsKeepSelectionAndGroups();

@@ -11,7 +11,17 @@ namespace wb {
 
 /// What the cursor snapped to. Order matters: it is the drawing-tool
 /// precedence, from most to least specific.
-enum class SnapKind { None, Endpoint, Midpoint, OnEdge, Parallel, Perpendicular, Axis, OnFace };
+enum class SnapKind {
+    None,
+    Endpoint,
+    Midpoint,
+    OnEdge,
+    Parallel,
+    Perpendicular,
+    Axis,
+    OnFace,
+    OnGuide
+};
 
 struct SnapHit {
     bool valid = false;
@@ -33,6 +43,9 @@ struct InferQuery {
     /// Edges drawn outside any face. Without these, closing a triangle would not
     /// snap to the point it started from.
     const std::vector<Segment>* segments = nullptr;
+    /// Tape measure guides: reference lines, not geometry, but points along them
+    /// have to be snappable or a guide cannot be used to line anything up.
+    const std::vector<Segment>* guides = nullptr;
     const Camera* camera = nullptr;
     glm::dvec2 screen{0.0};  // cursor, pixels from the top-left corner
     const Vec3* anchor = nullptr;

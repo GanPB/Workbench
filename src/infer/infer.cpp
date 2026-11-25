@@ -192,6 +192,7 @@ const char* snapLabel(SnapKind kind)
         case SnapKind::Perpendicular: return "Perpendicular";
         case SnapKind::Axis: return "On Axis";
         case SnapKind::OnFace: return "On Face";
+        case SnapKind::OnGuide: return "On Guide";
         case SnapKind::None: break;
     }
     return "Ground Plane";
@@ -327,6 +328,43 @@ SnapHit infer(const InferQuery& query)
             onEdge.point = segment.a + (segment.b - segment.a) * t;
             onEdge.segment = index;
             consider(onEdge, kRankOnEdge, distance, tolerance);
+        }
+    }
+
+    // Guides are construction lines: not geometry, but a drawing has to be able
+    // to land on one or a tape measure would be purely decorative.
+    if (query.guides) {
+        const Ray ray = camera.rayThrough(query.screen);
+        const double rayLength = glm::dot(ray.dir, ray.dir);
+        for (int index = 0; index < static_cast<int>(query.guides->size()); ++index) {
+            const Segment& guide = (*query.guides)[index];
+            const Vec3 along = guide.b - guide.a;
+            const double lengthSquared = glm::dot(along, along);
+            if (lengthSquared <= kGeometryEpsilon) continue;
+
+            // Closest point between the cursor ray and the guide, solved in 3D:
+            // screen-space interpolation would put the point slightly off the
+            // line wherever perspective makes the spacing uneven.
+            const Vec3 w0 = ray.origin - guide.a;
+            const double b = glm::dot(ray.dir, along);
+            const double denominator = rayLength * lengthSquared - b * b;
+            if (std::abs(denominator) < 1e-12) continue;  // parallel: no unique hit
+
+            const double d = glm::dot(ray.dir, w0);
+            const double e = glm::dot(along, w0);
+            const double t = std::clamp((rayLength * e - b * d) / denominator, 0.0, 1.0);
+            const Vec3 point = guide.a + along * t;
+
+            glm::dvec2 screen;
+            if (!camera.project(point, screen)) continue;
+            const double distance = glm::distance(screen, query.screen);
+            if (distance > tolerance) continue;
+
+            SnapHit hit;
+            hit.kind = SnapKind::OnGuide;
+            hit.point = point;
+            hit.segment = index;
+            consider(hit, kRankOnEdge, distance, tolerance);
         }
     }
 

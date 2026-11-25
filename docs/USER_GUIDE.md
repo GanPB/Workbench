@@ -143,7 +143,8 @@ it inside out, or make the boundary cross itself is refused and changes nothing.
 Click a start point and an end point. The status bar shows the live distance, and the committed
 measurement leaves a guide line between the two points. Guides read as infinite lines across the
 view but store only the measured segment. They are reference geometry: never part of the mesh, so
-they do not snap, cut, or push/pull. Erase a guide with the Eraser, or undo the measurement.
+they do not cut or push/pull. Points along a guide do snap (`On Guide`), which is what lets a
+guide line up the next line or rectangle. Erase a guide with the Eraser, or undo the measurement.
 
 ### Text
 
@@ -178,6 +179,7 @@ The status bar and the viewport label the active inference:
 | On Edge | A point along an edge | Red dot |
 | Parallel | The line follows an existing edge's direction | Magenta cross |
 | Perpendicular | The line is at right angles to an existing edge | Magenta cross |
+| On Guide | A point along a tape measure guide | Purple cross |
 | On Axis | The cursor is aligned to the active X, Y, or Z axis | Axis-coloured cross |
 | On Face | The cursor is on a face interior | Blue cross |
 | Ground Plane | The fallback XY drawing plane | Neutral cross |
