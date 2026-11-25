@@ -474,8 +474,14 @@ public:
     void hover(const InferQuery& query);
     bool click(const InferQuery& query);
 
-    int highlightFace() const { return hoveredFace_; }
+    /// The face is only tinted when no edge is under the cursor: erasing an
+    /// edge does not remove the face it sits on.
+    int highlightFace() const { return hoveredMeshEdge_ >= 0 ? -1 : hoveredFace_; }
+    int hoveredMeshEdge() const { return hoveredMeshEdge_; }
     int hoveredGuide() const { return hoveredGuide_; }
+    /// The edge the eraser would remove, drawn like a tool preview so the user
+    /// can see what is about to go before clicking.
+    const std::vector<Vec3>& previewLines() const { return preview_; }
     std::string prompt(Unit unit) const;
 
 private:
@@ -483,8 +489,10 @@ private:
 
     Document& document_;
     int hoveredFace_ = -1;
-    int hoveredEdge_ = -1;
+    int hoveredMeshEdge_ = -1;
+    int hoveredLooseEdge_ = -1;
     int hoveredGuide_ = -1;
+    std::vector<Vec3> preview_;
 };
 
 /// Push/pull: click a face, move along its normal, then click again or type a

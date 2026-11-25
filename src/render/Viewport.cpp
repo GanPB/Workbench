@@ -401,6 +401,7 @@ const std::vector<wb::Vec3>& Viewport::activePreview() const
     if (tool_ == ToolKind::Rotate) return rotateTool_.previewLines();
     if (tool_ == ToolKind::Scale) return scaleTool_.previewLines();
     if (tool_ == ToolKind::TapeMeasure) return tapeTool_.previewLines();
+    if (tool_ == ToolKind::Eraser) return eraserTool_.previewLines();
     return kNone;
 }
 

@@ -1236,6 +1236,75 @@ void tapeMeasureLeavesAGuide()
     check(document.guides().empty(), "the guide is gone");
 }
 
+void lineAlongAnEdgeChangesNothing()
+{
+    wb::Document document;
+    document.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(2.0, 0.0, 0.0),
+                      wb::Vec3(2.0, 2.0, 0.0), wb::Vec3(0.0, 2.0, 0.0)});
+    const std::uint64_t revision = document.revision();
+
+    // Tracing an existing edge is already drawn; storing it again would put a
+    // second line on top of the boundary.
+    check(!document.addEdge(wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(2.0, 0.0, 0.0)),
+          "a line along an existing edge is refused");
+    check(!document.addEdge(wb::Vec3(0.5, 0.0, 0.0), wb::Vec3(1.5, 0.0, 0.0)),
+          "a piece of a boundary edge is refused");
+    check(document.revision() == revision, "neither click changes the document");
+    check(document.looseEdges().empty(), "no duplicate loose edge is stored");
+    check(document.mesh().vertexCount() == 4, "no duplicate vertices are inserted");
+
+    check(document.addEdge(wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(2.0, 2.0, 0.0)),
+          "a real line still cuts the face");
+    check(document.mesh().faceCount() == 2, "the face is split in two");
+}
+
+void eraserErasesMeshEdges()
+{
+    wb::Document document;
+    Camera camera = testCamera();
+    document.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(2.0, 0.0, 0.0),
+                      wb::Vec3(2.0, 2.0, 0.0), wb::Vec3(0.0, 2.0, 0.0)});
+    document.addEdge(wb::Vec3(1.0, 0.0, 0.0), wb::Vec3(1.0, 2.0, 0.0));
+    check(document.mesh().faceCount() == 2, "the face is split first");
+
+    wb::EraserTool eraser(document);
+    eraser.activate();
+
+    const wb::InferQuery seam = queryAt(camera, document, wb::Vec3(1.0, 1.0, 0.0));
+    eraser.hover(seam);
+    check(eraser.hoveredMeshEdge() >= 0, "the split line is picked as a mesh edge");
+    check(eraser.previewLines().size() == 2, "the edge under the eraser is shown");
+
+    check(eraser.click(seam), "clicking the split line erases it");
+    check(document.mesh().faceCount() == 1, "the two halves heal into one face");
+    check(document.mesh().vertexCount() == 4, "the seam vertices are dropped");
+
+    check(document.undo(), "erasing an edge is one undo step");
+    check(document.mesh().faceCount() == 2, "undo splits the face again");
+}
+
+void groupingMovesFacesBetweenGroups()
+{
+    wb::Document document;
+    document.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(1.0, 0.0, 0.0),
+                      wb::Vec3(1.0, 1.0, 0.0), wb::Vec3(0.0, 1.0, 0.0)});
+    document.addFace({wb::Vec3(3.0, 0.0, 0.0), wb::Vec3(4.0, 0.0, 0.0),
+                      wb::Vec3(4.0, 1.0, 0.0), wb::Vec3(3.0, 1.0, 0.0)});
+
+    check(document.createGroup({0}, "left") > 0, "the first group is made");
+    check(document.createGroup({0, 1}, "both") > 0, "the faces are regrouped");
+    check(document.groups().size() == 1, "a face is only in one group");
+    if (!document.groups().empty()) {
+        check(document.groups().front().name == "both", "the new group is the one that kept it");
+        check(document.groups().front().faceIds.size() == 2, "both faces are grouped");
+    }
+
+    check(document.undo(), "regrouping is one undo step");
+    check(document.groups().size() == 1, "undo leaves the original group only");
+    if (!document.groups().empty())
+        check(document.groups().front().name == "left", "the original group is back");
+}
+
 void textToolPlacesALabel()
 {
     wb::Document document;
@@ -1414,6 +1483,9 @@ int main()
     tapeMeasureLeavesAGuide();
     textToolPlacesALabel();
     circleSideCountCanBeSet();
+    lineAlongAnEdgeChangesNothing();
+    eraserErasesMeshEdges();
+    groupingMovesFacesBetweenGroups();
     stableIdsKeepSelectionAndGroups();
     selectionSurvivesUndo();
 

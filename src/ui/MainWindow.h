@@ -4,8 +4,11 @@
 #include <QMainWindow>
 #include <QString>
 
+#include <cstdint>
+
 class Viewport;
 class QAction;
+class QCloseEvent;
 class QComboBox;
 class QEvent;
 class QFrame;
@@ -28,12 +31,13 @@ public:
 
 protected:
     bool eventFilter(QObject* watched, QEvent* event) override;
+    void closeEvent(QCloseEvent* event) override;
 
 private slots:
     void newDocument();
     void openDocument();
-    void saveDocument();
-    void saveDocumentAs();
+    bool saveDocument();
+    bool saveDocumentAs();
     void showGroups();
     void resetView();
     void zoomExtents();
@@ -55,10 +59,20 @@ private:
     void activateTool(ToolKind tool);
     void updateMeasurementPreview();
 
+    /// True when the model has changed since it was last saved (or created).
+    bool isModified() const;
+    /// Offers to save before an action that would discard the model. Returns
+    /// false when the user cancels.
+    bool maybeSave();
+    void updateWindowTitle();
+
     Viewport* viewport_ = nullptr;
     /// The floating tool palette, a child of the viewport so it overlays the
     /// scene instead of taking a column of its own.
     QFrame* toolPalette_ = nullptr;
+    /// Document revision at the last save, so "modified" is a comparison rather
+    /// than a flag that some code path forgets to clear.
+    std::uint64_t savedRevision_ = 0;
     QGridLayout* paletteLayout_ = nullptr;
     QList<QToolButton*> paletteButtons_;
     /// Column count the palette is currently arranged in, so a resize only

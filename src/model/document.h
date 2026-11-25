@@ -73,6 +73,10 @@ public:
     bool eraseFace(int face);
     bool eraseLooseEdge(int index);
 
+    /// Eraser on a mesh edge. Coplanar faces on both sides heal into one; a
+    /// hard edge (a box corner) takes its two faces with it.
+    bool eraseEdge(int halfEdge);
+
     /// Draws an edge. When it lies inside a face it cuts that face in two;
     /// otherwise it stays a loose edge, and a loop that closes becomes a face.
     /// Returns true when the model changed.

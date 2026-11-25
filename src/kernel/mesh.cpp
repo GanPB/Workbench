@@ -383,7 +383,36 @@ bool Mesh::rebuildFromLoops(const std::vector<std::vector<int>>& loops,
     nextVertexId_ = rebuilt.nextVertexId_;
     nextFaceId_ = rebuilt.nextFaceId_;
     nextEdgeId_ = rebuilt.nextEdgeId_;
+    pruneUnusedVertices();
     return true;
+}
+
+void Mesh::pruneUnusedVertices()
+{
+    std::vector<int> remap(vertices_.size(), -1);
+    int kept = 0;
+    for (std::size_t i = 0; i < vertices_.size(); ++i) {
+        if (vertices_[i].halfEdge >= 0) remap[i] = kept++;
+    }
+    if (kept == static_cast<int>(vertices_.size())) return;
+
+    std::vector<Vertex> vertices;
+    vertices.reserve(static_cast<std::size_t>(kept));
+    for (std::size_t i = 0; i < vertices_.size(); ++i) {
+        if (remap[i] >= 0) vertices.push_back(vertices_[i]);
+    }
+    vertices_ = std::move(vertices);
+
+    // Half-edges and edge slots address vertices by index; renumber both so the
+    // vertices that survived keep the geometry they described.
+    for (HalfEdge& halfEdge : halfEdges_) halfEdge.origin = remap[halfEdge.origin];
+
+    std::map<std::pair<int, int>, std::array<int, 2>> slots;
+    for (const auto& [pair, slot] : edgeSlots_) {
+        slots.emplace(std::make_pair(remap[pair.first], remap[pair.second]), slot);
+    }
+    edgeSlots_ = std::move(slots);
+    rebuildSpatialHash();
 }
 
 int Mesh::insertVertexOnEdge(int from, int to, const Vec3& position)
@@ -494,6 +523,118 @@ bool Mesh::removeFace(int face)
     for (int i = 0; i < faceCount(); ++i) {
         if (i != face) faceIds.push_back(faces_[i].id);
     }
+    return rebuildFromLoops(loops, faceIds);
+}
+
+bool Mesh::eraseEdge(int halfEdge)
+{
+    if (halfEdge < 0 || halfEdge >= halfEdgeCount()) return false;
+
+    const HalfEdge& edge = halfEdges_[halfEdge];
+    const int faceA = edge.face;
+    const int twin = edge.twin;
+    const int faceB = twin >= 0 ? halfEdges_[twin].face : -1;
+    if (faceA < 0 && faceB < 0) return false;
+
+    std::vector<std::vector<int>> loops = allLoops();
+    std::vector<int> faceIds;
+    faceIds.reserve(faces_.size());
+    for (const Face& entry : faces_) faceIds.push_back(entry.id);
+
+    // A border edge holds one face on: erasing it removes that face with it.
+    if (faceA == faceB) return false;  // a non-manifold edge has no defined seam
+
+    if (faceA < 0 || faceB < 0) {
+        const int only = faceA < 0 ? faceB : faceA;
+        loops.erase(loops.begin() + only);
+        faceIds.erase(faceIds.begin() + only);
+        return rebuildFromLoops(loops, faceIds);
+    }
+
+    // Two faces meet here. If they lie in the same plane and face the same way
+    // the edge was only a seam: they heal back into one face.
+    const Vec3 normalA = faces_[faceA].normal;
+    const Vec3 normalB = faces_[faceB].normal;
+    bool coplanar = glm::dot(normalA, normalB) > 1.0 - 1e-9;
+    if (coplanar) {
+        const Vec3 originA = vertices_[loops[faceA].front()].position;
+        const Vec3 originB = vertices_[loops[faceB].front()].position;
+        coplanar = std::abs(glm::dot(normalA, originB - originA)) <= 1e-7;
+    }
+
+    if (coplanar) {
+        const int a = edge.origin;
+        const int b = halfEdges_[edge.next].origin;
+        const std::vector<int>& loopA = loops[faceA];
+        const std::vector<int>& loopB = loops[faceB];
+
+        const auto findDirected = [](const std::vector<int>& loop, int from, int to) {
+            const int count = static_cast<int>(loop.size());
+            for (int i = 0; i < count; ++i) {
+                if (loop[i] == from && loop[(i + 1) % count] == to) return i;
+            }
+            return -1;
+        };
+
+        // The seam runs a->b in one face and b->a in the other; walking each
+        // loop away from the seam joins them into one boundary.
+        const int i = findDirected(loopA, a, b);
+        const int j = findDirected(loopB, b, a);
+        if (i < 0 || j < 0) return false;
+
+        const int countA = static_cast<int>(loopA.size());
+        const int countB = static_cast<int>(loopB.size());
+        std::vector<int> merged;
+        merged.reserve(static_cast<std::size_t>(countA + countB - 2));
+        for (int k = 0; k < countA; ++k) merged.push_back(loopA[(i + 1 + k) % countA]);
+        for (int k = 1; k + 1 < countB; ++k) merged.push_back(loopB[(j + 1 + k) % countB]);
+        if (merged.size() < 3) return false;
+
+        // A vertex that only existed because the seam ended there should not
+        // survive as a corner on a straight boundary. One that another face
+        // still uses has to stay, or that face would lose a corner.
+        const auto usedByAnotherFace = [&loops, faceA, faceB](int vertex) {
+            for (std::size_t f = 0; f < loops.size(); ++f) {
+                if (static_cast<int>(f) == faceA || static_cast<int>(f) == faceB) continue;
+                if (std::find(loops[f].begin(), loops[f].end(), vertex) != loops[f].end())
+                    return true;
+            }
+            return false;
+        };
+
+        std::vector<int> boundary;
+        const int mergedCount = static_cast<int>(merged.size());
+        boundary.reserve(merged.size());
+        for (int k = 0; k < mergedCount; ++k) {
+            const int previous = merged[(k + mergedCount - 1) % mergedCount];
+            const int current = merged[k];
+            const int next = merged[(k + 1) % mergedCount];
+            const Vec3 in = vertices_[current].position - vertices_[previous].position;
+            const Vec3 out = vertices_[next].position - vertices_[current].position;
+            const double scale = glm::length(in) * glm::length(out);
+            const bool straight = scale > kGeometryEpsilon &&
+                                  glm::length(glm::cross(in, out)) / scale <= 1e-9 &&
+                                  glm::dot(in, out) > 0.0;
+            if (straight && !usedByAnotherFace(current)) continue;
+            boundary.push_back(current);
+        }
+        if (boundary.size() < 3) return false;
+
+        loops[faceA] = boundary;
+        loops.erase(loops.begin() + faceB);
+        faceIds.erase(faceIds.begin() + faceB);
+        return rebuildFromLoops(loops, faceIds);
+    }
+
+    // A hard edge (the corner of a box) holds two surfaces at an angle. Erasing
+    // it removes both faces, which is what SketchUp does and what leaves a clean
+    // open shell behind instead of a face without a boundary.
+    const int high = std::max(faceA, faceB);
+    const int low = std::min(faceA, faceB);
+    loops.erase(loops.begin() + high);
+    loops.erase(loops.begin() + low);
+    faceIds.erase(faceIds.begin() + high);
+    faceIds.erase(faceIds.begin() + low);
     return rebuildFromLoops(loops, faceIds);
 }
 
@@ -854,6 +995,15 @@ bool Mesh::applyVertexTargets(const std::vector<int>& vertices, const std::vecto
     before.reserve(vertices.size());
     for (std::size_t i = 0; i < vertices.size(); ++i) before.push_back(vertices_[vertices[i]].position);
 
+    std::vector<Vec3> normalsBefore(static_cast<std::size_t>(faceCount()));
+    for (int f = 0; f < faceCount(); ++f) normalsBefore[f] = faces_[f].normal;
+
+    // Faces that keep at least one vertex in place are dragged along by the
+    // edit; if one of those ends up facing backwards (or collapses to nothing),
+    // the move would turn the surface inside out.
+    std::vector<char> movedFlag(static_cast<std::size_t>(vertexCount()), 0);
+    for (int index : moved) movedFlag[index] = 1;
+
     for (std::size_t i = 0; i < vertices.size(); ++i) vertices_[vertices[i]].position = targets[i];
 
     const auto recomputeNormals = [this] {
@@ -882,6 +1032,29 @@ bool Mesh::applyVertexTargets(const std::vector<int>& vertices, const std::vecto
                 rollback();
                 return false;
             }
+        }
+    }
+
+    // A partly moved face must not flip over. Pushing a box top past the bottom
+    // used to turn the walls inside out while every face stayed planar, so the
+    // planarity guard alone was not enough.
+    for (int f = 0; f < faceCount(); ++f) {
+        const std::vector<int> loop = faceLoop(f);
+        const bool fullyMoved =
+            std::all_of(loop.begin(), loop.end(), [&movedFlag](int index) {
+                return movedFlag[static_cast<std::size_t>(index)] != 0;
+            });
+        if (fullyMoved) continue;
+
+        const double beforeLength = glm::length(normalsBefore[f]);
+        const double afterLength = glm::length(faces_[f].normal);
+        if (beforeLength <= kGeometryEpsilon || afterLength <= kGeometryEpsilon) {
+            rollback();
+            return false;
+        }
+        if (glm::dot(normalsBefore[f] / beforeLength, faces_[f].normal / afterLength) <= 1e-6) {
+            rollback();
+            return false;
         }
     }
 

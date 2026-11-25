@@ -2,7 +2,7 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
-Last updated: 2026-11-25 (session 26: floating tool palette)
+Last updated: 2026-11-25 (session 27: audit, then the fixes it found)
 Current milestone: **M1–M6 — done**, every toolbar tool works, plus push/pull-to-here
 Next milestone: arcs/fillets and hole support; scale handles
 
@@ -27,6 +27,92 @@ verification goes through `tests/render_smoke.cpp` rather than running the app.
 `render_smoke` needs a GL context. In session 18 it could create one, and the full suite passed
 6/6. In sessions where the platform plugin has no GL integration the run is 5/6; that is an
 environment failure, not a geometry or rendering assertion failure.
+
+## Session 27 — audit of the current build, and fixes
+
+Read-through plus throwaway probes against `Document` (scratch programs, not committed). The whole
+suite passes, including under ASan/UBSan in a separate build (`-fsanitize=address,undefined`):
+no memory or UB reports from `kernel_test`, `tools_test`, `io_test`, `units_test`, `camera_test` or
+`render_smoke`. The findings below are behaviour, not crashes.
+
+Verified defects, most serious first:
+
+1. **Unsaved work is discarded silently.** `MainWindow` has no `closeEvent` and no modified flag:
+   File -> New, File -> Open and closing the window replace the document without asking, and the
+   title never shows a modified marker.
+2. **A stitched face can be pushed through its neighbours.** A 1 m box whose top is pushed by
+   `-3.0` ends with bounds `z = [-2, 0]` and 12 walls turned inside out instead of being refused.
+3. **Coplanar faces overlap instead of splitting.** Adding a 1x1 square on top of a 2x2 square
+   gives two faces, seven vertices and no split of the outer face; a reversed-winding duplicate is
+   accepted as a second face on the same four edges.
+4. **The eraser cannot erase mesh edges.** `EraserTool` handles faces, loose edges and guides only,
+   so a line that split a face cannot be removed again; `Mesh::mergeCoplanarFaces` exists but is
+   called only from `kernel_test`, never by `Document`. That is the opposite of the "erase an edge
+   and two coplanar faces heal" promise in the project guide.
+5. **A line along an existing edge is mishandled.** `addEdge` from corner to corner of a square
+   adds a duplicate loose edge on top of the boundary (`looseEdges = 1`, face untouched); a short
+   segment along one edge inserts two collinear vertices (six-corner face) plus the same duplicate.
+6. **A line spanning two coplanar faces becomes a floating loose edge.** It does not cut either
+   face.
+7. **Text labels are write-once.** There is no API and no tool path to delete or edit a label;
+   only undo removes one.
+8. **No Delete key** for the current selection; the Eraser tool is the only way to remove geometry.
+9. **One face can belong to two groups.** `createGroup` never removes a face from its previous
+   group, so `groupFacesForFace` sees only the first and ungrouping one leaves the other.
+10. **Erased faces leave orphan vertices** in the mesh (bounds and Zoom Extents still see them).
+11. **Guides do not snap.** The inference engine has no guide candidate, so a tape measure guide is
+    decorative rather than a drafting aid.
+12. `saveDocumentAs` sets `currentPath_` and the window title before the write succeeds.
+
+Still missing against the guide's v1 scope: flat per-face colours (the renderer has one base colour
+uniform), a leader line from a text label to its anchor, holes (blocks offsetting inner loops and
+cleanly collapsing an extrusion), arcs/fillets, scale handles, nesting for groups.
+
+### Fixed in the same session
+
+Items 1, 2, 3 (partly), 4, 5, 9 and 10 above are done:
+
+- **Unsaved changes.** `MainWindow` keeps `savedRevision_` (the document revision at the last save)
+  and compares it with `Document::revision()`, so "modified" cannot drift out of sync. The title
+  shows `name *`; File -> New, File -> Open and closing the window go through `maybeSave()`, which
+  offers Save / Discard / Cancel. `saveDocument`/`saveDocumentAs` return whether the write worked,
+  and Save As only records the new path once the file is really on disk (item 12).
+- **Erasing edges and healing.** `Mesh::eraseEdge` rebuilds from loops: coplanar neighbours with the
+  same normal splice into one boundary (and the seam vertices are dropped unless another face
+  still uses them); a hard edge such as a box corner removes both faces; a border edge removes the
+  face it holds. `Document::eraseEdge` makes it one undo step, and `EraserTool` now picks mesh
+  edges before faces within 6 px, previewing the edge under the cursor. This is the first caller of
+  the coplanar merge that the kernel always had.
+- **Inside-out pushes.** `Mesh::applyVertexTargets` records every face normal before the move and
+  refuses the edit when a partially moved face ends up facing backwards or collapses. A box top
+  pushed `-3` through the bottom now returns -1 and changes nothing, while a legal `-0.4` still
+  works. Faces that are wholly inside the moved set are exempt, so rotating or moving a whole
+  object still works.
+- **Line along an existing edge.** `Document::addEdge` refuses a segment whose two ends both lie on
+  one mesh edge. Tracing a boundary no longer stores a duplicate loose edge or inserts collinear
+  vertices; a diagonal still cuts.
+- **Groups.** `Document::createGroup` removes the faces from any group that already held them (and
+  drops a group that empties), so a face is never in two groups.
+- **Orphan vertices.** `Mesh::rebuildFromLoops` prunes vertices no face uses, and `Document::bounds`
+  ignores any that remain, so Zoom Extents no longer frames erased geometry.
+
+Not fixed yet: coplanar overlap (drawing a face inside another face still stacks two faces), lines
+that span two coplanar faces, deleting or editing text labels, a Delete key, guide snapping, flat
+colours, leader lines, holes, arcs.
+
+### Verification for the fixes
+
+```
+cmake --build build           -> succeeds without warnings
+ctest --output-on-failure     -> 6/6 passed
+kernel_test  erasing a seam heals two halves into one 4-corner face and drops the seam vertices;
+             erasing a box corner removes both faces; erasing a border edge removes its face; a
+             push through the bottom is refused with the volume unchanged, -0.4 shrinks the box
+tools_test   a line along a boundary (whole or partial) changes nothing and leaves no loose edge;
+             the eraser picks the split line, heals the face in one undo step; regrouping moves a
+             face out of its old group and undo restores it
+ASan/UBSan    kernel, tools, io and units tests are clean
+```
 
 ## Session 26 — floating tool palette
 

@@ -693,8 +693,10 @@ std::string MoveTool::prompt(Unit unit) const
 void EraserTool::activate()
 {
     hoveredFace_ = -1;
-    hoveredEdge_ = -1;
+    hoveredMeshEdge_ = -1;
+    hoveredLooseEdge_ = -1;
     hoveredGuide_ = -1;
+    preview_.clear();
 }
 
 void EraserTool::cancel() { activate(); }
@@ -702,9 +704,27 @@ void EraserTool::cancel() { activate(); }
 void EraserTool::findTarget(const InferQuery& query)
 {
     hoveredFace_ = -1;
-    hoveredEdge_ = -1;
+    hoveredMeshEdge_ = -1;
+    hoveredLooseEdge_ = -1;
     hoveredGuide_ = -1;
+    preview_.clear();
     if (!query.camera || !query.mesh) return;
+
+    // Edges are picked before the faces they bound. Without that, the only way
+    // to remove the line that split a face would be to erase the whole face, so
+    // the two halves could never heal back into one.
+    hoveredMeshEdge_ = pickEdge(*query.mesh, *query.camera, query.screen, 6.0);
+    if (hoveredMeshEdge_ >= 0) {
+        const HalfEdge& edge = query.mesh->halfEdges()[hoveredMeshEdge_];
+        if (edge.next >= 0) {
+            preview_.push_back(query.mesh->vertices()[edge.origin].position);
+            preview_.push_back(
+                query.mesh->vertices()[query.mesh->halfEdges()[edge.next].origin].position);
+        } else {
+            hoveredMeshEdge_ = -1;
+        }
+        if (hoveredMeshEdge_ >= 0) return;
+    }
 
     hoveredFace_ = pickFace(*query.mesh, *query.camera, query.screen);
     if (hoveredFace_ >= 0) return;
@@ -728,10 +748,12 @@ void EraserTool::findTarget(const InferQuery& query)
         const double distance = glm::distance(a + ab * t, query.screen);
         if (distance <= best) {
             best = distance;
-            hoveredEdge_ = static_cast<int>(i);
+            hoveredLooseEdge_ = static_cast<int>(i);
+            preview_ = {segment.a, segment.b};
         }
     }
-    if (hoveredEdge_ >= 0) return;
+    if (hoveredLooseEdge_ >= 0) return;
+    preview_.clear();
 
     // Guide lines are not mesh edges, but they can be erased the same way.
     for (std::size_t i = 0; i < document_.guides().size(); ++i) {
@@ -751,6 +773,7 @@ void EraserTool::findTarget(const InferQuery& query)
         if (distance <= best) {
             best = distance;
             hoveredGuide_ = static_cast<int>(i);
+            preview_ = {guide.a, guide.b};
         }
     }
 }
@@ -761,13 +784,20 @@ bool EraserTool::click(const InferQuery& query)
 {
     findTarget(query);
 
+    if (hoveredMeshEdge_ >= 0) {
+        // Captured before activate() clears the members.
+        const int edge = hoveredMeshEdge_;
+        const bool changed = document_.eraseEdge(edge);
+        activate();
+        return changed;
+    }
     if (hoveredFace_ >= 0) {
         const bool changed = document_.eraseFace(hoveredFace_);
         activate();
         return changed;
     }
-    if (hoveredEdge_ >= 0) {
-        const bool changed = document_.eraseLooseEdge(hoveredEdge_);
+    if (hoveredLooseEdge_ >= 0) {
+        const bool changed = document_.eraseLooseEdge(hoveredLooseEdge_);
         activate();
         return changed;
     }
@@ -781,7 +811,7 @@ bool EraserTool::click(const InferQuery& query)
 
 std::string EraserTool::prompt(Unit) const
 {
-    return "Eraser: click a face or a drawn line to remove it";
+    return "Eraser: click a face, edge, or drawn line to remove it";
 }
 
 // ---------------------------------------------------------------------------

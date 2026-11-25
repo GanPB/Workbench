@@ -173,6 +173,21 @@ int Document::createGroup(const std::vector<int>& faces, const std::string& name
     if (ids.empty()) return -1;
 
     const Snapshot before = snapshot();
+
+    // A face belongs to one group at a time: grouping it again moves it out of
+    // the old group rather than leaving it in two.
+    const auto claimed = [&ids](int id) {
+        return std::find(ids.begin(), ids.end(), id) != ids.end();
+    };
+    for (Group& existing : groups_) {
+        existing.faceIds.erase(
+            std::remove_if(existing.faceIds.begin(), existing.faceIds.end(), claimed),
+            existing.faceIds.end());
+    }
+    groups_.erase(std::remove_if(groups_.begin(), groups_.end(),
+                                 [](const Group& existing) { return existing.faceIds.empty(); }),
+                  groups_.end());
+
     Group group;
     group.id = nextGroupId_++;
     group.name = name.empty() ? "Group " + std::to_string(group.id) : name;
@@ -380,6 +395,18 @@ bool Document::eraseFace(int face)
     return true;
 }
 
+bool Document::eraseEdge(int halfEdge)
+{
+    const Snapshot before = snapshot();
+    const SelectionIds selected = selectionIds();
+    if (!mesh_.eraseEdge(halfEdge)) return false;
+
+    reconcileEntities(selected);
+    record(before);
+    touch();
+    return true;
+}
+
 bool Document::eraseLooseEdge(int index)
 {
     if (index < 0 || index >= static_cast<int>(looseEdges_.size())) return false;
@@ -396,6 +423,20 @@ bool Document::addEdge(const Vec3& a, const Vec3& b)
     const Vec3 start = snap(a);
     const Vec3 end = snap(b);
     if (glm::distance(start, end) <= kWeldTolerance) return false;
+
+    // A segment that runs along an existing edge is already there. Storing it
+    // again would draw the line twice, leave a stray copy in the saved file and
+    // (for a short piece of a boundary) split nothing but insert duplicate
+    // collinear vertices.
+    for (int halfEdge = 0; halfEdge < mesh_.halfEdgeCount(); ++halfEdge) {
+        const HalfEdge& edge = mesh_.halfEdges()[halfEdge];
+        if (edge.next < 0) continue;
+        const Vec3 edgeA = mesh_.vertices()[edge.origin].position;
+        const Vec3 edgeB = mesh_.vertices()[mesh_.halfEdges()[edge.next].origin].position;
+        if (distanceToSegment(edgeA, edgeB, start, nullptr) <= kOnEdgeTolerance &&
+            distanceToSegment(edgeA, edgeB, end, nullptr) <= kOnEdgeTolerance)
+            return false;
+    }
 
     const Snapshot before = snapshot();
     const SelectionIds selected = selectionIds();
@@ -630,6 +671,10 @@ void Document::bounds(Vec3& min, Vec3& max) const
 {
     bool any = false;
     for (const Vertex& vertex : mesh_.vertices()) {
+        // A vertex no face uses any more is left over from an erase; it must not
+        // keep the model's bounds (and Zoom Extents) out where the old geometry
+        // used to be.
+        if (vertex.halfEdge < 0) continue;
         if (!any) {
             min = max = vertex.position;
             any = true;

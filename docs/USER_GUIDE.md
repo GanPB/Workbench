@@ -51,7 +51,7 @@ more columns rather than hiding the ones at the bottom. The following shortcuts 
 | Tool | Shortcut | Use |
 |---|---:|---|
 | Select | Space | Select faces, edges, or vertices; drag a box for faces |
-| Eraser | E | Remove a face or a loose line |
+| Eraser | E | Remove a face, an edge, or a drawn line |
 | Line | L | Draw connected segments; a closed loop becomes a face |
 | Rectangle | R | Draw a ground-plane rectangle |
 | Circle | C | Draw a 24-segment polygonal circle |
@@ -71,7 +71,15 @@ letters typed into the Measurements box do not change tools.
 While a push/pull is in progress, pointing at another face snaps the distance to that face's plane
 ("push/pull to here"). The target face is tinted while it is the snap. Moving back off the face, or
 typing a distance, restores the free cursor measurement. A solid cannot be collapsed onto its own
-opposite wall this way: the degenerate side faces are refused.
+opposite wall this way: the degenerate side faces are refused. The same guard stops a push from
+turning a solid inside out: pushing a box top past its bottom is refused and the box is unchanged.
+
+### Eraser
+
+Click a face to remove it. Hover an edge first: the edge under the cursor is highlighted, and
+clicking it removes the edge. Two coplanar faces that share that edge heal back into one face, so
+the line that split a face can be erased again. A hard edge, such as the corner of a box, takes its
+two faces with it; a border edge takes the single face behind it. Every erase is one undo step.
 
 ## Selection and Move
 
@@ -154,6 +162,9 @@ File -> New starts an empty document, Open and Save use Workbench's own `.wb` te
 As picks a new path. The file stores faces, loose edges, guide lines, text labels and groups; undo
 history is not saved. Opening a malformed file leaves the current document untouched.
 
+The title bar shows the file name and a `*` while the model has unsaved changes. New, Open and
+closing the window ask whether to save, discard, or cancel first.
+
 ## Inference and snap labels
 
 The status bar and the viewport label the active inference:
@@ -224,7 +235,10 @@ readable during close-up work. Typed values and readouts still use whole millime
 
 ## Current limits
 
-- Rectangles, circles, and polygons are currently drawn on the ground plane.
+- Rectangles, circles, and polygons are currently drawn on the ground plane, and drawing one over
+  an existing face stacks a second face instead of splitting the first.
+- A line that crosses the edge between two coplanar faces stays a loose line; only one face at a
+  time can be cut.
 - Loose lines are inferable and can close into faces, but are not yet part of edge/vertex selection.
 - Face box selection does not yet select edges or vertices.
 - Rotate turns about an edge, a face normal, or the vertical axis. Scale is uniform with the

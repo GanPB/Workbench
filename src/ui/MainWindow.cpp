@@ -2,6 +2,7 @@
 
 #include <QAction>
 #include <QActionGroup>
+#include <QCloseEvent>
 #include <QComboBox>
 #include <QDebug>
 #include <QDialog>
@@ -247,6 +248,9 @@ MainWindow::MainWindow(QWidget* parent)
 
     connect(viewport_, &Viewport::viewChanged, this, &MainWindow::refreshStatus);
     connect(viewport_, &Viewport::documentChanged, this, &MainWindow::refreshStatus);
+    connect(viewport_, &Viewport::documentChanged, this, &MainWindow::updateWindowTitle);
+    savedRevision_ = viewport_->document().revision();
+    updateWindowTitle();
     connect(viewport_, &Viewport::toolStatusChanged, this,
             [this](const QString& status) { statusBar()->showMessage(status); });
 
@@ -742,15 +746,20 @@ void MainWindow::showGroups()
 
 void MainWindow::newDocument()
 {
+    if (!maybeSave()) return;
+
     viewport_->document().clear();
     viewport_->document().clearHistory();
     currentPath_.clear();
-    setWindowTitle(tr("Workbench"));
+    savedRevision_ = viewport_->document().revision();
+    updateWindowTitle();
     viewport_->reloadDocument();
 }
 
 void MainWindow::openDocument()
 {
+    if (!maybeSave()) return;
+
     const QString path = QFileDialog::getOpenFileName(
         this, tr("Open Workbench Document"), QString(),
         tr("Workbench documents (*.wb);;All files (*)"));
@@ -765,38 +774,84 @@ void MainWindow::openDocument()
     }
 
     currentPath_ = path;
-    setWindowTitle(tr("%1 — Workbench").arg(QFileInfo(path).fileName()));
+    savedRevision_ = viewport_->document().revision();
+    updateWindowTitle();
     viewport_->reloadDocument();
 }
 
-void MainWindow::saveDocument()
+bool MainWindow::saveDocument()
 {
-    if (currentPath_.isEmpty()) {
-        saveDocumentAs();
-        return;
-    }
+    if (currentPath_.isEmpty()) return saveDocumentAs();
 
     std::string error;
     if (!wb::saveDocumentFile(viewport_->document(), currentPath_.toStdString(), &error)) {
         QMessageBox::warning(this, tr("Workbench"),
                              tr("Could not save the document.\n\n%1")
                                  .arg(QString::fromStdString(error)));
-        return;
+        return false;
     }
+    savedRevision_ = viewport_->document().revision();
+    updateWindowTitle();
     statusBar()->showMessage(tr("Saved %1").arg(QFileInfo(currentPath_).fileName()), 3000);
+    return true;
 }
 
-void MainWindow::saveDocumentAs()
+bool MainWindow::saveDocumentAs()
 {
     QString path = QFileDialog::getSaveFileName(
         this, tr("Save Workbench Document"), currentPath_.isEmpty() ? tr("untitled.wb") : currentPath_,
         tr("Workbench documents (*.wb);;All files (*)"));
-    if (path.isEmpty()) return;
+    if (path.isEmpty()) return false;
     if (!path.endsWith(QLatin1String(".wb"), Qt::CaseInsensitive)) path += QLatin1String(".wb");
 
+    // Only remember the new path once the file is really on disk, so a failed
+    // write does not leave the window claiming a file that is not there.
+    std::string error;
+    if (!wb::saveDocumentFile(viewport_->document(), path.toStdString(), &error)) {
+        QMessageBox::warning(this, tr("Workbench"),
+                             tr("Could not save the document.\n\n%1")
+                                 .arg(QString::fromStdString(error)));
+        return false;
+    }
+
     currentPath_ = path;
-    setWindowTitle(tr("%1 — Workbench").arg(QFileInfo(path).fileName()));
-    saveDocument();
+    savedRevision_ = viewport_->document().revision();
+    updateWindowTitle();
+    statusBar()->showMessage(tr("Saved %1").arg(QFileInfo(path).fileName()), 3000);
+    return true;
+}
+
+bool MainWindow::isModified() const
+{
+    return viewport_ && viewport_->document().revision() != savedRevision_;
+}
+
+bool MainWindow::maybeSave()
+{
+    if (!isModified()) return true;
+
+    const QMessageBox::StandardButton answer = QMessageBox::warning(
+        this, tr("Workbench"), tr("This model has unsaved changes."),
+        QMessageBox::Save | QMessageBox::Discard | QMessageBox::Cancel, QMessageBox::Save);
+    if (answer == QMessageBox::Cancel) return false;
+    if (answer == QMessageBox::Discard) return true;
+    return saveDocument();
+}
+
+void MainWindow::updateWindowTitle()
+{
+    const QString name = currentPath_.isEmpty() ? tr("Untitled")
+                                                : QFileInfo(currentPath_).fileName();
+    const QString mark = isModified() ? QStringLiteral(" *") : QString();
+    setWindowTitle(tr("%1%2 — Workbench").arg(name, mark));
+}
+
+void MainWindow::closeEvent(QCloseEvent* event)
+{
+    if (maybeSave())
+        event->accept();
+    else
+        event->ignore();
 }
 
 void MainWindow::setProjection(bool orthographic)

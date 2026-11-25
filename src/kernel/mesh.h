@@ -82,6 +82,12 @@ public:
     /// shared with neighbours stay, so the surface is left open.
     bool removeFace(int face);
 
+    /// Eraser on an edge. Coplanar neighbours heal into one face; a hard edge
+    /// (the edge of a box, where the two faces meet at an angle) takes both
+    /// faces with it, and a border edge takes the single face that used it.
+    /// Returns false when the mesh could not be rebuilt.
+    bool eraseEdge(int halfEdge);
+
     /// Offset: replaces `face` with an inner face plus a ring of quads between
     /// the old and new boundary, all in the face plane. Positive moves the
     /// boundary outward, negative inward. The inner face keeps the original
@@ -215,6 +221,8 @@ private:
     /// path behind move, rotate and scale.
     bool applyVertexTargets(const std::vector<int>& vertices, const std::vector<Vec3>& targets);
     void rebuildSpatialHash();
+    /// Drops vertices no face uses any more, which an erase leaves behind.
+    void pruneUnusedVertices();
 
     /// Slot 0 holds the half-edge running low -> high, slot 1 high -> low.
     std::array<int, 2>& slotFor(int from, int to);

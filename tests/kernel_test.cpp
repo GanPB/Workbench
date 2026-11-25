@@ -304,6 +304,78 @@ void testPushingAStitchedFace()
     }
 }
 
+void testErasingEdges()
+{
+    // Two coplanar halves sharing a seam are one surface. Erasing the seam has
+    // to heal them into a single face and drop the vertices that only existed
+    // because the seam ended there.
+    wb::Mesh sheet;
+    check(sheet.addFaceWelded({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(1.0, 0.0, 0.0),
+                               wb::Vec3(1.0, 1.0, 0.0), wb::Vec3(0.0, 1.0, 0.0)}) >= 0,
+          "the left half is built");
+    check(sheet.addFaceWelded({wb::Vec3(1.0, 0.0, 0.0), wb::Vec3(2.0, 0.0, 0.0),
+                               wb::Vec3(2.0, 1.0, 0.0), wb::Vec3(1.0, 1.0, 0.0)}) >= 0,
+          "the right half is built");
+    check(sheet.faceCount() == 2, "two coplanar halves make two faces");
+
+    int seam = -1;
+    for (int h = 0; h < sheet.halfEdgeCount(); ++h) {
+        const wb::HalfEdge& edge = sheet.halfEdges()[h];
+        if (edge.origin < 0 || edge.next < 0) continue;
+        const wb::Vec3 a = sheet.vertices()[edge.origin].position;
+        const wb::Vec3 b = sheet.vertices()[sheet.halfEdges()[edge.next].origin].position;
+        if (near(a.x, 1.0) && near(b.x, 1.0)) {
+            seam = h;
+            break;
+        }
+    }
+    check(seam >= 0, "the seam between the halves exists");
+
+    check(sheet.eraseEdge(seam), "the seam can be erased");
+    check(sheet.faceCount() == 1, "the halves heal into one face, got " + topology(sheet));
+    check(sheet.vertexCount() == 4, "the seam vertices are gone, got " +
+                                        std::to_string(sheet.vertexCount()));
+    check(sheet.edgeCount() == 4, "the seam edge is gone, got " +
+                                      std::to_string(sheet.edgeCount()) + " edges");
+    checkValid(sheet, "after healing two halves");
+
+    // A hard edge is the corner of a solid: both faces it holds go with it.
+    wb::Mesh box = wb::makeBox(wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(1.0, 1.0, 1.0));
+    check(box.eraseEdge(0), "a corner edge of a box can be erased");
+    check(box.faceCount() == 4, "the two faces on that edge are gone, got " + topology(box));
+    checkValid(box, "after erasing a box edge");
+
+    // A border edge has one face behind it, and that face goes with the edge.
+    wb::Mesh single;
+    check(single.addFaceWelded({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(1.0, 0.0, 0.0),
+                                wb::Vec3(1.0, 1.0, 0.0), wb::Vec3(0.0, 1.0, 0.0)}) >= 0,
+          "a lone face is built");
+    check(single.eraseEdge(0), "a border edge can be erased");
+    check(single.faceCount() == 0 && single.vertexCount() == 0 && single.edgeCount() == 0,
+          "the face and its vertices are gone");
+}
+
+void testPushingThroughTheFarSide()
+{
+    // Pushing a box top past its bottom would turn the walls inside out while
+    // every face still counts as planar; the move is refused instead.
+    wb::Mesh box = wb::makeBox(wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(1.0, 1.0, 1.0));
+    int top = -1;
+    for (int face = 0; face < box.faceCount(); ++face) {
+        if (box.faceNormal(face).z > 0.99) top = face;
+    }
+    check(top >= 0, "the box has a top face");
+
+    const double unit = volumeOf(wb::triangulate(box));
+    check(box.extrudeFace(top, -1.5) < 0, "pushing the top through the bottom is refused");
+    check(near(volumeOf(wb::triangulate(box)), unit, 1e-9), "the box is unchanged");
+    checkValid(box, "after a refused push through the far side");
+
+    check(box.extrudeFace(top, -0.4) >= 0, "a push that stays inside the solid works");
+    check(near(volumeOf(wb::triangulate(box)), unit * 0.6, 1e-6), "the box got shorter");
+    checkValid(box, "after a legal inward push");
+}
+
 void testMovingFacesFreely()
 {
     // Move is push/pull without the normal: the same vertices travel, the
@@ -378,6 +450,8 @@ int main()
     testDegenerateInput();
     testExtrusion();
     testPushingAStitchedFace();
+    testErasingEdges();
+    testPushingThroughTheFarSide();
     testMovingFacesFreely();
 
     if (g_failures == 0) {
