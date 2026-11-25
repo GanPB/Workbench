@@ -2,9 +2,9 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
-Last updated: 2026-11-25 (session 22: per-axis scaling)
-Current milestone: **M1–M6 — done**, plus Offset, so every tool in the toolbar works
-Next milestone: push/pull to another face, then a group inspector
+Last updated: 2026-11-25 (session 23: push/pull to a face)
+Current milestone: **M1–M6 — done**, every toolbar tool works, plus push/pull-to-here
+Next milestone: a group inspector; then arcs and hole support
 
 ---
 
@@ -27,6 +27,36 @@ verification goes through `tests/render_smoke.cpp` rather than running the app.
 `render_smoke` needs a GL context. In session 18 it could create one, and the full suite passed
 6/6. In sessions where the platform plugin has no GL integration the run is 5/6; that is an
 environment failure, not a geometry or rendering assertion failure.
+
+## Session 23 — push/pull to a face
+
+When a push/pull has an active face, `PushPullTool::hover` now also picks the face under the cursor.
+If it is a different face whose plane is not parallel to the movement, the offset snaps to the
+distance that brings the moving face onto that plane (`measureToFace`); the target face is tinted in
+the viewport and the prompt changes. Moving away from the target or typing a distance restores the
+cursor-driven offset, so typed push/pull is unchanged.
+
+One limitation is structural rather than incidental: pushing a wall all the way onto the opposite
+wall of the same box makes the side faces degenerate, and the planarity guard refuses it. The
+feature is therefore most useful for pushing onto a separate face or a staggered plane, not for
+collapsing a solid to zero thickness; that needs the heal/merge work.
+
+### Verification
+
+```
+cmake --build build           -> succeeds without warnings
+ctest --output-on-failure     -> 6/6 passed
+tools_test  box 2x2x2 plus a reference face at y = -1: selecting the near wall then hovering the
+            reference face reports offset 1; clicking moves that wall to y = -1 with no new faces
+            and a valid mesh; undo restores it
+```
+
+### Limits
+
+- Snapping is to the first face the cursor ray hits; there is no cycling through stacked faces.
+- Parallel target planes are allowed, but collapsing a solid onto the opposite wall is refused by
+  the planarity guard (degenerate side faces).
+- The target is not marked with an inference label, only tinted.
 
 ## Session 22 — per-axis scaling
 
@@ -1211,15 +1241,15 @@ MSAA interaction with 1px lines — both need a machine with a display to confir
 
 In order:
 
-1. Push/pull to another face ("push/pull to here").
-2. Groups in the UI: a list or inspector, rename, and an explicit group-level transform.
-3. Scale handles for non-uniform scaling with the mouse.
-4. Offset for arcs/fillets and for loops with holes, once hole triangulation exists.
-5. Undo stack as command deltas if snapshot size ever becomes a problem.
+1. Groups in the UI: a list or inspector, rename, and an explicit group-level transform.
+2. Scale handles for non-uniform scaling with the mouse.
+3. Arcs/fillets and hole support, which would also let an extrusion collapse a solid cleanly and
+   give Offset a fillet option.
+4. Undo stack as command deltas if snapshot size ever becomes a problem.
 
-Known gaps worth remembering: no parallel/perpendicular inference, no push/pull onto another face
-("push/pull to here"), and erasing one face of a closed body leaves the rest open (correct for the
-model, but SketchUp would also clear the orphan edges' faces).
+Known gaps worth remembering: erasing one face of a closed body leaves the rest open (correct for
+the model, but SketchUp would also clear the orphan edges' faces), and the grid is not
+inch-aligned when the unit is inches.
 
 Acceptance for finishing M4: draw a rectangle, pull it into a box, push one of the *box's* side
 faces in, erase an edge, all with undo.

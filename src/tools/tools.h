@@ -509,17 +509,23 @@ public:
     bool previewDistance(double distance);
 
     double offset() const { return offset_; }
+    /// Face whose plane the push/pull is currently snapping to, or -1.
+    int targetFace() const { return targetFace_; }
     const std::vector<Vec3>& previewLines() const { return preview_; }
     std::string prompt(Unit unit) const;
 
 private:
     void selectFace(const InferQuery& query);
     void measure(const InferQuery& query);
+    /// If the cursor is over another face, returns the distance that brings the
+    /// moving face onto that face's plane.
+    bool measureToFace(const InferQuery& query, double* distance);
     void updatePreview();
 
     Document& document_;
     int hoveredFace_ = -1;
     int activeFace_ = -1;
+    int targetFace_ = -1;
     std::vector<Vec3> boundary_;
     Vec3 origin_{0.0};
     Vec3 normal_{0.0, 0.0, 1.0};

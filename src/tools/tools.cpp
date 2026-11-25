@@ -910,6 +910,7 @@ void PushPullTool::activate()
 {
     hoveredFace_ = -1;
     activeFace_ = -1;
+    targetFace_ = -1;
     boundary_.clear();
     offset_ = 0.0;
     preview_.clear();
@@ -927,8 +928,36 @@ void PushPullTool::hover(const InferQuery& query)
         return;
     }
 
-    measure(query);
+    // Pointing at another face snaps the push/pull onto that face's plane, the
+    // "push/pull to here" behaviour. Typed distances still win when entered.
+    double toFace = 0.0;
+    if (measureToFace(query, &toFace)) {
+        offset_ = toFace;
+    } else {
+        targetFace_ = -1;
+        measure(query);
+    }
     updatePreview();
+}
+
+bool PushPullTool::measureToFace(const InferQuery& query, double* distance)
+{
+    targetFace_ = pickFace(*query.mesh, *query.camera, query.screen);
+    if (targetFace_ < 0 || targetFace_ == activeFace_) return false;
+
+    const Vec3 targetNormal = query.mesh->faceNormal(targetFace_);
+    const double denominator = glm::dot(normal_, targetNormal);
+    if (std::abs(denominator) <= 1e-9) return false;
+
+    const std::vector<int> loop = query.mesh->faceLoop(targetFace_);
+    if (loop.empty()) return false;
+    const Vec3 targetOrigin = query.mesh->vertices()[loop.front()].position;
+
+    const double along = glm::dot(targetOrigin - origin_, targetNormal) / denominator;
+    if (!std::isfinite(along) || std::abs(along) <= kWeldTolerance) return false;
+
+    *distance = along;
+    return true;
 }
 
 void PushPullTool::selectFace(const InferQuery& query)
@@ -1028,7 +1057,8 @@ std::string PushPullTool::prompt(Unit unit) const
     if (activeFace_ < 0) return "Push/Pull: click a face to move it";
 
     return "Push/Pull: " + formatLength(offset_, unit) +
-           " - click to finish, or type a distance";
+           (targetFace_ >= 0 ? " - onto the face under the cursor, or type a distance"
+                             : " - click to finish, or type a distance");
 }
 
 // ---------------------------------------------------------------------------

@@ -65,6 +65,11 @@ Most tools use the same interaction pattern: click points, watch the preview, ty
 if needed, then click or press Enter to commit. Tool shortcuts are scoped to the viewport, so
 letters typed into the Measurements box do not change tools.
 
+While a push/pull is in progress, pointing at another face snaps the distance to that face's plane
+("push/pull to here"). The target face is tinted while it is the snap. Moving back off the face, or
+typing a distance, restores the free cursor measurement. A solid cannot be collapsed onto its own
+opposite wall this way: the degenerate side faces are refused.
+
 ## Selection and Move
 
 - Click a face, edge, or vertex to replace the selection.
@@ -221,7 +226,7 @@ readable during close-up work. Typed values and readouts still use whole millime
 - Offset works on one face at a time and uses straight miters; there are no arcs or fillets.
 - Groups are flat and have no inspector, rename dialog or nesting yet.
 - Grouped geometry is not isolated from its neighbours during push/pull.
-- Push/pull to another face, non-uniform scale, and arcs are not implemented.
+- Arcs, holes, and scale handles are not implemented; per-axis scaling is typed only.
 - There is no SketchUp file compatibility, parametric history, materials, or web stack.
 
 For architecture and design constraints, see [PROJECT_GUIDE.md](PROJECT_GUIDE.md). For the current

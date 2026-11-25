@@ -442,8 +442,10 @@ std::vector<int> Viewport::highlightFaces() const
         add(rotateTool_.hoveredFace());
     else if (tool_ == ToolKind::Scale)
         add(scaleTool_.hoveredFace());
-    else if (tool_ == ToolKind::PushPull)
+    else if (tool_ == ToolKind::PushPull) {
         add(pushPullTool_.highlightFace());
+        add(pushPullTool_.targetFace());
+    }
     else if (tool_ == ToolKind::Offset)
         add(offsetTool_.highlightFace());
     else if (tool_ == ToolKind::Eraser)

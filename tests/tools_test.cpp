@@ -1004,6 +1004,58 @@ void offsetKeepsThePlaneTiled()
     }
 }
 
+/// Push/pull snaps its distance onto the plane of the face under the cursor.
+void pushPullToFace()
+{
+    wb::Document document;
+    Camera camera = testCamera();
+    document.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(2.0, 0.0, 0.0),
+                      wb::Vec3(2.0, 2.0, 0.0), wb::Vec3(0.0, 2.0, 0.0)});
+    check(document.extrudeFace(0, 2.0) >= 0, "the rectangle is pulled into a box");
+
+    // A small reference face one metre outside the y = 0 wall, off to the side so
+    // it does not block the wall when the wall is selected.
+    check(document.addFace({wb::Vec3(2.5, -1.0, 1.0), wb::Vec3(3.0, -1.0, 1.0),
+                            wb::Vec3(3.0, -1.0, 1.5), wb::Vec3(2.5, -1.0, 1.5)}),
+          "a reference face exists at y = -1");
+
+    wb::PushPullTool tool(document);
+    tool.activate();
+    tool.hover(queryAt(camera, document, wb::Vec3(0.5, 0.0, 0.5)));
+    check(tool.hoveredFace() >= 0, "the near wall is picked");
+    check(!tool.click(queryAt(camera, document, wb::Vec3(0.5, 0.0, 0.5))),
+          "the first click selects the wall");
+    check(tool.hasFace(), "a face is active for pushing");
+
+    const wb::InferQuery target = queryAt(camera, document, wb::Vec3(2.75, -1.0, 1.25));
+    tool.hover(target);
+    check(tool.targetFace() >= 0, "the reference face is under the cursor");
+    check(near(tool.offset(), 1.0, 1e-6),
+          "the distance reaches the reference plane, got " + std::to_string(tool.offset()));
+
+    check(tool.click(target), "clicking pushes the wall onto that plane");
+
+    // The box wall (a Y-facing quad centred at x = 1, z = 1) is the one that
+    // moved; the reference face is elsewhere and must be ignored.
+    const auto wallY = [&document]() {
+        for (int face = 0; face < document.mesh().faceCount(); ++face) {
+            if (std::abs(document.mesh().faceNormal(face).y) < 0.99) continue;
+            const wb::Vec3 centre = document.mesh().faceCenter(face);
+            if (near(centre.x, 1.0, 1e-6) && near(centre.z, 1.0, 1e-6)) return centre.y;
+        }
+        return 1e9;
+    };
+
+    check(near(wallY(), -1.0, 1e-6),
+          "the wall moved one metre outward, at y " + std::to_string(wallY()));
+    check(document.mesh().faceCount() == 7, "pushing to a face adds no geometry, got " +
+                                                std::to_string(document.mesh().faceCount()));
+    checkValid(document, "after push/pull to a face");
+
+    check(document.undo(), "push/pull to a face is one undo step");
+    check(near(wallY(), 0.0, 1e-9), "undo puts the wall back");
+}
+
 /// Non-uniform scale works on an axis-aligned face and is refused when world-axis
 /// scaling would bend a tilted face.
 void nonUniformScale()
@@ -1343,6 +1395,7 @@ int main()
     selectionPicksEdgesAndVertices();
     moveTranslatesFaces();
     offsetKeepsThePlaneTiled();
+    pushPullToFace();
     nonUniformScale();
     rotateAndScaleSelection();
     tapeMeasureLeavesAGuide();
