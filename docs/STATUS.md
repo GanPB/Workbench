@@ -2,7 +2,7 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
-Last updated: 2026-11-25 (session 29: guides snap)
+Last updated: 2026-11-25 (session 30: fix for splitting a shared edge)
 Current milestone: **M1–M6 — done**, every toolbar tool works, plus push/pull-to-here
 Next milestone: arcs/fillets and hole support; scale handles
 
@@ -27,6 +27,31 @@ verification goes through `tests/render_smoke.cpp` rather than running the app.
 `render_smoke` needs a GL context. In session 18 it could create one, and the full suite passed
 6/6. In sessions where the platform plugin has no GL integration the run is 5/6; that is an
 environment failure, not a geometry or rendering assertion failure.
+
+## Session 30 — splitting a face along a shared edge (reported bug)
+
+Reported: draw a line between the midpoints of two opposite edges of a box top, then push/pull — the
+top is still a single face.
+
+Cause: `Mesh::insertVertexOnEdge` inserted the placeholder into the **first** loop that used the edge
+and returned there. On a solid every boundary edge is shared, and the side wall sits earlier in face
+order than the cap, so the vertex landed in the wall and not in the top face. `Document::cutFace`
+then called `splitFace` with a vertex that was not in the top loop, `splitFace` refused, and
+`addEdge` fell through to storing a loose edge — a line that draws but splits nothing. A lone ground
+face worked because each of its edges is used by one loop, which is what the existing tests covered.
+
+Fix: insert the placeholder into every loop that uses the edge, so both faces on a solid edge get
+the new corner and the later `splitFace` finds it. Verified on a box: the top goes from 1 face to 2
+(7 faces, 10 vertices, 15 edges, `validate` clean), a second cut across one half gives 8 faces, and
+erasing the seam heals the two halves back to 7.
+
+Regression tests: `kernel_test::testSplittingASharedEdge` checks that both faces on the edge receive
+the vertex, and `tools_test::lineSplitsTheTopOfABox` drives the Line tool over a box top and expects
+two upward faces and no loose edge.
+
+Still open: splitting a line that spans two coplanar faces (each is cut only if both of its endpoints
+are inside it), lines with both endpoints in a face interior (they stay loose), and pushing half of a
+split top (the neighbouring wall would have to split too — not implemented).
 
 ## Session 29 — guides are snap targets
 

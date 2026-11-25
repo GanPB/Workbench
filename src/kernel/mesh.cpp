@@ -424,7 +424,12 @@ int Mesh::insertVertexOnEdge(int from, int to, const Vec3& position)
     if (glm::distance(vertices_[to].position, position) <= kWeldTolerance) return to;
 
     std::vector<std::vector<int>> loops = allLoops();
+    // Every face on the edge gets the new vertex, not just the first one found:
+    // an edge of a solid is shared, and putting the vertex into only one of the
+    // two loops leaves the other face spanning the old edge, so a later
+    // splitFace finds no such corner in it.
     const auto placeholder = [&loops](int a, int b) {
+        bool inserted = false;
         for (std::vector<int>& loop : loops) {
             const std::size_t count = loop.size();
             for (std::size_t i = 0; i < count; ++i) {
@@ -432,11 +437,12 @@ int Mesh::insertVertexOnEdge(int from, int to, const Vec3& position)
                 const int y = loop[(i + 1) % count];
                 if ((x == a && y == b) || (x == b && y == a)) {
                     loop.insert(loop.begin() + static_cast<std::ptrdiff_t>(i) + 1, -1);
-                    return true;
+                    inserted = true;
+                    break;
                 }
             }
         }
-        return false;
+        return inserted;
     };
 
     if (!placeholder(from, to)) return -1;

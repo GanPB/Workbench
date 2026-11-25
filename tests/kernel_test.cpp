@@ -9,6 +9,7 @@
 //   * sticky geometry: a second face sharing an edge stitches onto it;
 //   * the heal step: coplanar neighbours merge, non-coplanar ones do not.
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <string>
@@ -355,6 +356,44 @@ void testErasingEdges()
           "the face and its vertices are gone");
 }
 
+void testSplittingASharedEdge()
+{
+    // An edge of a solid belongs to two faces. Splitting it has to put the new
+    // vertex into both loops, or only one of them can be cut later.
+    wb::Mesh box = wb::makeBox(wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(1.0, 1.0, 1.0));
+
+    int topEdge = -1;
+    for (int h = 0; h < box.halfEdgeCount(); ++h) {
+        const wb::HalfEdge& edge = box.halfEdges()[h];
+        if (edge.twin < 0 || edge.next < 0) continue;
+        const wb::Vec3 a = box.vertices()[edge.origin].position;
+        const wb::Vec3 b = box.vertices()[box.halfEdges()[edge.next].origin].position;
+        if (near(a.z, 1.0) && near(b.z, 1.0)) {
+            topEdge = h;
+            break;
+        }
+    }
+    check(topEdge >= 0, "the box has an edge on its top");
+
+    const wb::HalfEdge edge = box.halfEdges()[topEdge];
+    const int faceA = edge.face;
+    const int faceB = box.halfEdges()[edge.twin].face;
+    check(faceA != faceB, "the edge really is shared by two faces");
+
+    const wb::Vec3 a = box.vertices()[edge.origin].position;
+    const wb::Vec3 b = box.vertices()[box.halfEdges()[edge.next].origin].position;
+    const int inserted = box.splitEdge(topEdge, 0.5 * (a + b));
+    check(inserted >= 0, "splitting the shared edge inserts a vertex");
+
+    const auto contains = [&box, inserted](int face) {
+        const std::vector<int> loop = box.faceLoop(face);
+        return std::find(loop.begin(), loop.end(), inserted) != loop.end();
+    };
+    check(contains(faceA) && contains(faceB), "both faces on the edge get the new corner");
+    check(box.faceCount() == 6, "splitting an edge does not split a face");
+    checkValid(box, "after splitting a shared edge");
+}
+
 void testPushingThroughTheFarSide()
 {
     // Pushing a box top past its bottom would turn the walls inside out while
@@ -451,6 +490,7 @@ int main()
     testExtrusion();
     testPushingAStitchedFace();
     testErasingEdges();
+    testSplittingASharedEdge();
     testPushingThroughTheFarSide();
     testMovingFacesFreely();
 

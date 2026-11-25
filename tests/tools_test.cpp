@@ -1237,6 +1237,37 @@ void tapeMeasureLeavesAGuide()
     check(document.guides().empty(), "the guide is gone");
 }
 
+void lineSplitsTheTopOfABox()
+{
+    // The reported bug: drawing between the midpoints of two opposite edges of a
+    // box top left it as one face, because the shared edge split only reached
+    // the wall that also used it.
+    wb::Document document;
+    Camera camera = testCamera();
+    document.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(2.0, 0.0, 0.0),
+                      wb::Vec3(2.0, 2.0, 0.0), wb::Vec3(0.0, 2.0, 0.0)});
+    const int top = document.extrudeFace(0, 1.0);
+    check(top >= 0 && document.mesh().faceCount() == 6, "the box is built");
+
+    wb::LineTool line(document);
+    line.activate();
+    check(!line.click(queryAt(camera, document, wb::Vec3(1.0, 0.0, 1.0))),
+          "the first click only sets the anchor");
+    check(line.click(queryAt(camera, document, wb::Vec3(1.0, 2.0, 1.0))),
+          "the line between the two edge midpoints cuts the top");
+
+    check(document.mesh().faceCount() == 7, "the top is two faces now, got " +
+                                                std::to_string(document.mesh().faceCount()));
+    check(document.looseEdges().empty(), "the cut is real geometry, not a loose line");
+
+    int halves = 0;
+    for (int face = 0; face < document.mesh().faceCount(); ++face) {
+        if (document.mesh().faceNormal(face).z > 0.99) ++halves;
+    }
+    check(halves == 2, "two upward faces on top, got " + std::to_string(halves));
+    checkValid(document, "after splitting the top of a box");
+}
+
 void lineAlongAnEdgeChangesNothing()
 {
     wb::Document document;
@@ -1543,6 +1574,7 @@ int main()
     textToolPlacesALabel();
     circleSideCountCanBeSet();
     lineAlongAnEdgeChangesNothing();
+    lineSplitsTheTopOfABox();
     eraserErasesMeshEdges();
     eraserRemovesTextLabels();
     guidesSnapPoints();
