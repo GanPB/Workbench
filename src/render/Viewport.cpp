@@ -256,7 +256,11 @@ void Viewport::paintGL()
     glEnable(GL_DEPTH_TEST);
     glDepthMask(GL_TRUE);
     glEnable(GL_BLEND);
-    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    // Preserve the framebuffer alpha. The widget's back buffer is composited
+    // (and read back) as premultiplied RGBA; a translucent grid that lowered
+    // alpha turned the whole ground white once the RGB was unpremultiplied.
+    glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE,
+                        GL_ONE_MINUS_SRC_ALPHA);
     glLineWidth(1.0f);
 
     grid_.draw(this, camera_.viewProjection(), camera_.target(), camera_.viewHeight());
@@ -428,7 +432,11 @@ void Viewport::zoomExtents()
         wb::Vec3 min;
         wb::Vec3 max;
         document_.bounds(min, max);
-        camera_.frame(0.5 * (min + max), std::max(0.5 * glm::length(max - min), 1e-3));
+        // focus(), not frame(): frame() has a half-metre minimum radius, which
+        // leaves a millimetre-scale sketch as a speck in a metre-wide view.
+        // Focus keeps the same framing and margins without that floor, so Zoom
+        // Extents actually fills the window for small models.
+        camera_.focus(0.5 * (min + max), std::max(0.5 * glm::length(max - min), 1e-3));
     }
     refreshHoverAtCursor();
     emit viewChanged();
@@ -1069,10 +1077,14 @@ bool Viewport::previewMeasurement(const QString& text)
         return true;
     }
 
+    // Push/pull and offset accept a negative value (push in / offset inward);
+    // the preview has to parse them the same way the commit path does, or
+    // typing "-5" shows no preview at all.
+    const bool signedInput = tool_ == ToolKind::PushPull || tool_ == ToolKind::Offset;
     std::vector<double> values;
     for (const std::string& part : wb::splitMeasurement(text.toStdString())) {
         double value = 0.0;
-        if (!wb::parseLength(part, unit_, tool_ == ToolKind::PushPull, &value)) return false;
+        if (!wb::parseLength(part, unit_, signedInput, &value)) return false;
         values.push_back(value);
     }
     if (values.empty()) return false;
@@ -1619,17 +1631,14 @@ void Viewport::contextMenuEvent(QContextMenuEvent* event)
             const QString text = QInputDialog::getText(this, tr("Edit Label"), tr("Label:"),
                                                        QLineEdit::Normal, previous, &accepted);
             if (!accepted || text.trimmed().isEmpty()) return;
-            if (document_.setText(labelHit, text.trimmed().toStdString())) {
-                updateOverlay();
-                update();
-            }
+            // Rebuild rather than only repainting the overlay: the document
+            // revision changed, and the shell needs documentChanged to refresh
+            // the title and the undo action.
+            if (document_.setText(labelHit, text.trimmed().toStdString())) rebuildModel();
         });
         QAction* deleteLabel = menu.addAction(tr("Delete Label"));
         connect(deleteLabel, &QAction::triggered, this, [this, labelHit] {
-            if (document_.eraseText(labelHit)) {
-                updateOverlay();
-                update();
-            }
+            if (document_.eraseText(labelHit)) rebuildModel();
         });
         menu.addSeparator();
     }
@@ -1730,6 +1739,20 @@ void Viewport::mouseDoubleClickEvent(QMouseEvent* event)
     // tools use it as a shortcut for "frame this face".
     if (event->button() == Qt::LeftButton &&
         (tool_ == ToolKind::None || tool_ == ToolKind::Select)) {
+        // A label sits on top of the face it annotates, so edit it first.
+        const int labelHit = textLabelAt(event->position());
+        if (labelHit >= 0) {
+            bool accepted = false;
+            const QString previous = QString::fromStdString(document_.texts()[labelHit].text);
+            const QString text = QInputDialog::getText(this, tr("Edit Label"), tr("Label:"),
+                                                       QLineEdit::Normal, previous, &accepted);
+            if (accepted && !text.trimmed().isEmpty() &&
+                document_.setText(labelHit, text.trimmed().toStdString()))
+                rebuildModel();
+            event->accept();
+            return;
+        }
+
         const wb::InferQuery query = inferQueryAt(event->position());
         const int face = wb::pickFace(document_.mesh(), camera_, query.screen);
         if (face >= 0) {

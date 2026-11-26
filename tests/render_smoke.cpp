@@ -111,7 +111,8 @@ void renderFrame(QOpenGLFunctions_3_3_Core& gl, Grid& grid, const Camera& camera
     gl.glEnable(GL_DEPTH_TEST);
     gl.glDepthFunc(GL_LEQUAL);
     gl.glEnable(GL_BLEND);
-    gl.glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    gl.glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE,
+                           GL_ONE_MINUS_SRC_ALPHA);
     gl.glLineWidth(1.0f);
 
     grid.draw(&gl, camera.viewProjection(), camera.target(), camera.viewHeight());
@@ -120,6 +121,21 @@ void renderFrame(QOpenGLFunctions_3_3_Core& gl, Grid& grid, const Camera& camera
         mesh->drawOverlay(&gl, camera.viewProjection());
     }
     gl.glFinish();
+}
+
+/// The widget's back buffer is composited and read back as premultiplied RGBA.
+/// A translucent pass that also blends the destination alpha makes the grid
+/// look white when the buffer is unpremultiplied, so every normal-view frame
+/// must leave alpha at 1 everywhere.
+bool framebufferIsOpaque(const QImage& raw)
+{
+    for (int y = 0; y < raw.height(); ++y) {
+        const auto* line = reinterpret_cast<const QRgb*>(raw.constScanLine(y));
+        for (int x = 0; x < raw.width(); ++x) {
+            if (qAlpha(line[x]) != 255) return false;
+        }
+    }
+    return true;
 }
 
 /// Pixels that differ from the clear colour, i.e. everything actually drawn.
@@ -203,8 +219,14 @@ int main(int argc, char** argv)
     camera.setViewport(kWidth, kHeight);
     renderFrame(gl, grid, camera);
 
-    const QImage defaultFrame = fbo.toImage().convertToFormat(QImage::Format_RGB32);
+    bool ok = true;
+    const QImage defaultRaw = fbo.toImage();
+    const QImage defaultFrame = defaultRaw.convertToFormat(QImage::Format_RGB32);
     defaultFrame.save(QStringLiteral("render_smoke.png"));
+    if (!framebufferIsOpaque(defaultRaw)) {
+        std::printf("render_smoke: the grid lowered the framebuffer alpha\n");
+        ok = false;
+    }
 
     const glm::mat4 viewProjection = camera.viewProjection();
     struct Probe {
@@ -220,7 +242,6 @@ int main(int argc, char** argv)
         {Axis::Z, {0.0, 0.0, 0.3}, "Z axis at (0,0,300) mm"},
     };
 
-    bool ok = true;
     for (const Probe& probe : probes) {
         int px = 0;
         int py = 0;
@@ -329,11 +350,17 @@ int main(int argc, char** argv)
         const double cells = closeCamera.viewHeight() / Grid::spacingFor(closeCamera.viewHeight());
         renderFrame(gl, grid, closeCamera);
 
-        const QImage frame = fbo.toImage().convertToFormat(QImage::Format_RGB32);
+        const QImage raw = fbo.toImage();
+        const QImage frame = raw.convertToFormat(QImage::Format_RGB32);
         frame.save(QString::fromLatin1("render_zoom_close.png"));
 
         const long drawn = drawnPixels(frame);
-        const bool enough = drawn >= 20000 && cells >= 10.0 && cells <= 60.0;
+        const bool opaque = framebufferIsOpaque(raw);
+        if (!opaque) {
+            std::printf("render_smoke: close-up grid lowered the framebuffer alpha\n");
+            ok = false;
+        }
+        const bool enough = drawn >= 20000 && cells >= 10.0 && cells <= 60.0 && opaque;
         std::printf("render_smoke: close to a face                view %.4g m, %.1f cells, %ld px: %s\n",
                     closeCamera.viewHeight(), cells, drawn, enough ? "ok" : "BLANK");
         ok = ok && enough;
@@ -353,8 +380,13 @@ int main(int argc, char** argv)
     boxCamera.frame(0.5 * (boxMin + boxMax), 0.5 * glm::length(boxMax - boxMin));
 
     renderFrame(gl, grid, boxCamera, &meshRenderer);
-    const QImage boxFrame = fbo.toImage().convertToFormat(QImage::Format_RGB32);
+    const QImage boxRaw = fbo.toImage();
+    const QImage boxFrame = boxRaw.convertToFormat(QImage::Format_RGB32);
     boxFrame.save(QStringLiteral("render_box.png"));
+    if (!framebufferIsOpaque(boxRaw)) {
+        std::printf("render_smoke: the solid mesh pass lowered the framebuffer alpha\n");
+        ok = false;
+    }
 
     const glm::mat4 boxViewProjection = boxCamera.viewProjection();
     int faceX = 0;
@@ -415,8 +447,13 @@ int main(int argc, char** argv)
 
         meshRenderer.setXray(true);
         renderFrame(gl, grid, boxCamera, &meshRenderer);
-        const QImage xrayFrame = fbo.toImage().convertToFormat(QImage::Format_RGB32);
+        const QImage xrayRaw = fbo.toImage();
+        const QImage xrayFrame = xrayRaw.convertToFormat(QImage::Format_RGB32);
         xrayFrame.save(QStringLiteral("render_box_xray.png"));
+        if (!framebufferIsOpaque(xrayRaw)) {
+            std::printf("render_smoke: the x-ray mesh pass lowered the framebuffer alpha\n");
+            ok = false;
+        }
 
         const int xrayFaceLum = luminance(xrayFrame.pixel(faceX, faceY));
         const int xrayHiddenLum =

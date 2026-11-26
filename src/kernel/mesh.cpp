@@ -274,6 +274,11 @@ int Mesh::addFace(const std::vector<int>& loop)
 
 int Mesh::addFaceWelded(const std::vector<Vec3>& polygon)
 {
+    // Welding may append vertices before the face is validated. A refused face
+    // must not leave those behind: they would inflate the vertex count, keep a
+    // stale spatial-hash entry, and make an unchanged document look dirty.
+    const std::size_t vertexMark = vertices_.size();
+
     std::vector<int> loop;
     loop.reserve(polygon.size());
     for (const Vec3& point : polygon) loop.push_back(addVertexWelded(point));
@@ -284,9 +289,13 @@ int Mesh::addFaceWelded(const std::vector<Vec3>& polygon)
         if (cleaned.empty() || cleaned.back() != index) cleaned.push_back(index);
     }
     while (cleaned.size() > 1 && cleaned.front() == cleaned.back()) cleaned.pop_back();
-    if (cleaned.size() < 3) return -1;
 
-    return addFace(cleaned);
+    const int face = cleaned.size() < 3 ? -1 : addFace(cleaned);
+    if (face < 0 && vertices_.size() != vertexMark) {
+        vertices_.resize(vertexMark);
+        rebuildSpatialHash();
+    }
+    return face;
 }
 
 std::vector<int> Mesh::faceLoop(int face) const
@@ -1656,7 +1665,16 @@ bool Mesh::applyVertexTargets(const std::vector<int>& vertices, const std::vecto
 
     std::vector<Vec3> before;
     before.reserve(vertices.size());
-    for (std::size_t i = 0; i < vertices.size(); ++i) before.push_back(vertices_[vertices[i]].position);
+    bool anyMoved = false;
+    for (std::size_t i = 0; i < vertices.size(); ++i) {
+        before.push_back(vertices_[vertices[i]].position);
+        if (glm::distance(before.back(), targets[i]) > kGeometryEpsilon) anyMoved = true;
+    }
+    // An operation that does not move anything is not an edit. Refusing it here
+    // keeps an identity scale (or a zero-effect rotation) from recording an
+    // undo step and bumping the revision, which would mark a saved document as
+    // modified for nothing.
+    if (!anyMoved) return false;
 
     std::vector<Vec3> normalsBefore(static_cast<std::size_t>(faceCount()));
     for (int f = 0; f < faceCount(); ++f) normalsBefore[f] = faces_[f].normal;

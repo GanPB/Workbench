@@ -30,9 +30,11 @@ QString coordinate(const wb::Vec3& point, wb::Unit unit)
 
 QString area(double squareMetres, wb::Unit unit)
 {
-    // formatNumber operates on a length. Dividing by one unit first makes its
-    // conversion produce the correct squared-unit value.
-    const double inProjectUnits = squareMetres / wb::unitInMeters(unit);
+    // Square units: one square metre is 1 / unitInMeters^2 of the project's
+    // squared unit, not 1 / unitInMeters. Dividing by the length scale made a
+    // square metre read as 1000 mm² instead of 1,000,000 mm².
+    const double scale = wb::unitInMeters(unit);
+    const double inProjectUnits = squareMetres / (scale * scale);
     return QString::fromStdString(wb::formatNumber(inProjectUnits, unit)) +
            QStringLiteral(" ") + QString::fromLatin1(wb::unitSuffix(unit)) +
            QStringLiteral("²");
@@ -43,14 +45,30 @@ double faceArea(const wb::Mesh& mesh, int face)
     const std::vector<int> loop = mesh.faceLoop(face);
     if (loop.size() < 3) return 0.0;
 
-    const wb::Vec3 origin = mesh.vertices()[loop.front()].position;
-    double area = 0.0;
-    for (std::size_t i = 1; i + 1 < loop.size(); ++i) {
-        const wb::Vec3 first = mesh.vertices()[loop[i]].position - origin;
-        const wb::Vec3 second = mesh.vertices()[loop[i + 1]].position - origin;
-        area += 0.5 * glm::length(glm::cross(first, second));
+    // Project onto the dominant plane and take one signed shoelace area. A fan
+    // of absolute triangle areas is only correct for convex faces: the ring
+    // faces left by an inner-loop split, and any inward offset of a concave
+    // boundary, are concave and would be over-counted.
+    const wb::Vec3 normal = glm::abs(mesh.faceNormal(face));
+    int axis = 2;
+    if (normal.x >= normal.y && normal.x >= normal.z)
+        axis = 0;
+    else if (normal.y >= normal.z)
+        axis = 1;
+
+    const auto project = [axis](const wb::Vec3& point) {
+        if (axis == 0) return glm::dvec2(point.y, point.z);
+        if (axis == 1) return glm::dvec2(point.z, point.x);
+        return glm::dvec2(point.x, point.y);
+    };
+
+    double twiceArea = 0.0;
+    for (std::size_t i = 0; i < loop.size(); ++i) {
+        const glm::dvec2 a = project(mesh.vertices()[loop[i]].position);
+        const glm::dvec2 b = project(mesh.vertices()[loop[(i + 1) % loop.size()]].position);
+        twiceArea += a.x * b.y - b.x * a.y;
     }
-    return area;
+    return 0.5 * std::abs(twiceArea);
 }
 
 double facePerimeter(const wb::Mesh& mesh, int face)

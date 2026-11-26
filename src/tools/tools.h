@@ -627,6 +627,9 @@ private:
     bool createNew_ = false;
     bool hasScreen_ = false;
     glm::dvec2 lastScreen_{0.0};
+    /// Cursor position at the click that selected the face. Measurement is a
+    /// drag from here, not from the (possibly off-screen) face centre.
+    glm::dvec2 anchorScreen_{0.0};
     std::vector<Vec3> preview_;
 };
 

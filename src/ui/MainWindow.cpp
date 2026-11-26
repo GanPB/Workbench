@@ -415,22 +415,35 @@ void MainWindow::createMenus()
         const std::vector<int>& faces = document.selection().faces;
         if (faces.empty()) return;
 
-        // Ungroup the group that contains any selected face.
-        std::vector<int> ids;
+        // Remove every group or component that contains a selected face.
+        std::vector<int> groupIds;
+        std::vector<int> componentIds;
         for (int face : faces) {
             const int id = document.mesh().faceId(face);
             for (const wb::Group& group : document.groups()) {
                 if (std::find(group.faceIds.begin(), group.faceIds.end(), id) ==
                     group.faceIds.end())
                     continue;
-                if (std::find(ids.begin(), ids.end(), group.id) == ids.end())
-                    ids.push_back(group.id);
+                if (std::find(groupIds.begin(), groupIds.end(), group.id) == groupIds.end())
+                    groupIds.push_back(group.id);
+            }
+            for (const wb::Component& component : document.components()) {
+                if (std::find(component.faceIds.begin(), component.faceIds.end(), id) ==
+                    component.faceIds.end())
+                    continue;
+                if (std::find(componentIds.begin(), componentIds.end(), component.id) ==
+                    componentIds.end())
+                    componentIds.push_back(component.id);
             }
         }
-        for (int id : ids) document.removeGroup(id);
+        for (int id : groupIds) document.removeGroup(id);
+        for (int id : componentIds) document.removeComponent(id);
         viewport_->refreshView();
-        statusBar()->showMessage(ids.empty() ? tr("Nothing to ungroup.")
-                                             : tr("Ungrouped."),
+        updateWindowTitle();
+        refreshProperties();
+        statusBar()->showMessage(groupIds.empty() && componentIds.empty()
+                                     ? tr("Nothing to ungroup.")
+                                     : tr("Ungrouped."),
                                  3000);
     });
     viewport_->addAction(ungroupAct);

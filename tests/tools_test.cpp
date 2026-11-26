@@ -459,6 +459,69 @@ void pushPullExtrudesFace()
     check(document.revision() == revision, "nothing was modified");
 }
 
+void pushPullWorksAtCloseZoom()
+{
+    wb::Document document;
+    document.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(1.0, 0.0, 0.0),
+                      wb::Vec3(1.0, 1.0, 0.0), wb::Vec3(0.0, 1.0, 0.0)});
+
+    // The viewport can sit a few millimetres from a face. Measuring the pull
+    // with a full-unit normal used to project its far end behind the eye, so
+    // the offset silently stayed at zero and the face never moved.
+    Camera camera = testCamera();
+    camera.setTarget(wb::Vec3(0.5, 0.5, 0.0));
+    camera.setDistance(0.008);
+
+    wb::PushPullTool tool(document);
+    tool.activate();
+
+    wb::InferQuery query = queryAt(camera, document, wb::Vec3(0.5, 0.5, 0.0));
+    tool.hover(query);
+    check(tool.hoveredFace() == 0, "a face is picked from a close-up camera");
+    check(!tool.click(query), "the close-up click only selects the face");
+    check(tool.hasFace(), "the face is armed for pulling");
+
+    query.screen.y -= 20.0;
+    tool.hover(query);
+    const double offset = tool.offset();
+    check(std::isfinite(offset) && offset > 1e-5,
+          "moving the cursor at close zoom produces a real pull distance, got " +
+              std::to_string(offset));
+
+    check(tool.applyDistance(offset), "the close-up pull commits");
+    wb::Vec3 minimum;
+    wb::Vec3 maximum;
+    document.bounds(minimum, maximum);
+    check(maximum.z > 1e-5, "the close-up pull raises the face, highest z " +
+                                std::to_string(maximum.z));
+    checkValid(document, "after a close-up push/pull");
+
+    // Selecting near a corner must not jump the pull by the distance to the
+    // face centroid. The measurement starts where the click landed.
+    wb::Document cornerDocument;
+    cornerDocument.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(1.0, 0.0, 0.0),
+                            wb::Vec3(1.0, 1.0, 0.0), wb::Vec3(0.0, 1.0, 0.0)});
+    Camera cornerCamera = testCamera();
+    cornerCamera.setTarget(wb::Vec3(0.0, 0.0, 0.0));
+    cornerCamera.setDistance(0.008);
+
+    wb::PushPullTool cornerTool(cornerDocument);
+    cornerTool.activate();
+    wb::InferQuery cornerQuery =
+        queryAt(cornerCamera, cornerDocument, wb::Vec3(0.0005, 0.0005, 0.0));
+    cornerTool.hover(cornerQuery);
+    check(cornerTool.hoveredFace() == 0, "a corner click picks the face");
+    check(!cornerTool.click(cornerQuery), "the corner click only selects");
+    check(near(cornerTool.offset(), 0.0), "selecting a face starts with no pull");
+
+    cornerQuery.screen.y -= 20.0;
+    cornerTool.hover(cornerQuery);
+    const double cornerOffset = cornerTool.offset();
+    check(std::isfinite(cornerOffset) && std::abs(cornerOffset) < 1e-3,
+          "a corner drag tracks locally instead of jumping by the face radius, got " +
+              std::to_string(cornerOffset));
+}
+
 void eraserRemovesGeometry()
 {
     wb::Document document;
@@ -1785,6 +1848,25 @@ void filletToolRoundsAnEdge()
     checkValid(document, "redone mesh validates");
 }
 
+/// A transform with no effect must not be recorded as an undo step or bump the
+/// revision, or a saved document would show as modified after a no-op scale.
+void identityTransformRecordsNothing()
+{
+    wb::Document document;
+    document.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(2.0, 0.0, 0.0),
+                      wb::Vec3(2.0, 2.0, 0.0), wb::Vec3(0.0, 2.0, 0.0)});
+
+    const std::uint64_t revision = document.revision();
+    check(!document.scaleVertices({0, 1, 2, 3}, wb::Vec3(0.0), 1.0),
+          "an identity scale is refused by the document");
+    check(document.revision() == revision, "a refused identity scale records no revision");
+    check(!document.scaleVertices({0, 1, 2, 3}, wb::Vec3(0.0), wb::Vec3(1.0, 1.0, 1.0)),
+          "an identity per-axis scale is refused by the document");
+    check(document.revision() == revision,
+          "a refused identity per-axis scale records no revision");
+    checkValid(document, "after identity scales");
+}
+
 }  // namespace
 
 int main()
@@ -1797,6 +1879,7 @@ int main()
     lineSplitsFace();
     triangleClosesIntoFace();
     pushPullExtrudesFace();
+    pushPullWorksAtCloseZoom();
     circleAndPolygon();
     eraserRemovesGeometry();
     undoAndRedo();
@@ -1826,6 +1909,7 @@ int main()
     coplanarOverlapAndSpanningLine();
     arcAndEditableLabels();
     filletToolRoundsAnEdge();
+    identityTransformRecordsNothing();
 
     if (g_failures == 0) {
         std::printf("tools_test: all checks passed\n");

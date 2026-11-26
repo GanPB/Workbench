@@ -749,6 +749,48 @@ void testFilletingEdges()
     check(sheet.filletEdge(0, 0.1, 4) == -1, "border edge without twin is refused");
 }
 
+/// A transform that moves nothing is not an edit, and a face that is refused
+/// must not leave the vertices it welded on the way in.
+void testNoOpEditsAndRefusedFaces()
+{
+    {
+        wb::Mesh face;
+        face.addFaceWelded({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(2.0, 0.0, 0.0),
+                            wb::Vec3(2.0, 2.0, 0.0), wb::Vec3(0.0, 2.0, 0.0)});
+
+        check(!face.scaleVertices({0, 1, 2, 3}, wb::Vec3(0.0), 1.0),
+              "an identity scale is refused");
+        check(!face.scaleVertices({0, 1, 2, 3}, wb::Vec3(0.0), wb::Vec3(1.0, 1.0, 1.0)),
+              "an identity per-axis scale is refused");
+        check(near(face.vertices()[1].position.x, 2.0, 1e-12),
+              "a refused identity scale leaves the geometry alone");
+        checkValid(face, "after refused identity scales");
+    }
+
+    {
+        // Two triangles share edge (0,0)-(1,0) in opposite directions. A third
+        // face using that edge in the same direction as the first is
+        // non-manifold, so it is refused after the new vertex has been welded.
+        wb::Mesh mesh;
+        check(mesh.addFaceWelded({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(1.0, 0.0, 0.0),
+                                  wb::Vec3(0.0, 1.0, 0.0)}) >= 0,
+              "first triangle is added");
+        check(mesh.addFaceWelded({wb::Vec3(1.0, 0.0, 0.0), wb::Vec3(0.0, 0.0, 0.0),
+                                  wb::Vec3(0.0, -1.0, 0.0)}) >= 0,
+              "second triangle is added");
+
+        const int faces = mesh.faceCount();
+        const int vertices = mesh.vertexCount();
+        check(mesh.addFaceWelded({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(1.0, 0.0, 0.0),
+                                  wb::Vec3(0.5, -2.0, 0.0)}) < 0,
+              "a non-manifold third face is refused");
+        check(mesh.faceCount() == faces, "a refused face adds no face");
+        check(mesh.vertexCount() == vertices,
+              "a refused face leaves no stray vertices behind");
+        checkValid(mesh, "after a refused non-manifold face");
+    }
+}
+
 }  // namespace
 
 int main()
@@ -770,6 +812,7 @@ int main()
     testMovingFacesFreely();
     testSplittingAFaceWithAnInnerLoop();
     testFilletingEdges();
+    testNoOpEditsAndRefusedFaces();
 
     if (g_failures == 0) {
         std::printf("kernel_test: PASS\n");

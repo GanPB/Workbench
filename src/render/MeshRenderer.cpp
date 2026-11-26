@@ -302,7 +302,11 @@ void MeshRenderer::draw(QOpenGLFunctions_3_3_Core* gl, const glm::mat4& viewProj
     gl->glEnable(GL_DEPTH_TEST);
     gl->glDisable(GL_POLYGON_OFFSET_FILL);
     gl->glEnable(GL_BLEND);
-    gl->glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    // Keep destination alpha at 1 for the next pass. Any later translucent
+    // grid or overlay would otherwise make the widget's premultiplied back
+    // buffer read back as white.
+    gl->glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE,
+                            GL_ONE_MINUS_SRC_ALPHA);
 }
 
 void MeshRenderer::setOverlay(QOpenGLFunctions_3_3_Core* gl, const std::vector<float>& interleaved)
@@ -334,7 +338,8 @@ void MeshRenderer::drawOverlay(QOpenGLFunctions_3_3_Core* gl,
     gl->glDisable(GL_DEPTH_TEST);
     gl->glDepthMask(GL_FALSE);
     gl->glEnable(GL_BLEND);
-    gl->glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    gl->glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE,
+                            GL_ONE_MINUS_SRC_ALPHA);
 
     overlayProgram_.bind();
     gl->glUniformMatrix4fv(overlayProgram_.uniformLocation("uViewProj"), 1, GL_FALSE,

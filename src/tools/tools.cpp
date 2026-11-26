@@ -1115,6 +1115,7 @@ void PushPullTool::activate()
     createNew_ = false;
     hasScreen_ = false;
     lastScreen_ = {0.0, 0.0};
+    anchorScreen_ = {0.0, 0.0};
     preview_.clear();
 }
 
@@ -1185,8 +1186,21 @@ void PushPullTool::selectFace(const InferQuery& query)
         sum += position;
     }
     if (!boundary_.empty()) origin_ = sum / static_cast<double>(boundary_.size());
+
+    // Measure from the point that was actually clicked, not the centroid. A
+    // click near a corner is metres away from the centroid on a large face,
+    // which used to make the first mouse move jump the extrusion that far. It
+    // also keeps the pixels-per-metre scale local, which matters at close zoom.
+    const Ray ray = query.camera->rayThrough(query.screen);
+    const double denominator = glm::dot(ray.dir, normal_);
+    if (std::abs(denominator) > kGeometryEpsilon) {
+        const double t = glm::dot(origin_ - ray.origin, normal_) / denominator;
+        if (t > 0.0) origin_ = ray.origin + ray.dir * t;
+    }
+
     offset_ = 0.0;
     lastScreen_ = query.screen;
+    anchorScreen_ = query.screen;
     hasScreen_ = true;
     updatePreview();
 }
@@ -1196,17 +1210,24 @@ void PushPullTool::measure(const InferQuery& query)
     // The normal's screen length is the scale: projecting the cursor offset onto
     // it gives a distance that tracks the mouse in both projections, and stays
     // stable when the view is looking straight down the normal.
+    //
+    // Probe only a few pixels' worth of the normal, not a full world unit. At
+    // the close-up floor a one-unit normal ends behind the camera, project()
+    // fails, and push/pull silently stays at zero. A view-sized probe keeps
+    // both endpoints in front of the eye and makes the pixels-per-metre scale
+    // meaningful at every zoom level.
+    const double probe = std::max(query.camera->worldPerPixelAt(origin_) * 16.0, 1e-7);
     glm::dvec2 centre;
     glm::dvec2 lifted;
     if (!query.camera->project(origin_, centre) ||
-        !query.camera->project(origin_ + normal_, lifted)) {
+        !query.camera->project(origin_ + normal_ * probe, lifted)) {
         return;
     }
 
     const glm::dvec2 axis = lifted - centre;
     const double lengthSquared = glm::dot(axis, axis);
     if (lengthSquared < 1e-12) return;
-    offset_ = glm::dot(query.screen - centre, axis) / lengthSquared;
+    offset_ = glm::dot(query.screen - anchorScreen_, axis) / lengthSquared * probe;
 }
 
 void PushPullTool::updatePreview()
@@ -1352,17 +1373,20 @@ void OffsetTool::hover(const InferQuery& query)
 
 void OffsetTool::measure(const InferQuery& query)
 {
+    // Same view-sized probe as push/pull: a full unit vector can point behind
+    // the eye at close zoom and make the measured distance stay zero.
+    const double probe = std::max(query.camera->worldPerPixelAt(origin_) * 16.0, 1e-7);
     glm::dvec2 centre;
     glm::dvec2 outward;
     if (!query.camera->project(origin_, centre) ||
-        !query.camera->project(origin_ + outward_, outward)) {
+        !query.camera->project(origin_ + outward_ * probe, outward)) {
         return;
     }
 
     const glm::dvec2 axis = outward - centre;
     const double lengthSquared = glm::dot(axis, axis);
     if (lengthSquared < 1e-12) return;
-    distance_ = glm::dot(query.screen - centre, axis) / lengthSquared;
+    distance_ = glm::dot(query.screen - centre, axis) / lengthSquared * probe;
 }
 
 void OffsetTool::updatePreview()
@@ -1483,17 +1507,19 @@ void FilletTool::measure(const InferQuery& query)
     if (activeEdge_ < 0 || !query.camera) return;
 
     const Vec3 mid = (edgeStart_ + edgeEnd_) * 0.5;
+    // View-sized probe, for the same reason as push/pull and offset.
+    const double probe = std::max(query.camera->worldPerPixelAt(mid) * 16.0, 1e-7);
     glm::dvec2 centre;
     glm::dvec2 lifted;
     if (!query.camera->project(mid, centre) ||
-        !query.camera->project(mid + TA_, lifted)) {
+        !query.camera->project(mid + TA_ * probe, lifted)) {
         return;
     }
 
     const glm::dvec2 axis = lifted - centre;
     const double lengthSquared = glm::dot(axis, axis);
     if (lengthSquared < 1e-12) return;
-    radius_ = std::max(0.0, glm::dot(query.screen - centre, axis) / lengthSquared);
+    radius_ = std::max(0.0, glm::dot(query.screen - centre, axis) / lengthSquared * probe);
 }
 
 void FilletTool::updatePreview()

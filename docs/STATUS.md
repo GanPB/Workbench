@@ -2,9 +2,116 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
-Last updated: 2026-11-25 (session 43: edge fillet operation and fillet tool)
+Last updated: 2026-11-26 (session 45: white background and close-up push/pull)
 Current milestone: **M1–M6 — done**, edge fillets implemented
 Next milestone: true multi-loop holes
+
+## Session 45 — white background, vanishing grid, and close-up push/pull
+
+**Reported:** zooming toward a corner or endpoint made the background and ground turn white and the
+grid disappear; zooming out had the same effect. Push/pull at that zoom then appeared to break the
+viewport completely. Reproduced headlessly by rendering grid-like frames at the camera's zoom floor
+(8 mm) and ceiling (50 km) and counting near-white pixels.
+
+### Root causes and fixes
+
+- **The translucent ground pass was lowering the framebuffer alpha.** Every normal render pass used
+  `glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA)`. Where the grid's alpha covered the viewport,
+  destination alpha fell below 1. QOpenGLWidget and `QImage` read the back buffer as premultiplied
+  RGBA, so unpremultiplying a 0.85-alpha grey clipped to pure white and made the grid vanish. The
+  viewport, grid, mesh and overlay passes now use `glBlendFuncSeparate` and keep destination alpha
+  at 1, matching what the X-ray pass already did. `render_smoke` now asserts that every normal-view
+  frame is fully opaque, in addition to its existing grid-coverage checks.
+- **Push/pull measured a fixed one-metre normal.** `PushPullTool::measure` projected
+  `origin + normal`. At 8 mm from a face that endpoint is behind the eye, `project()` returns
+  false, and the tool silently kept offset 0. It now probes 16 screen pixels' worth of the normal
+  via `worldPerPixelAt`, so both endpoints stay in front of the camera at every zoom level.
+  Offset and Fillet used the same fixed-length probe and were fixed the same way.
+- **Push/pull measured from the face centroid, not the click.** Clicking near a corner and moving
+  the mouse jumped the extrusion by the centroid-to-click distance - metres on a large face, and
+  enough at close zoom to enclose the camera. Selection now records the clicked point (ray/face
+  intersection) and the click's cursor position; the drag is measured locally from there. At the
+  8 mm zoom floor a 40-pixel drag now moves the face about 0.29 mm instead of metres.
+
+### Verification
+
+Offscreen 1280x800 frames with MSAA across 60 wheel notches to the zoom floor, zoom-out to 50 km,
+and orthographic close-ups contain **zero pure-white pixels**; the grid remains present in the empty
+corners. A close-up push/pull (0.20 m and -0.05 m) renders the extruded solid with the grid still
+visible and a valid mesh. A corner-anchored probe selects the face at (0.5, 0.5) mm from the corner,
+-20/-40/-80 pixel drags give 0.14/0.29/0.58 mm offsets, and the commit leaves the mesh valid with
+the camera outside it.
+
+```
+cmake --build build            -> succeeds, no warnings
+ctest --output-on-failure      -> 6/6 passed (render_smoke included)
+```
+
+Regression tests: `pushPullWorksAtCloseZoom` pulls a face from an 8 mm camera and checks a corner
+selection starts at zero and tracks locally; `render_smoke` checks destination alpha after the grid,
+the solid mesh and the X-ray mesh passes. The Qt widget
+itself was still not exercised on a display (none here), and a typed push large enough to enclose the
+camera will still show the solid's interior - expected, but worth remembering when testing by hand.
+
+## Session 44 — audit, UI refresh fixes, and millimetre-scale framing
+
+Read through the kernel, document, inference, tools, viewport, UI and IO layers. All six tests
+pass here, including `render_smoke` (this run did have a usable offscreen GL context). The defects
+below were confirmed with throwaway probes before being fixed.
+
+### Fixed
+
+- **No-op transforms recorded undo steps.** `Mesh::applyVertexTargets` applied an identity scale
+  (factor 1, or 1,1,1) as an edit, so `Document::scaleVertices` recorded an undo snapshot and bumped
+  the revision. A scale handle clicked without dragging therefore marked a saved document modified.
+  The shared transform path now refuses an edit whose targets equal the current positions.
+- **A refused face left stray vertices.** `Mesh::addFaceWelded` welded the polygon's vertices before
+  `addFace` validated the loop. A non-manifold third face (for example, reusing an edge already
+  used in that direction) returned -1 but kept the newly welded vertices, inflating the vertex
+  count and leaving a stale spatial-hash entry. Welding is now transactional: a refusal truncates
+  the appended vertices and rebuilds the hash.
+- **Zoom Extents could not frame small models.** `Viewport::zoomExtents` used `Camera::frame`, which
+  has a deliberate half-metre minimum radius. With the default millimetre project scale, framing a
+  20 mm box left it a speck in a metre-wide view. Zoom Extents now uses `Camera::focus`, which keeps
+  the same framing and margins without the floor (the close-up safety limits still apply).
+- **Properties panel areas were wrong.** Face area used a fan of absolute triangle areas, which
+  over-counts concave faces (inner-loop ring remainders, concave offsets), and square units were
+  converted with the length factor (`m² / 0.001` read as `1000 mm²` instead of `1,000,000 mm²`).
+  Area now uses a signed shoelace sum projected onto the dominant plane and divides by the square
+  of the unit scale.
+- **Negative offset previews were dead.** The measurements preview parsed typed lengths with
+  `allowNegative` only for Push/Pull, while the commit path also allowed Offset negatives. Typing
+  `-5` for an inward offset showed no preview; both paths now share the same signed rule.
+- **Label edits did not refresh the shell.** Editing or deleting a label from the context menu
+  changed the document without emitting `documentChanged`, so the title's modified marker and the
+  Undo action stayed stale. Both paths now rebuild the model (which emits the change) and
+  double-clicking a label opens the same editor, matching the claim in session 42.
+- **Ungroup ignored components** and left the title stale. `Ctrl+Shift+G` now removes the groups
+  *and* components that contain the selection and refreshes the title and properties.
+
+### Tests
+
+`kernel_test` covers an identity scale being refused, geometry being untouched, and a refused
+non-manifold face leaving the face and vertex counts unchanged. `tools_test` covers the document
+revision staying put after identity scales. Build is clean (no warnings).
+
+```
+cmake --build build            -> succeeds
+ctest --output-on-failure      -> 6/6 passed (render_smoke included this run)
+```
+
+### Found but not fixed
+
+- Rectangle, Circle, Polygon and Arc still work only on the ground plane (`groundSnap` discards
+  non-zero-height inference hits), while the guide describes drawing on existing faces.
+- `infer`'s OnFace candidate is not depth-ordered: overlapping parallel faces tie on pixel distance
+  and iteration order decides. `pickFace` correctly takes the nearest hit; the face snap should
+  use the same nearest-`t` rule.
+- `Mesh::splitFace` does not check that the chord stays inside a concave face; a cut between two
+  non-adjacent corners of a concave loop can produce overlapping faces.
+- `offsetFace`, `splitFaceByInnerLoop`, `filletEdge` and the extrusion paths still add vertices
+  before a rebuild that can fail; only `addFaceWelded` was made transactional.
+- No true multi-loop holes, and the UI has still not been exercised on a display (no X server).
 
 ## Session 43 — edge fillet operation and fillet tool
 

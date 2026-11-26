@@ -226,6 +226,16 @@ void Grid::draw(QOpenGLFunctions_3_3_Core* gl, const glm::mat4& viewProjection,
     const float fadeStart = static_cast<float>(kFadeStartFactor * extent);
     const float fadeEnd = static_cast<float>(kFadeEndFactor * extent);
 
+    // The grid is translucent, so its blend must not touch the destination
+    // alpha. QOpenGLWidget and QImage read the framebuffer back as
+    // premultiplied RGBA: once the grid lowered alpha, the RGB values were
+    // unpremultiplied and clipped to white, which made the ground look white
+    // and the grid vanish as the alpha coverage changed with zoom. Keep the
+    // destination alpha at 1 exactly as the x-ray pass already does.
+    gl->glEnable(GL_BLEND);
+    gl->glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE,
+                            GL_ONE_MINUS_SRC_ALPHA);
+
     // Ground plane. It never writes depth: it is a reference surface, not
     // geometry, and must not occlude or z-fight with the model.
     gl->glDisable(GL_CULL_FACE);
