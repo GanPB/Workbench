@@ -471,6 +471,35 @@ void Viewport::paintGL()
             painter.drawText(box, Qt::AlignCenter, label);
         }
     }
+
+    // Component edit mode says so on the canvas: the rest of the model is still
+    // visible for reference, but only the open component can be picked.
+    if (editComponent_ >= 0) {
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing, true);
+
+        QFont font = painter.font();
+        font.setBold(true);
+        font.setPixelSize(13);
+        painter.setFont(font);
+
+        const QString title = tr("Editing component \u201c%1\u201d").arg(editingComponentName());
+        const QString hint = tr("Esc returns to the whole model");
+        const QFontMetrics metrics(painter.font());
+        const double textWidth =
+            std::max(metrics.horizontalAdvance(title), metrics.horizontalAdvance(hint));
+        const QRectF box((width() - textWidth) * 0.5 - 16.0, 14.0, textWidth + 32.0,
+                         metrics.height() * 2.0 + 22.0);
+
+        painter.setPen(QPen(QColor(53, 66, 86), 1.0));
+        painter.setBrush(QColor(32, 39, 50, 238));
+        painter.drawRoundedRect(box, 9.0, 9.0);
+        painter.setPen(QColor(154, 212, 255));
+        painter.drawText(box.adjusted(0.0, 7.0, 0.0, 0.0), Qt::AlignHCenter | Qt::AlignTop, title);
+        painter.setPen(QColor(226, 232, 240));
+        painter.drawText(box.adjusted(0.0, 0.0, 0.0, -7.0), Qt::AlignHCenter | Qt::AlignBottom,
+                         hint);
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -484,6 +513,17 @@ void Viewport::rebuildModel()
     // initializeGL already holds the context; drawing input does not.
     const bool borrowed = QOpenGLContext::currentContext() != context();
     if (borrowed) makeCurrent();
+
+    // Edits and undo renumber faces, so the edit scope is resolved from the
+    // component's stable face ids on every rebuild. A component with no faces
+    // left has nothing to edit, so the mode closes itself.
+    if (editComponent_ >= 0) {
+        const std::vector<int> scope = document_.componentFaces(editComponent_);
+        if (scope.empty())
+            endComponentEdit();
+        else
+            selectTool_.setFaceScope(scope);
+    }
 
     wb::RenderMesh render = wb::triangulate(document_.mesh());
     for (const wb::Segment& segment : document_.looseEdges()) {
@@ -548,6 +588,9 @@ void Viewport::refreshView()
 void Viewport::reloadDocument()
 {
     resetToolActions();
+    editComponent_ = -1;
+    document_.setActiveComponent(-1);
+    selectTool_.setFaceScope({});
     highlightedFaces_.clear();
     rebuildModel();
     zoomExtents();
@@ -708,6 +751,73 @@ void Viewport::setAxisLock(int axis)
     // instead of waiting for the next mouse move.
     refreshHoverAtCursor();
     emitToolStatus();
+    update();
+}
+
+QString Viewport::editingComponentName() const
+{
+    if (editComponent_ < 0) return QString();
+    return QString::fromStdString(document_.componentName(editComponent_));
+}
+
+void Viewport::beginComponentEdit(int componentId)
+{
+    const std::vector<int> faces = document_.componentFaces(componentId);
+    if (faces.empty()) return;
+
+    // Opening a component is a view of its own: the selection drops back to the
+    // pointer tool and is limited to the component's faces, and the camera
+    // frames what is being edited.
+    if (tool_ != ToolKind::None) setTool(ToolKind::Select);
+    resetToolActions();
+    editComponent_ = componentId;
+    // Geometry drawn from here on joins the component: leaving the edit must
+    // leave it whole.
+    document_.setActiveComponent(componentId);
+    selectTool_.setFaceScope(faces);
+
+    wb::Vec3 min(0.0);
+    wb::Vec3 max(0.0);
+    bool first = true;
+    const wb::Mesh& mesh = document_.mesh();
+    for (int face : faces) {
+        for (int vertex : mesh.faceLoop(face)) {
+            if (vertex < 0 || vertex >= mesh.vertexCount()) continue;
+            const wb::Vec3& position = mesh.vertices()[vertex].position;
+            if (first) {
+                min = position;
+                max = position;
+                first = false;
+            } else {
+                min = glm::min(min, position);
+                max = glm::max(max, position);
+            }
+        }
+    }
+    if (!first)
+        camera_.focus(0.5 * (min + max), std::max(0.5 * glm::length(max - min), 1e-3));
+
+    refreshHoverAtCursor();
+    updateHighlight();
+    updateOverlay();
+    emitToolStatus();
+    emit viewChanged();
+    update();
+}
+
+void Viewport::endComponentEdit()
+{
+    if (editComponent_ < 0) return;
+
+    editComponent_ = -1;
+    document_.setActiveComponent(-1);
+    resetToolActions();
+    selectTool_.setFaceScope({});
+    refreshHoverAtCursor();
+    updateHighlight();
+    updateOverlay();
+    emitToolStatus();
+    emit viewChanged();
     update();
 }
 
@@ -1854,6 +1964,11 @@ void Viewport::contextMenuEvent(QContextMenuEvent* event)
                     : kind == wb::SelectionKind::Edge ? selectTool_.hoveredEdge()
                                                       : selectTool_.hoveredVertex();
     }
+    // A face inside a component offers to open that component for editing,
+    // instead of offering to make a new one out of it.
+    const int componentHere = kind == wb::SelectionKind::Face && index >= 0
+                                  ? document_.componentIdForFace(index)
+                                  : -1;
     const bool hasTarget = kind != wb::SelectionKind::None && index >= 0;
     const bool targetSelected = hasTarget &&
                                 ((kind == wb::SelectionKind::Face &&
@@ -1873,6 +1988,11 @@ void Viewport::contextMenuEvent(QContextMenuEvent* event)
 
     const int labelHit = textLabelAt(event->pos());
     QMenu menu(this);
+    if (editComponent_ >= 0) {
+        QAction* finish = menu.addAction(tr("Finish Component Edit"));
+        connect(finish, &QAction::triggered, this, &Viewport::endComponentEdit);
+        menu.addSeparator();
+    }
     if (labelHit >= 0) {
         QAction* editLabel = menu.addAction(tr("Edit Label…"));
         connect(editLabel, &QAction::triggered, this, [this, labelHit] {
@@ -1957,7 +2077,13 @@ void Viewport::contextMenuEvent(QContextMenuEvent* event)
         QAction* clearAction = menu.addAction(tr("Clear Selection"));
         connect(clearAction, &QAction::triggered, this, [this] { cancelTool(); });
 
-        if (!document_.selection().faces.empty()) {
+        if (componentHere >= 0) {
+            const QString name = QString::fromStdString(document_.componentName(componentHere));
+            QAction* editComponent =
+                menu.addAction(tr("Edit Component “%1”").arg(name));
+            connect(editComponent, &QAction::triggered, this,
+                    [this, componentHere] { beginComponentEdit(componentHere); });
+        } else if (!document_.selection().faces.empty()) {
             QAction* groupAction = menu.addAction(tr("Make Group"));
             connect(groupAction, &QAction::triggered, this,
                     &Viewport::makeGroupRequested);
@@ -2107,10 +2233,20 @@ void Viewport::keyPressEvent(QKeyEvent* event)
         return;
     }
 
-    if (event->key() == Qt::Key_Escape && tool_ != ToolKind::None) {
-        cancelTool();
-        event->accept();
-        return;
+    if (event->key() == Qt::Key_Escape) {
+        // Escape leaves a component before it cancels a tool: the open
+        // component is the larger of the two contexts, and leaving it abandons
+        // any half-finished action inside it.
+        if (editComponent_ >= 0) {
+            endComponentEdit();
+            event->accept();
+            return;
+        }
+        if (tool_ != ToolKind::None) {
+            cancelTool();
+            event->accept();
+            return;
+        }
     }
 
     // While a tool is running, anything typed over the canvas belongs to the

@@ -291,6 +291,15 @@ public:
     bool isSelected(int face) const;
     bool isSelected(SelectionKind kind, int index) const;
 
+    /// Component edit mode: restrict picking to these faces. A click then takes
+    /// the face on its own instead of its whole component, because editing a
+    /// component means working on the pieces inside it. An empty list lifts the
+    /// restriction.
+    void setFaceScope(const std::vector<int>& faces) { scope_ = faces; }
+    const std::vector<int>& faceScope() const { return scope_; }
+    bool scoped() const { return !scope_.empty(); }
+    bool inScope(int face) const;
+
     void hover(const InferQuery& query);
 
     /// Selects the entity under the cursor. Without `additive` the previous
@@ -307,8 +316,13 @@ private:
     bool sameSelection(const std::vector<int>& faces, const std::vector<int>& edges,
                        const std::vector<int>& vertices) const;
     void setHovered(SelectionKind kind, int index);
+    /// Whether an edge or vertex is part of the geometry being edited. Uses the
+    /// faces it belongs to, so a component boundary edge stays pickable.
+    bool edgeInScope(int halfEdge) const;
+    bool vertexInScope(int vertex) const;
 
     Document& document_;
+    std::vector<int> scope_;
     int hoveredFace_ = -1;
     int hoveredEdge_ = -1;
     int hoveredVertex_ = -1;

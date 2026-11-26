@@ -1194,7 +1194,9 @@ void MainWindow::onMeasurementsEntered()
 void MainWindow::refreshStatus()
 {
     const Camera& camera = viewport_->camera();
-    const QString mode = camera.orthographic() ? tr("Parallel") : tr("Perspective");
+    const QString mode = viewport_->editingComponent() >= 0
+                             ? tr("Editing %1").arg(viewport_->editingComponentName())
+                             : camera.orthographic() ? tr("Parallel") : tr("Perspective");
     const int faces = viewport_->document().mesh().faceCount();
     modeLabel_->setText(tr("%1  ·  distance %2  ·  %n face(s)", nullptr, faces)
                             .arg(mode)

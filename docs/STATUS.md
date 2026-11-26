@@ -2,9 +2,83 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
-Last updated: 2026-11-26 (session 61: Ctrl makes a move free in height)
+Last updated: 2026-11-26 (session 63: edits inside a component join it)
 Current milestone: **M1–M6 — done**, edge fillets and multi-loop holes implemented
 Next milestone: reusable component instances and independent component definitions
+
+## Session 63 — geometry drawn in a component joins the component
+
+Reported: after opening a component, adding a face, and leaving, the new face was not part of the
+component — the edit context had no effect on membership.
+
+- `Document::setActiveComponent` / `activeComponent` hold the open component. It is a working
+  context, not document state: it is not in the undo snapshot, and `clear()` resets it.
+- `Document::record` now calls `captureIntoActiveComponent(before)` first. Any face whose stable id
+  did not exist in the pre-edit snapshot is appended to the open component's `faceIds`. Because
+  every mutation records exactly one snapshot, this covers drawing (including a shape that splits a
+  component face into a ring plus an inner face), push/pull, offset, fillet and line loops, without
+  each tool needing to know about components.
+- The viewport sets the active component in `beginComponentEdit` and clears it in
+  `endComponentEdit`, `reloadDocument` and when the mode closes itself.
+- Undo is unaffected: the snapshot taken before the edit holds the old membership, so undoing the
+  face also removes it from the component again.
+
+### Verification
+
+```
+cmake --build build        -> succeeds, no compiler warnings
+ctest --output-on-failure  -> 6/6 passed (render_smoke included)
+```
+
+New `tools_test::editingAComponentCapturesNewFaces`: a one-face component, a face drawn inside it
+(the outer face splits, both pieces end up in the component), a face drawn away from it (also
+captured), a face drawn after `setActiveComponent(-1)` (not captured), undo of both captured faces
+restoring membership, and erasing a member keeping the other one.
+
+## Session 62 — a component opens for editing
+
+Requested: right-clicking a face that already belongs to a component should offer "Edit component"
+(not another Make Component), and that action should enter a view that shows the user is editing
+just that component, with Escape returning to the normal view.
+
+- `Document::componentFaces`, `componentIdForFace` and `componentName` resolve a component's faces
+  from its stable face ids, so a scope built from them survives edits and undo renumbering.
+- `SelectTool::setFaceScope` restricts picking to a set of faces. Out-of-scope faces, and the edges
+  and vertices only they use, are not hover targets and cannot be selected; a click inside the
+  scope takes the face on its own instead of its whole component, and a box selection stays inside
+  the component. Lowering the scope restores the old whole-component behaviour.
+- `Viewport::beginComponentEdit` / `endComponentEdit` hold the mode (`editComponent_`). Opening one
+  frames the component with the camera, switches to the pointer tool, scopes the selection and
+  draws a banner over the canvas ("Editing component “X” / Esc returns to the whole model"); the
+  status bar shows `Editing X` instead of the projection mode. Escape ends the mode, as does
+  right-click -> Finish Component Edit.
+- `rebuildModel` re-resolves the scope from the component's ids on every rebuild and closes the
+  mode when the component has no faces left; `reloadDocument` (New, Open) closes it too.
+- Context menu: a face in a component shows "Edit Component “name”" where Make Group /
+  Make Component… used to appear. Faces outside components are unchanged.
+
+The rest of the model stays visible and still snaps while a component is open: this is a working
+context, not an isolated document. That is deliberate — aligning against other geometry is the
+main reason to be in edit mode — and it is recorded in the user guide.
+
+### Verification
+
+```
+cmake --build build        -> succeeds, no compiler warnings
+ctest --output-on-failure  -> 6/6 passed (render_smoke included)
+```
+
+New `tools_test::componentEditScopesSelection`: a component of two plates plus one ungrouped plate
+confirms the lookups (`componentIdForFace`, `componentName`, `componentFaces`), that a plain click
+takes both component faces, that with the scope set the same click takes only the clicked face, that
+the ungrouped plate is neither a hover target nor clickable, that a box selection catches only the
+two component faces, that lifting the scope restores whole-component picks, and that erasing a
+member leaves the other one in the component.
+
+Not verified: the banner, the status label and the Escape/menu wiring are Qt code — compiled here
+but not seen on a display (none available). `MoveTool` still picks its own face when nothing is
+selected, so a click outside an open component can move outside geometry; use the pointer tool to
+select inside the component.
 
 ## Session 61 — Ctrl frees a move from the ground
 

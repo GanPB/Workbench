@@ -1889,6 +1889,127 @@ void groupingMovesFacesBetweenGroups()
         check(document.groups().front().name == "left", "the original group is back");
 }
 
+/// Editing a component limits picking to its own faces, and a click there takes
+/// the face on its own instead of the whole component.
+void componentEditScopesSelection()
+{
+    wb::Document document;
+    Camera camera = testCamera();
+    document.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(2.0, 0.0, 0.0),
+                      wb::Vec3(2.0, 2.0, 0.0), wb::Vec3(0.0, 2.0, 0.0)});
+    document.addFace({wb::Vec3(4.0, 0.0, 0.0), wb::Vec3(6.0, 0.0, 0.0),
+                      wb::Vec3(6.0, 2.0, 0.0), wb::Vec3(4.0, 2.0, 0.0)});
+    document.addFace({wb::Vec3(0.0, 4.0, 0.0), wb::Vec3(2.0, 4.0, 0.0),
+                      wb::Vec3(2.0, 6.0, 0.0), wb::Vec3(0.0, 6.0, 0.0)});
+
+    const int component = document.createComponent({0, 1}, "Frame");
+    check(component > 0, "the two faces form a component");
+    check(document.componentIdForFace(1) == component, "a member face reports its component");
+    check(document.componentIdForFace(2) < 0, "an untouched face reports no component");
+    check(document.componentName(component) == "Frame", "the component keeps its name");
+    check(document.componentFaces(component).size() == 2, "the component lists its faces");
+
+    wb::SelectTool select(document);
+    select.activate();
+    select.click(queryAt(camera, document, wb::Vec3(1.0, 1.0, 0.0)), false);
+    check(select.selection().size() == 2, "normally a click takes the whole component");
+
+    // Open it: the same click now stays on the face, and the rest of the model
+    // is out of reach.
+    select.setFaceScope(document.componentFaces(component));
+    select.clearSelection();
+    check(select.click(queryAt(camera, document, wb::Vec3(1.0, 1.0, 0.0)), false),
+          "a face inside the open component is selectable");
+    check(select.selection().size() == 1 && select.selection().front() == 0,
+          "only the clicked face is selected, got " +
+              std::to_string(select.selection().size()));
+
+    const wb::InferQuery outside = queryAt(camera, document, wb::Vec3(1.0, 5.0, 0.0));
+    select.hover(outside);
+    check(select.hoveredKind() == wb::SelectionKind::None,
+          "geometry outside the component is not a hover target");
+    check(select.click(outside, false), "clicking outside the component clears the selection");
+    check(select.selection().empty(), "the outside face cannot be selected");
+
+    // A box across the open component takes only its own faces.
+    check(select.boxSelect(queryAt(camera, document, wb::Vec3(-1.0, -1.0, 0.0)),
+                           glm::dvec2(1e4, 1e4), false),
+          "a box over the component selects its faces");
+    check(select.selection().size() == 2, "the box catches the component's faces only, got " +
+                                              std::to_string(select.selection().size()));
+
+    // Lifting the scope puts the whole component back on the click.
+    select.setFaceScope({});
+    select.clearSelection();
+    select.click(queryAt(camera, document, wb::Vec3(1.0, 1.0, 0.0)), false);
+    check(select.selection().size() == 2, "closing the component restores whole-component picks");
+
+    // The scope resolves through stable ids, so it survives an edit that
+    // renumbers the mesh.
+    check(document.eraseFace(0), "a member face is erased");
+    const std::vector<int> remaining = document.componentFaces(component);
+    check(remaining.size() == 1, "the component keeps its other face, got " +
+                                     std::to_string(remaining.size()));
+}
+
+/// Geometry drawn while a component is open joins that component, so leaving the
+/// edit leaves the component whole.
+void editingAComponentCapturesNewFaces()
+{
+    wb::Document document;
+    document.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(4.0, 0.0, 0.0),
+                      wb::Vec3(4.0, 4.0, 0.0), wb::Vec3(0.0, 4.0, 0.0)});
+    const int component = document.createComponent({0}, "Plate");
+    check(component > 0, "the plate is a component");
+    check(document.componentFaces(component).size() == 1, "the component starts with one face");
+
+    document.setActiveComponent(component);
+
+    // A face drawn inside the component's face splits it: the new piece is part
+    // of the component as well.
+    check(document.addFace({wb::Vec3(1.0, 1.0, 0.0), wb::Vec3(3.0, 1.0, 0.0),
+                            wb::Vec3(3.0, 3.0, 0.0), wb::Vec3(1.0, 3.0, 0.0)}),
+          "a face is drawn inside the open component");
+    check(document.mesh().faceCount() == 2, "the component's face is split in two");
+    check(document.componentFaces(component).size() == 2,
+          "the new face joins the component, got " +
+              std::to_string(document.componentFaces(component).size()));
+    bool coversAll = true;
+    for (int face = 0; face < document.mesh().faceCount(); ++face) {
+        const std::vector<int> members = document.componentFaces(component);
+        coversAll = coversAll && std::find(members.begin(), members.end(), face) != members.end();
+    }
+    check(coversAll, "every face of the model is in the component");
+
+    // A face drawn away from the component while it is open belongs to it too:
+    // everything created in the context is the context's.
+    check(document.addFace({wb::Vec3(8.0, 0.0, 0.0), wb::Vec3(9.0, 0.0, 0.0),
+                            wb::Vec3(9.0, 1.0, 0.0), wb::Vec3(8.0, 1.0, 0.0)}),
+          "a face is drawn away from the component");
+    check(document.componentFaces(component).size() == 3, "it joins the component as well, got " +
+                                                              std::to_string(
+                                                                  document.componentFaces(component)
+                                                                      .size()));
+
+    // Leaving the edit stops the capture.
+    document.setActiveComponent(-1);
+    check(document.addFace({wb::Vec3(0.0, 8.0, 0.0), wb::Vec3(1.0, 8.0, 0.0),
+                            wb::Vec3(1.0, 9.0, 0.0), wb::Vec3(0.0, 9.0, 0.0)}),
+          "a face is drawn after the component was closed");
+    check(document.componentFaces(component).size() == 3,
+          "geometry outside the edit does not join the component");
+
+    check(document.undo(), "the last face is undone");
+    check(document.componentFaces(component).size() == 3, "undo leaves the component as it was");
+    check(document.undo(), "the face drawn in the component is undone");
+    check(document.componentFaces(component).size() == 2,
+          "undo restores the component membership of the captured face");
+
+    // Erasing a member keeps the rest together.
+    check(document.eraseFace(0), "a member face is erased");
+    check(document.componentFaces(component).size() == 1, "the component keeps its other face");
+}
+
 void guidesSnapPoints()
 {
     wb::Document document;
@@ -2523,6 +2644,8 @@ int main()
     guidesSnapPoints();
     deleteRemovesTheSelection();
     groupingMovesFacesBetweenGroups();
+    componentEditScopesSelection();
+    editingAComponentCapturesNewFaces();
     stableIdsKeepSelectionAndGroups();
     selectionSurvivesUndo();
     coplanarOverlapAndSpanningLine();

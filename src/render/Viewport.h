@@ -97,6 +97,15 @@ public:
     int axisLock() const { return axisLock_; }
     void setAxisLock(int axis);
 
+    /// Component edit mode: the component whose insides are being edited, or -1
+    /// in the ordinary view. While it is open the selection is limited to the
+    /// component's own faces, the view is framed on it, and a banner says so.
+    /// Escape returns to the ordinary view.
+    int editingComponent() const { return editComponent_; }
+    QString editingComponentName() const;
+    void beginComponentEdit(int componentId);
+    void endComponentEdit();
+
     /// Document history. Both abandon any half-finished tool action first, so
     /// no tool is left holding an index into geometry that just changed.
     bool undo();
@@ -244,6 +253,9 @@ private:
 
     bool ready_ = false;
     bool xray_ = false;
+    /// Open component edit, or -1. The face scope is refreshed from it on every
+    /// rebuild, because edits and undo renumber faces.
+    int editComponent_ = -1;
     bool referenceLines_ = false;
     int axisLock_ = -1;
     bool cursorDot_ = false;

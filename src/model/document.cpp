@@ -599,6 +599,40 @@ bool Document::removeComponent(int id)
     return true;
 }
 
+std::vector<int> Document::componentFaces(int id) const
+{
+    std::vector<int> indices;
+    for (const Component& component : components_) {
+        if (component.id != id) continue;
+        for (int member : component.faceIds) {
+            const int index = mesh_.faceIndexById(member);
+            if (index >= 0) indices.push_back(index);
+        }
+        break;
+    }
+    return indices;
+}
+
+int Document::componentIdForFace(int face) const
+{
+    const int id = mesh_.faceId(face);
+    if (id < 0) return -1;
+    for (const Component& component : components_) {
+        if (std::find(component.faceIds.begin(), component.faceIds.end(), id) !=
+            component.faceIds.end())
+            return component.id;
+    }
+    return -1;
+}
+
+std::string Document::componentName(int id) const
+{
+    for (const Component& component : components_) {
+        if (component.id == id) return component.name;
+    }
+    return std::string();
+}
+
 std::vector<int> Document::groupFacesForFace(int face) const
 {
     std::vector<int> indices;
@@ -1225,6 +1259,7 @@ void Document::clear()
     selection_.clear();
     nextGroupId_ = 1;
     nextComponentId_ = 1;
+    activeComponent_ = -1;
     record(before);
     touch();
 }
@@ -1233,8 +1268,39 @@ void Document::clear()
 // Undo / redo
 // ---------------------------------------------------------------------------
 
+void Document::captureIntoActiveComponent(const Snapshot& before)
+{
+    if (activeComponent_ < 0) return;
+
+    Component* component = nullptr;
+    for (Component& candidate : components_) {
+        if (candidate.id != activeComponent_) continue;
+        component = &candidate;
+        break;
+    }
+    if (!component) return;
+
+    // A face whose id was not in the snapshot taken before the edit is new
+    // geometry, so it belongs to the component being edited. Faces are added by
+    // id, so a component loaded from a file or renumbered by an edit keeps
+    // working.
+    for (int face = 0; face < mesh_.faceCount(); ++face) {
+        const int id = mesh_.faceId(face);
+        if (id < 0) continue;
+        if (before.mesh.faceIndexById(id) >= 0) continue;
+        if (std::find(component->faceIds.begin(), component->faceIds.end(), id) !=
+            component->faceIds.end())
+            continue;
+        component->faceIds.push_back(id);
+    }
+}
+
 void Document::record(const Snapshot& before)
 {
+    // New geometry drawn while a component is open joins that component, so
+    // leaving the edit leaves the component whole.
+    captureIntoActiveComponent(before);
+
     undo_.push_back(before);
     if (undo_.size() > kMaxUndo) undo_.erase(undo_.begin());
     redo_.clear();

@@ -180,7 +180,27 @@ undoable. A component is currently a named selection/transform unit stored in th
 reusable copies and independent component definitions are not implemented yet.
 
 The right-click menu offers Make Group and Make Component… when faces are selected. Making a
-component asks for its name.
+component asks for its name. Right-clicking a face that already belongs to a component offers
+**Edit Component “name”** instead.
+
+#### Editing a component
+
+Edit Component opens that component: the camera frames it, a banner names it, and picking is
+limited to its own faces. Inside the component a click selects the face itself rather than the
+whole component, so its pieces can be worked on one at a time; the rest of the model stays visible
+for reference and still snaps, but cannot be selected.
+
+Anything created while the component is open joins it: a face drawn on one of its faces (which
+splits it), a push/pull, an offset, a fillet, or a shape drawn away from it. Closing the edit
+therefore leaves the component whole, with the geometry you added inside it. Deleting a face still
+removes it from the component.
+
+Press Escape, or right-click and choose Finish Component Edit, to return to the ordinary view.
+Component editing is only a working context: it changes nothing in the document by itself, and it
+is not an undo step.
+
+If the component loses its last face while it is open, the mode closes by itself. Opening,
+undoing to before its creation, and New/Open also leave the mode.
 
 ### Rotate and Scale
 

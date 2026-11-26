@@ -581,6 +581,38 @@ void SelectTool::activate()
     hoveredKind_ = SelectionKind::None;
 }
 
+bool SelectTool::inScope(int face) const
+{
+    if (scope_.empty()) return true;
+    return std::find(scope_.begin(), scope_.end(), face) != scope_.end();
+}
+
+bool SelectTool::edgeInScope(int halfEdge) const
+{
+    if (scope_.empty()) return true;
+    const Mesh& mesh = document_.mesh();
+    if (halfEdge < 0 || halfEdge >= mesh.halfEdgeCount()) return false;
+
+    const std::vector<HalfEdge>& edges = mesh.halfEdges();
+    const HalfEdge& edge = edges[halfEdge];
+    if (inScope(edge.face)) return true;
+    const int twin = edge.twin;
+    return twin >= 0 && twin < mesh.halfEdgeCount() && inScope(edges[twin].face);
+}
+
+bool SelectTool::vertexInScope(int vertex) const
+{
+    if (scope_.empty()) return true;
+    // Any face around the vertex being edited makes the vertex part of the
+    // component, which keeps a shared corner pickable from inside.
+    const Mesh& mesh = document_.mesh();
+    for (const HalfEdge& edge : mesh.halfEdges()) {
+        if (edge.origin != vertex) continue;
+        if (inScope(edge.face)) return true;
+    }
+    return false;
+}
+
 bool SelectTool::isSelected(int face) const
 {
     const std::vector<int>& faces = document_.selection().faces;
@@ -627,22 +659,24 @@ void SelectTool::hover(const InferQuery& query)
     setHovered(SelectionKind::None, -1);
     if (!query.camera || !query.mesh) return;
 
+    // Entities outside the component being edited are not hover targets: the
+    // rest of the model is still drawn, but the pointer passes through it.
     const int vertex = pickVertex(*query.mesh, *query.camera, query.screen,
                                   query.tolerancePixels);
-    if (vertex >= 0) {
+    if (vertex >= 0 && vertexInScope(vertex)) {
         setHovered(SelectionKind::Vertex, vertex);
         return;
     }
 
     const int edge = pickEdge(*query.mesh, *query.camera, query.screen,
                               query.tolerancePixels);
-    if (edge >= 0) {
+    if (edge >= 0 && edgeInScope(edge)) {
         setHovered(SelectionKind::Edge, edge);
         return;
     }
 
     const int face = pickFace(*query.mesh, *query.camera, query.screen);
-    setHovered(face >= 0 ? SelectionKind::Face : SelectionKind::None, face);
+    setHovered(face >= 0 && inScope(face) ? SelectionKind::Face : SelectionKind::None, face);
 }
 
 bool SelectTool::click(const InferQuery& query, bool additive)
@@ -656,10 +690,12 @@ bool SelectTool::click(const InferQuery& query, bool additive)
     }
 
     // A grouped face selects its whole group: grouping is how the user says
-    // "these faces are one object".
-    const std::vector<int> groupFaces = hoveredKind_ == SelectionKind::Face
-                                            ? document_.groupFacesForFace(hoveredFace_)
-                                            : std::vector<int>{};
+    // "these faces are one object". While editing a component the click stays
+    // on the face itself, so the pieces inside it can be worked on one by one.
+    const std::vector<int> groupFaces =
+        hoveredKind_ == SelectionKind::Face && !scoped()
+            ? document_.groupFacesForFace(hoveredFace_)
+            : std::vector<int>{};
 
     if (!additive) {
         const std::vector<int> faces = !groupFaces.empty()
@@ -728,6 +764,7 @@ bool SelectTool::boxSelect(const InferQuery& query, const glm::dvec2& other, boo
     const auto addHit = [this, &hits](int face) {
         if (std::find(hits.begin(), hits.end(), face) != hits.end()) return;
         hits.push_back(face);
+        if (scoped()) return;
         // A box that catches one face of a group takes the whole group.
         for (int member : document_.groupFacesForFace(face)) {
             if (std::find(hits.begin(), hits.end(), member) == hits.end()) hits.push_back(member);
@@ -735,6 +772,7 @@ bool SelectTool::boxSelect(const InferQuery& query, const glm::dvec2& other, boo
     };
 
     for (int face = 0; face < query.mesh->faceCount(); ++face) {
+        if (!inScope(face)) continue;
         glm::dvec2 centre;
         if (!query.camera->project(query.mesh->faceCenter(face), centre)) continue;
         if (centre.x < low.x || centre.x > high.x) continue;

@@ -154,6 +154,20 @@ public:
     bool renameComponent(int id, const std::string& name);
     bool removeComponent(int id);
     const std::vector<Component>& components() const { return components_; }
+    /// Faces of the component with this id, as current indices. Empty when it no
+    /// longer exists (for example after undo removed it).
+    std::vector<int> componentFaces(int id) const;
+    /// Id of the component containing `face`, or -1 when the face is not in one.
+    int componentIdForFace(int face) const;
+    /// Display name of the component with this id, empty when there is none.
+    std::string componentName(int id) const;
+
+    /// The component whose insides are being edited, or -1. While one is open,
+    /// every face created by an edit joins it: that is what editing a component
+    /// means. It is a working context, not part of the document history, so it
+    /// is not captured by undo.
+    void setActiveComponent(int id) { activeComponent_ = id; }
+    int activeComponent() const { return activeComponent_; }
 
     /// The current selection. Changing it is not itself an undo step; it is
     /// captured by the snapshot so undo/redo restore what was selected when the
@@ -205,6 +219,9 @@ private:
     /// entities that no longer exist (for example the wall a push/pull removed).
     void reconcileEntities(const SelectionIds& ids);
 
+    /// Adds the faces the edit just created to the open component, if any.
+    void captureIntoActiveComponent(const Snapshot& before);
+
     void touch() { ++revision_; }
     Snapshot snapshot() const
     {
@@ -243,6 +260,7 @@ private:
     Selection selection_;
     int nextGroupId_ = 1;
     int nextComponentId_ = 1;
+    int activeComponent_ = -1;
     std::uint64_t revision_ = 1;
     std::vector<Snapshot> undo_;
     std::vector<Snapshot> redo_;
