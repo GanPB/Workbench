@@ -79,6 +79,10 @@ Most tools use the same interaction pattern: click points, watch the preview, ty
 if needed, then click or press Enter to commit. Tool shortcuts are scoped to the viewport, so
 letters typed into the Measurements box do not change tools.
 
+A rectangle or circle that was just drawn can still be corrected: type new dimensions and the shape
+is resized in place. Moving the mouse keeps that window open; clicking to start the next shape,
+pressing Esc, or switching tools ends it, so the next typed size starts a new shape as usual.
+
 Pushing a face whose neighbours can follow — the top of a box, where the walls simply get taller —
 moves the face and stretches them. When a neighbour cannot follow without being bent, for example
 one half of a top that has been divided by a line, the push stands a **new volume** on the face

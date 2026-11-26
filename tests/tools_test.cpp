@@ -2039,6 +2039,73 @@ void identityTransformRecordsNothing()
     checkValid(document, "after identity scales");
 }
 
+void typedSizeResizesTheLastShape()
+{
+    wb::Document document;
+    Camera camera = testCamera();
+
+    wb::RectangleTool tool(document);
+    tool.activate();
+    check(!tool.click(queryAt(camera, document, wb::Vec3(0.0, 0.0, 0.0))),
+          "first click places the rectangle corner");
+    check(tool.click(queryAt(camera, document, wb::Vec3(4.0, 3.0, 0.0))),
+          "second click commits the rectangle");
+    check(document.mesh().faceCount() == 1, "one rectangle face before typing");
+    check(tool.hasLastSize(), "the committed rectangle accepts a typed size");
+
+    check(tool.applySize(2.0, 2.0), "a typed size resizes the just-drawn rectangle");
+    check(document.mesh().faceCount() == 1,
+          "resizing replaces the face instead of stacking, got " +
+              std::to_string(document.mesh().faceCount()));
+    check(document.mesh().vertexCount() == 4,
+          "resizing leaves four corners, got " +
+              std::to_string(document.mesh().vertexCount()));
+    check(near(area(document), 4.0, 1e-6), "resized area is 2 x 2, got " +
+                                              std::to_string(area(document)));
+    checkValid(document, "after a typed resize");
+
+    check(tool.applySize(1.0, 1.0), "a second typed size resizes it again");
+    check(near(area(document), 1.0, 1e-6), "second resize area is 1");
+
+    check(document.undo(), "the typed resize is one undo step");
+    check(document.mesh().faceCount() == 0, "undo removes the resized rectangle");
+
+    // Moving the cursor after finishing a shape keeps the correction window
+    // open; only starting the next shape closes it.
+    tool.activate();
+    check(!tool.click(queryAt(camera, document, wb::Vec3(0.0, 0.0, 0.0))),
+          "first click places a new corner");
+    check(tool.click(queryAt(camera, document, wb::Vec3(3.0, 3.0, 0.0))),
+          "second click commits the new rectangle");
+    tool.hover(queryAt(camera, document, wb::Vec3(3.2, 3.1, 0.0)));
+    check(tool.hasLastSize(), "moving the cursor keeps the resize window open");
+    check(tool.applySize(2.0, 2.0), "a typed size after moving still resizes it");
+    check(near(area(document), 4.0, 1e-6), "the moved-then-retyped rectangle is 2 x 2");
+
+    check(!tool.click(queryAt(camera, document, wb::Vec3(10.0, 0.0, 0.0))),
+          "a new first click places a corner");
+    check(!tool.hasLastSize(), "starting the next shape ends the resize window");
+
+    wb::CircleTool circle(document, 24, "Circle");
+    circle.activate();
+    check(!circle.click(queryAt(camera, document, wb::Vec3(8.0, 8.0, 0.0))),
+          "first click sets the circle centre");
+    check(circle.click(queryAt(camera, document, wb::Vec3(9.0, 8.0, 0.0))),
+          "second click commits the circle");
+    check(circle.hasLastRadius(), "the committed circle accepts a typed radius");
+    check(circle.applyRadius(2.0), "a typed radius resizes the just-drawn circle");
+    check(document.mesh().vertexCount() == 28,
+          "resizing replaces the 24-gon in place, got " +
+              std::to_string(document.mesh().vertexCount()));
+    check(document.mesh().faceCount() == 2, "one rectangle and one circle remain");
+    checkValid(document, "after a typed circle resize");
+
+    // A different edit in between must not be undone to move the old shape.
+    document.addEdge(wb::Vec3(20.0, 0.0, 0.0), wb::Vec3(21.0, 0.0, 0.0));
+    check(!circle.applyRadius(3.0), "a resize is refused once another edit intervened");
+    check(document.looseEdges().size() == 1, "the intervening edit survives");
+}
+
 }  // namespace
 
 int main()
@@ -2086,6 +2153,7 @@ int main()
     picksFacesWithOpenings();
     crossingShapeSplitsTheFace();
     identityTransformRecordsNothing();
+    typedSizeResizesTheLastShape();
 
     if (g_failures == 0) {
         std::printf("tools_test: all checks passed\n");

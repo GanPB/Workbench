@@ -1247,13 +1247,15 @@ bool Viewport::submitMeasurement(const QString& text, QString* error)
             return fail(tr("Type width,depth — for example 20,30 in %1, or one length "
                            "for a square")
                             .arg(QString::fromLatin1(wb::unitSuffix(unit_))));
-        if (!rectangleTool_.hasCorner()) return fail(tr("Click the first corner first."));
+        if (!rectangleTool_.hasCorner() && !rectangleTool_.hasLastSize())
+            return fail(tr("Click the first corner first."));
         const double depth = values.size() == 2 ? values[1] : values.front();
         changed = rectangleTool_.applySize(values[0], depth);
     } else if (tool_ == ToolKind::Circle || tool_ == ToolKind::Polygon) {
         if (values.size() != 1) return fail(tr("Type a single radius."));
         wb::CircleTool& shape = tool_ == ToolKind::Circle ? circleTool_ : polygonTool_;
-        if (!shape.hasCentre()) return fail(tr("Click the centre first."));
+        if (!shape.hasCentre() && !shape.hasLastRadius())
+            return fail(tr("Click the centre first."));
         changed = shape.applyRadius(values.front());
     } else if (tool_ == ToolKind::Move) {
         if (values.size() != 1) return fail(tr("Move takes a single distance."));

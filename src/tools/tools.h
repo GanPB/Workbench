@@ -76,10 +76,14 @@ public:
     bool click(const InferQuery& query);
 
     /// Commits a rectangle of exactly `width` by `depth`, in the direction the
-    /// cursor currently points.
+    /// cursor currently points. When no corner is pending, applies to the
+    /// rectangle that was just committed, provided the user has not started
+    /// another shape since.
     bool applySize(double width, double depth);
     /// Previews the same rectangle without committing it.
     bool previewSize(double width, double depth);
+    /// True while the last committed rectangle can still be resized by typing.
+    bool hasLastSize() const { return hasLast_ && !hasCorner_; }
 
     const SnapHit& snap() const { return snap_; }
     const std::vector<Vec3>& previewLines() const { return preview_; }
@@ -92,12 +96,12 @@ public:
 private:
     double planeU(const Vec3& point) const;
     double planeV(const Vec3& point) const;
-    Vec3 pointAt(double u, double v) const;
     void updatePreview();
     /// The four corners of a width x depth rectangle leaving `corner_` towards
     /// the cursor, always wound counter-clockwise seen from above.
     std::vector<Vec3> corners(double width, double depth) const;
     bool place(double width, double depth);
+    bool resizeLast(double width, double depth);
 
     Document& document_;
     SnapHit snap_;
@@ -105,6 +109,16 @@ private:
     Vec3 corner_{0.0};
     Vec3 cursor_{0.0};
     bool hasCorner_ = false;
+    /// The just-finished rectangle, kept until the next click or tool change, so
+    /// typed dimensions retarget the shape they followed. Moving the cursor
+    /// does not clear it.
+    bool hasLast_ = false;
+    ShapePlane lastPlane_;
+    Vec3 lastCorner_{0.0};
+    Vec3 lastCursor_{0.0};
+    /// Revision right after the commit, so a resize never undoes some other
+    /// edit that happened in between.
+    std::uint64_t lastRevision_ = 0;
     std::vector<Vec3> preview_;
 };
 
@@ -132,9 +146,13 @@ public:
 
     void hover(const InferQuery& query);
     bool click(const InferQuery& query);
+    /// Commits the pending circle, or resizes the circle that was just
+    /// committed when no centre is pending.
     bool applyRadius(double radius);
     /// Shows a radius of `radius` without committing the face.
     bool previewRadius(double radius);
+    /// True while the last committed circle can still be resized by typing.
+    bool hasLastRadius() const { return hasLast_ && !hasCentre_; }
 
     const SnapHit& snap() const { return snap_; }
     const std::vector<Vec3>& previewLines() const { return preview_; }
@@ -142,6 +160,7 @@ public:
 
 private:
     bool commit(double radius);
+    bool resizeLast(double radius);
     void updatePreview();
 
     Document& document_;
@@ -152,6 +171,16 @@ private:
     Vec3 centre_{0.0};
     double radius_ = 0.0;
     bool hasCentre_ = false;
+    /// The just-finished face, kept until the next click or tool change. Moving
+    /// the cursor does not clear it.
+    bool hasLast_ = false;
+    ShapePlane lastPlane_;
+    Vec3 lastCentre_{0.0};
+    double lastRadius_ = 0.0;
+    int lastSegments_ = 0;
+    /// Revision right after the commit, so a resize never undoes some other
+    /// edit that happened in between.
+    std::uint64_t lastRevision_ = 0;
     std::vector<Vec3> preview_;
 };
 

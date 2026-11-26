@@ -238,9 +238,44 @@ std::string LineTool::prompt(Unit unit) const
 // Rectangle
 // ---------------------------------------------------------------------------
 
+namespace {
+
+/// Corners of a `width` x `depth` rectangle leaving `corner` towards `cursor`,
+/// wound counter-clockwise in (u, v). Shared by the pending shape and by a
+/// typed correction of the shape that was just committed.
+std::vector<Vec3> rectangleCorners(const ShapePlane& plane, const Vec3& corner,
+                                   const Vec3& cursor, double width, double depth)
+{
+    const auto planeU = [&plane](const Vec3& point) {
+        return glm::dot(point - plane.origin, plane.u);
+    };
+    const auto planeV = [&plane](const Vec3& point) {
+        return glm::dot(point - plane.origin, plane.v);
+    };
+    const auto pointAt = [&plane](double u, double v) {
+        return plane.origin + plane.u * u + plane.v * v;
+    };
+
+    // A typed size sets the dimensions but the quadrant still comes from where
+    // the mouse is.
+    const double cu = planeU(corner);
+    const double cv = planeV(corner);
+    const double sx = planeU(cursor) >= cu ? 1.0 : -1.0;
+    const double sy = planeV(cursor) >= cv ? 1.0 : -1.0;
+    const double u0 = std::min(cu, cu + sx * width);
+    const double u1 = std::max(cu, cu + sx * width);
+    const double v0 = std::min(cv, cv + sy * depth);
+    const double v1 = std::max(cv, cv + sy * depth);
+
+    return {pointAt(u0, v0), pointAt(u1, v0), pointAt(u1, v1), pointAt(u0, v1)};
+}
+
+}  // namespace
+
 void RectangleTool::activate()
 {
     hasCorner_ = false;
+    hasLast_ = false;
     snap_ = SnapHit{};
     plane_ = ShapePlane{};
     preview_.clear();
@@ -251,6 +286,8 @@ void RectangleTool::cancel() { activate(); }
 void RectangleTool::hover(const InferQuery& query)
 {
     preview_.clear();
+    // Moving the cursor keeps the typed-correction window open: it is a natural
+    // movement right after finishing a shape. Only a click clears it.
     if (!query.camera) {
         snap_ = SnapHit{};
         return;
@@ -267,6 +304,8 @@ bool RectangleTool::click(const InferQuery& query)
     if (!snap_.valid) return false;
 
     if (!hasCorner_) {
+        // Starting the next shape closes the window for a typed correction.
+        hasLast_ = false;
         corner_ = snap_.point;
         plane_ = planeAt(query, snap_);
         if (!plane_.valid) return false;
@@ -283,6 +322,13 @@ bool RectangleTool::click(const InferQuery& query)
     const bool changed = document_.addFace(corners(width, depth));
     hasCorner_ = false;
     preview_.clear();
+    if (changed) {
+        hasLast_ = true;
+        lastPlane_ = plane_;
+        lastCorner_ = corner_;
+        lastCursor_ = cursor_;
+        lastRevision_ = document_.revision();
+    }
     return changed;
 }
 
@@ -296,26 +342,9 @@ double RectangleTool::planeV(const Vec3& point) const
     return glm::dot(point - plane_.origin, plane_.v);
 }
 
-Vec3 RectangleTool::pointAt(double u, double v) const
-{
-    return plane_.origin + plane_.u * u + plane_.v * v;
-}
-
 std::vector<Vec3> RectangleTool::corners(double width, double depth) const
 {
-    // Axis-aligned in the shape plane, towards the cursor: a typed size sets the
-    // dimensions but the quadrant still comes from where the mouse is.
-    const double cu = planeU(corner_);
-    const double cv = planeV(corner_);
-    const double sx = planeU(cursor_) >= cu ? 1.0 : -1.0;
-    const double sy = planeV(cursor_) >= cv ? 1.0 : -1.0;
-    const double u0 = std::min(cu, cu + sx * width);
-    const double u1 = std::max(cu, cu + sx * width);
-    const double v0 = std::min(cv, cv + sy * depth);
-    const double v1 = std::max(cv, cv + sy * depth);
-
-    // Counter-clockwise in (u, v), so the face winds along the plane normal.
-    return {pointAt(u0, v0), pointAt(u1, v0), pointAt(u1, v1), pointAt(u0, v1)};
+    return rectangleCorners(plane_, corner_, cursor_, width, depth);
 }
 
 bool RectangleTool::place(double width, double depth)
@@ -324,20 +353,56 @@ bool RectangleTool::place(double width, double depth)
     const bool changed = document_.addFace(corners(width, depth));
     hasCorner_ = false;
     preview_.clear();
+    if (changed) {
+        hasLast_ = true;
+        lastPlane_ = plane_;
+        lastCorner_ = corner_;
+        lastCursor_ = cursor_;
+        lastRevision_ = document_.revision();
+    }
     return changed;
 }
 
 bool RectangleTool::applySize(double width, double depth)
 {
-    if (!hasCorner_ || width <= kWeldTolerance || depth <= kWeldTolerance) return false;
-    return place(width, depth);
+    if (width <= kWeldTolerance || depth <= kWeldTolerance) return false;
+    if (hasCorner_) return place(width, depth);
+    return resizeLast(width, depth);
+}
+
+bool RectangleTool::resizeLast(double width, double depth)
+{
+    if (!hasLast_ || hasCorner_ || !lastPlane_.valid) return false;
+    if (width <= kWeldTolerance || depth <= kWeldTolerance) return false;
+    // The rectangle's own step must still be the last edit, or undoing it would
+    // throw away something else.
+    if (document_.revision() != lastRevision_) return false;
+
+    const std::vector<Vec3> points =
+        rectangleCorners(lastPlane_, lastCorner_, lastCursor_, width, depth);
+    if (!document_.undo()) return false;
+    if (!document_.addFace(points)) {
+        document_.redo();  // put the rectangle we replaced back
+        return false;
+    }
+    lastRevision_ = document_.revision();
+    preview_.clear();
+    return true;
 }
 
 bool RectangleTool::previewSize(double width, double depth)
 {
-    if (!hasCorner_ || width <= kWeldTolerance || depth <= kWeldTolerance) return false;
+    if (width <= kWeldTolerance || depth <= kWeldTolerance) return false;
 
-    const std::vector<Vec3> points = corners(width, depth);
+    std::vector<Vec3> points;
+    if (hasCorner_) {
+        points = corners(width, depth);
+    } else if (hasLast_ && lastPlane_.valid) {
+        points = rectangleCorners(lastPlane_, lastCorner_, lastCursor_, width, depth);
+    } else {
+        return false;
+    }
+
     preview_.clear();
     for (std::size_t i = 0; i < points.size(); ++i) {
         preview_.push_back(points[i]);
@@ -360,7 +425,9 @@ void RectangleTool::updatePreview()
 
 std::string RectangleTool::prompt(Unit unit) const
 {
-    if (!hasCorner_) return "Rectangle: click the first corner";
+    if (!hasCorner_)
+        return hasLast_ ? "Rectangle: type a new width,depth to resize the last one"
+                        : "Rectangle: click the first corner";
     if (!snap_.valid) return "Rectangle: click the opposite corner, or type width,depth";
 
     return "Rectangle: " + formatLength(width(), unit) + " x " + formatLength(depth(), unit) +
@@ -899,11 +966,27 @@ std::string EraserTool::prompt(Unit) const
 
 namespace {
 constexpr double kTwoPi = 6.283185307179586476925286766559;
+
+/// The closed polyline of a circle or polygon in its plane. Shared by the
+/// pending shape and by a typed correction of the shape just committed.
+std::vector<Vec3> circleLoop(const ShapePlane& plane, const Vec3& centre, double radius,
+                             int segments)
+{
+    std::vector<Vec3> points;
+    points.reserve(static_cast<std::size_t>(segments));
+    for (int i = 0; i < segments; ++i) {
+        const double angle = kTwoPi * static_cast<double>(i) / static_cast<double>(segments);
+        points.push_back(centre + plane.u * (radius * std::cos(angle)) +
+                         plane.v * (radius * std::sin(angle)));
+    }
+    return points;
+}
 }  // namespace
 
 void CircleTool::activate()
 {
     hasCentre_ = false;
+    hasLast_ = false;
     radius_ = 0.0;
     snap_ = SnapHit{};
     plane_ = ShapePlane{};
@@ -915,6 +998,8 @@ void CircleTool::cancel() { activate(); }
 void CircleTool::hover(const InferQuery& query)
 {
     preview_.clear();
+    // Moving the cursor keeps the typed-correction window open; only a click
+    // starts the next shape and clears it.
     if (!query.camera) {
         snap_ = SnapHit{};
         return;
@@ -936,6 +1021,8 @@ bool CircleTool::click(const InferQuery& query)
     if (!snap_.valid) return false;
 
     if (!hasCentre_) {
+        // Starting the next shape closes the window for a typed correction.
+        hasLast_ = false;
         centre_ = snap_.point;
         plane_ = planeAt(query, snap_);
         if (!plane_.valid) return false;
@@ -955,15 +1042,56 @@ void CircleTool::setSegments(int segments)
 
 bool CircleTool::applyRadius(double radius)
 {
-    if (!hasCentre_) return false;
-    return commit(radius);
+    if (radius <= kWeldTolerance) return false;
+    if (hasCentre_) return commit(radius);
+    return resizeLast(radius);
+}
+
+bool CircleTool::resizeLast(double radius)
+{
+    if (!hasLast_ || hasCentre_ || !lastPlane_.valid) return false;
+    if (radius <= kWeldTolerance) return false;
+    // The circle's own step must still be the last edit, or undoing it would
+    // throw away something else.
+    if (document_.revision() != lastRevision_) return false;
+
+    const std::vector<Vec3> points = circleLoop(lastPlane_, lastCentre_, radius, lastSegments_);
+    if (!document_.undo()) return false;
+    if (!document_.addFace(points)) {
+        document_.redo();  // put the circle we replaced back
+        return false;
+    }
+    lastRadius_ = radius;
+    lastRevision_ = document_.revision();
+    preview_.clear();
+    return true;
 }
 
 bool CircleTool::previewRadius(double radius)
 {
-    if (!hasCentre_ || radius <= kWeldTolerance) return false;
-    radius_ = radius;
-    updatePreview();
+    if (radius <= kWeldTolerance) return false;
+
+    ShapePlane plane = plane_;
+    Vec3 centre = centre_;
+    int segments = segments_;
+    if (!hasCentre_) {
+        if (!hasLast_ || !lastPlane_.valid) return false;
+        plane = lastPlane_;
+        centre = lastCentre_;
+        segments = lastSegments_;
+    } else {
+        radius_ = radius;
+    }
+
+    const std::vector<Vec3> points = circleLoop(plane, centre, radius, segments);
+    preview_.clear();
+    for (std::size_t i = 0; i < points.size(); ++i) {
+        preview_.push_back(points[i]);
+        preview_.push_back(points[(i + 1) % points.size()]);
+    }
+    // The radius line, as SketchUp shows while you drag.
+    preview_.push_back(centre);
+    preview_.push_back(points.front());
     return true;
 }
 
@@ -971,17 +1099,17 @@ bool CircleTool::commit(double radius)
 {
     if (!hasCentre_ || radius <= kWeldTolerance) return false;
 
-    std::vector<Vec3> points;
-    points.reserve(static_cast<std::size_t>(segments_));
-    for (int i = 0; i < segments_; ++i) {
-        const double angle = kTwoPi * static_cast<double>(i) / static_cast<double>(segments_);
-        points.push_back(centre_ + plane_.u * (radius * std::cos(angle)) +
-                         plane_.v * (radius * std::sin(angle)));
-    }
-
-    const bool changed = document_.addFace(points);
+    const bool changed = document_.addFace(circleLoop(plane_, centre_, radius, segments_));
     hasCentre_ = false;
     preview_.clear();
+    if (changed) {
+        hasLast_ = true;
+        lastPlane_ = plane_;
+        lastCentre_ = centre_;
+        lastRadius_ = radius;
+        lastSegments_ = segments_;
+        lastRevision_ = document_.revision();
+    }
     return changed;
 }
 
@@ -990,25 +1118,23 @@ void CircleTool::updatePreview()
     preview_.clear();
     if (!hasCentre_ || radius_ <= kWeldTolerance) return;
 
-    const auto pointAt = [this](int index) {
-        const double angle = kTwoPi * static_cast<double>(index) / static_cast<double>(segments_);
-        return centre_ + plane_.u * (radius_ * std::cos(angle)) +
-               plane_.v * (radius_ * std::sin(angle));
-    };
-
-    for (int i = 0; i < segments_; ++i) {
-        preview_.push_back(pointAt(i));
-        preview_.push_back(pointAt((i + 1) % segments_));
+    const std::vector<Vec3> points = circleLoop(plane_, centre_, radius_, segments_);
+    for (std::size_t i = 0; i < points.size(); ++i) {
+        preview_.push_back(points[i]);
+        preview_.push_back(points[(i + 1) % points.size()]);
     }
 
     // The radius line, as SketchUp shows while you drag.
     preview_.push_back(centre_);
-    preview_.push_back(pointAt(0));
+    preview_.push_back(points.front());
 }
 
 std::string CircleTool::prompt(Unit unit) const
 {
     const std::string name(label_);
+    if (!hasCentre_ && hasLast_)
+        return name + ": radius " + formatLength(lastRadius_, unit) +
+               " - type a new radius to resize the last one";
     if (!hasCentre_) return name + ": click the centre";
     return name + ": radius " + formatLength(radius_, unit) +
            " - click a point on the edge, or type a radius";

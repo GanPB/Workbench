@@ -2,9 +2,46 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
-Last updated: 2026-11-26 (session 47: hole-aware edits and crossing-shape splits)
+Last updated: 2026-11-26 (session 48: typed corrections for the last shape)
 Current milestone: **M1–M6 — done**, edge fillets and multi-loop holes implemented
 Next milestone: hole-aware fillets and coplanar merge
+
+## Session 48 — typed dimensions resize the shape just drawn
+
+Finished the in-progress change in `src/tools/tools.h`: after a rectangle, circle or polygon is
+committed, the Measurements box retargets that shape instead of requiring a new one.
+
+- `RectangleTool` and `CircleTool` keep the last commit's plane, anchor, cursor direction, radius
+  or size, and the document revision. `applySize`/`applyRadius` fall through to
+  `resizeLast` when no corner or centre is pending; `previewSize`/`previewRadius` show the corrected
+  outline before Enter. Repeated typed sizes keep resizing the same shape.
+- `resizeLast` undoes the shape's own step and re-adds it at the typed size, so the change remains
+  one undo step and the face is replaced rather than stacked. A revision guard refuses the resize
+  if any other edit happened in between, and a refused re-add redoes the original shape. The vertex
+  and face counts are unchanged for a same-segment resize.
+- Only a click (starting the next shape), Esc, or a tool change ends the correction window. Moving
+  the cursor deliberately keeps it open, since that is a natural movement after finishing a shape;
+  the prompt says so while it is open. `Viewport::submitMeasurement` now accepts typed input when
+  `hasLastSize()`/`hasLastRadius()` is true instead of asking for the first click.
+
+### Verification
+
+```
+cmake --build build            -> succeeds, no warnings
+ctest --output-on-failure      -> 6/6 passed
+```
+
+Also renamed a shadowed `probes` local in `tests/render_smoke.cpp` (a `-Wshadow` warning the
+previous session left behind), so the build is warning-free again.
+
+New `tools_test::typedSizeResizesTheLastShape`: a clicked 4x3 rectangle is retyped to 2x2 and 1x1,
+keeping one face and four vertices with exact areas, and one undo removes it; moving the cursor then
+retyping still resizes the just-drawn 3x3, while starting the next corner closes the window; a
+circle is retyped from radius 1 to 2 while the vertex count stays 24 + 4, and a resize is refused
+after an unrelated edit.
+
+Agent-generated screenshots were removed from the tree and `build/`; the `render_smoke` test still
+writes its own image into `build/` and that is expected.
 
 ## Session 47 — hole-aware push/pull, offset, crossing shapes, and edge edits
 

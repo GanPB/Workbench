@@ -631,10 +631,10 @@ int main(int argc, char** argv)
             int openingY = 0;
             int ringX = 0;
             int ringY = 0;
-            const bool probes = projectToPixel(holeViewProjection, {2.0, 2.0, 0.0}, openingX,
-                                               openingY) &&
-                                projectToPixel(holeViewProjection, {0.5, 0.5, 0.0}, ringX, ringY);
-            if (!probes) {
+            const bool projected = projectToPixel(holeViewProjection, {2.0, 2.0, 0.0}, openingX,
+                                                  openingY) &&
+                                   projectToPixel(holeViewProjection, {0.5, 0.5, 0.0}, ringX, ringY);
+            if (!projected) {
                 std::printf("render_smoke: hole probes project off-screen\n");
                 ok = false;
             } else {
