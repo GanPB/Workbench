@@ -598,6 +598,101 @@ void testPushOnDetachedFigureKeepsItsFloor()
     checkValid(mesh, "after pushing a side of a detached volume");
 }
 
+/// The user's sequence: a cube, its top split in two, one half extruded with
+/// Ctrl, then a side face of that new volume. Every step has to leave the
+/// earlier geometry alone and build its own volume on fresh vertices, so the
+/// pieces behave as independent objects.
+void testExtrudeChainStandsVolumesApart()
+{
+    wb::Mesh mesh;
+    mesh.addFaceWelded({{0.0, 0.0, 0.0}, {2.0, 0.0, 0.0}, {2.0, 2.0, 0.0}, {0.0, 2.0, 0.0}});
+    const int top = mesh.extrudeFace(0, 1.0);
+    check(top >= 0 && mesh.faceCount() == 6, "the box is built, got " + topology(mesh));
+    if (top < 0) return;
+
+    // Splits the top into halves along x = 1, with a vertex on each top edge.
+    const auto same = [](const wb::Vec3& a, const wb::Vec3& b) {
+        return glm::distance(a, b) <= 1e-9;
+    };
+    const auto edgeAt = [&mesh, &same](const wb::Vec3& a, const wb::Vec3& b) {
+        for (int h = 0; h < mesh.halfEdgeCount(); ++h) {
+            const wb::HalfEdge& edge = mesh.halfEdges()[h];
+            if (edge.next < 0) continue;
+            const wb::Vec3 from = mesh.vertices()[edge.origin].position;
+            const wb::Vec3 to = mesh.vertices()[mesh.halfEdges()[edge.next].origin].position;
+            if ((same(from, a) && same(to, b)) || (same(from, b) && same(to, a))) return h;
+        }
+        return -1;
+    };
+    const auto vertexAt = [&mesh, &same](const wb::Vec3& point) {
+        for (int index = 0; index < mesh.vertexCount(); ++index)
+            if (same(mesh.vertices()[index].position, point)) return index;
+        return -1;
+    };
+
+    check(mesh.splitEdge(edgeAt({0.0, 0.0, 1.0}, {2.0, 0.0, 1.0}), {1.0, 0.0, 1.0}) >= 0,
+          "the front top edge gets a midpoint");
+    check(mesh.splitEdge(edgeAt({0.0, 2.0, 1.0}, {2.0, 2.0, 1.0}), {1.0, 2.0, 1.0}) >= 0,
+          "the back top edge gets a midpoint");
+    check(mesh.splitFace(top, vertexAt({1.0, 0.0, 1.0}), vertexAt({1.0, 2.0, 1.0})),
+          "the top is split into two halves");
+
+    int half = -1;
+    for (int face = 0; face < mesh.faceCount(); ++face)
+        if (mesh.faceNormal(face).z > 0.99 && mesh.faceCenter(face).z > 0.9 &&
+            mesh.faceCenter(face).x < 1.0)
+            half = face;
+    check(half >= 0, "one half of the split top is found");
+    if (half < 0) return;
+
+    /// True when every face at or after `firstFace` is built from vertices the
+    /// mesh did not have before the step.
+    const auto newFacesAreIndependent = [&mesh](int firstFace, int oldVertexCount) {
+        for (int face = firstFace; face < mesh.faceCount(); ++face) {
+            for (int vertex : mesh.faceLoop(face))
+                if (vertex < oldVertexCount) return false;
+            for (const std::vector<int>& hole : mesh.faceLoops(face))
+                for (int vertex : hole)
+                    if (vertex < oldVertexCount) return false;
+        }
+        return true;
+    };
+
+    // Ctrl on the half: a volume standing on it, built on its own vertices.
+    const int oldVertexCount = mesh.vertexCount();
+    const int cap = mesh.extrudeFace(half, 0.5, true);
+    check(cap >= 0, "Ctrl extrudes the half into a new volume");
+    check(mesh.faceCount() == 12, "four walls and a cap are added, got " + topology(mesh));
+    check(newFacesAreIndependent(mesh.faceCount() - 5, oldVertexCount),
+          "the new volume owns its own vertices instead of reusing the half's");
+
+    const wb::Vec3 floorCentre = mesh.faceCenter(half);
+    check(mesh.moveFaces({cap}, wb::Vec3(0.0, 0.0, 0.5)), "the new cap can be moved on its own");
+    check(near(mesh.faceCenter(half).z, floorCentre.z, 1e-9) &&
+              near(mesh.faceCenter(half).x, floorCentre.x, 1e-9) &&
+              near(mesh.faceCenter(half).y, floorCentre.y, 1e-9),
+          "moving the cap leaves the face it stands on where it was");
+
+    // A side face of the new volume. It has no stitched floor of its own, so a
+    // plain push stands another volume on it; Ctrl is not what decides here.
+    int side = -1;
+    for (int face = 0; face < mesh.faceCount(); ++face) {
+        const wb::Vec3 centre = mesh.faceCenter(face);
+        if (mesh.faceNormal(face).y < -0.99 && centre.x < 1.0 && centre.z > 1.0) side = face;
+    }
+    check(side >= 0, "a side of the new volume is found");
+    if (side < 0) return;
+
+    const int beforeSecond = mesh.faceCount();
+    const int secondOldVertices = mesh.vertexCount();
+    check(mesh.extrudeFace(side, 0.2, false) >= 0,
+          "a plain push on that side builds another volume");
+    check(mesh.faceCount() == beforeSecond + 5, "another five faces appear, got " + topology(mesh));
+    check(newFacesAreIndependent(beforeSecond, secondOldVertices),
+          "the second volume owns its own vertices too");
+    checkValid(mesh, "after extruding a side of a detached volume");
+}
+
 void testMovingFacesFreely()
 {
     // Move is push/pull without the normal: the same vertices travel, the
@@ -1082,6 +1177,7 @@ int main()
     testPushingThroughTheFarSide();
     testSplitSidePushDoesNotOverlapBottom();
     testPushOnDetachedFigureKeepsItsFloor();
+    testExtrudeChainStandsVolumesApart();
     testMovingFacesFreely();
     testSplittingAFaceWithAnInnerLoop();
     testFilletingEdges();

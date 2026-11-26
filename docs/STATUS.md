@@ -2,9 +2,47 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
-Last updated: 2026-11-26 (session 66: Escape cancels the action, not the component)
+Last updated: 2026-11-26 (session 67: checked what Ctrl push/pull creates)
 Current milestone: **M1–M6 — done**, edge fillets and multi-loop holes implemented
 Next milestone: reusable component instances and independent component definitions
+
+## Session 67 — what Ctrl push/pull actually creates
+
+Asked: a cube, its top split, then a face extruded — is that a new object, and does extruding a
+side face of that new object create yet another one? Expected only with Ctrl.
+
+Checked with the kernel directly (no behaviour changed):
+
+- Ctrl on one half of the split top gives 12 faces and 8 new vertices, none shared with the half it
+  stands on. Moving the new cap leaves the face underneath exactly where it was, so the volume is
+  independent geometry, not part of the same surface.
+- Extruding a side face of that volume adds another five faces on 8 more fresh vertices. This
+  happens **without** Ctrl as well: the side has a border edge along its private base, so the push
+  cannot move the face without lifting that base off the floor the volume stands on. `border > 0`
+  sends every such push to `extrudeFaceDetached` (session 34), with or without Ctrl.
+- A plain push on half of a divided top also builds a detached volume, because the neighbouring
+  half would have to be bent into a ramp (`NeighbourEffect::Tilt`, session 31).
+- Neither result is a group or component. The Collections panel lists nothing new and clicking one
+  face selects only that face; the volumes are separate geometry inside the same shared mesh.
+
+So "a new object per Ctrl push" holds for the geometry but not for object identity, and the plain
+push creates new volumes too. Both are the documented fallbacks in `docs/USER_GUIDE.md`, not
+accidents; changing either is real work:
+
+- plain push that stays on the same solid needs the neighbouring faces split along the seam (a
+  vertical step) instead of being left untouched;
+- a Ctrl volume that can be pushed on its sides needs to own its floor, which means sharing the
+  face it stands on rather than copying its boundary.
+
+### Verification
+
+```
+cmake --build build        -> succeeds, no compiler warnings
+ctest --output-on-failure  -> 6/6 passed (render_smoke included)
+```
+
+New `kernel_test::testExtrudeChainStandsVolumesApart` pins the measured behaviour: counts, fresh
+vertices for both new volumes, and the floor staying put when the cap moves.
 
 ## Session 66 — Escape unwinds one layer at a time
 
