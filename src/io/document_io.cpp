@@ -12,7 +12,7 @@
 namespace wb {
 namespace {
 
-constexpr int kFormatVersion = 2;
+constexpr int kFormatVersion = 3;
 
 std::string cleanText(const std::string& text)
 {
@@ -83,9 +83,14 @@ bool saveDocument(const Document& document, std::ostream& out, std::string* erro
     const Mesh& mesh = document.mesh();
     for (int face = 0; face < mesh.faceCount(); ++face) {
         out << "face";
-        for (int vertex : mesh.faceLoop(face)) {
-            const Vec3& position = mesh.vertices()[vertex].position;
-            out << ' ' << position.x << ' ' << position.y << ' ' << position.z;
+        bool firstLoop = true;
+        for (const std::vector<int>& loop : mesh.faceLoops(face)) {
+            if (!firstLoop) out << " |";
+            firstLoop = false;
+            for (int vertex : loop) {
+                const Vec3& position = mesh.vertices()[vertex].position;
+                out << ' ' << position.x << ' ' << position.y << ' ' << position.z;
+            }
         }
         out << "\n";
     }
@@ -189,13 +194,30 @@ bool loadDocument(Document& document, std::istream& in, std::string* error)
         };
 
         if (kind == "face") {
-            std::vector<Vec3> polygon;
-            Vec3 point;
-            while (parsePoint(stream, &point)) polygon.push_back(point);
-            if (!atEnd(stream)) return bad("malformed face coordinates.");
-            if (polygon.size() < 3) return bad("a face needs at least three corners.");
-            if (!usableFace(polygon)) return bad("a face is degenerate or non-planar.");
-            if (!loaded.addFace(polygon)) return bad("a face could not be rebuilt.");
+            std::string rest;
+            std::getline(stream, rest);
+            rest = trimLeft(rest);
+
+            std::vector<std::vector<Vec3>> loops;
+            std::size_t start = 0;
+            while (start <= rest.size()) {
+                const std::size_t bar = rest.find('|', start);
+                std::istringstream segment(rest.substr(start, bar - start));
+                std::vector<Vec3> polygon;
+                Vec3 point;
+                while (parsePoint(segment, &point)) polygon.push_back(point);
+                if (!atEnd(segment)) return bad("malformed face coordinates.");
+                if (polygon.size() < 3) return bad("a face needs at least three corners.");
+                if (!usableFace(polygon)) return bad("a face is degenerate or non-planar.");
+                loops.push_back(std::move(polygon));
+                if (bar == std::string::npos) break;
+                start = bar + 1;
+            }
+            if (loops.empty()) return bad("a face needs at least three corners.");
+
+            std::vector<std::vector<Vec3>> holes(loops.begin() + 1, loops.end());
+            if (!loaded.addFaceWithHoles(loops.front(), holes))
+                return bad("a face could not be rebuilt.");
         } else if (kind == "edge" || kind == "guide") {
             Vec3 a;
             Vec3 b;

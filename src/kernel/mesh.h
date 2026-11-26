@@ -33,10 +33,13 @@ struct HalfEdge {
     int edgeId = -1;
 };
 
-/// A planar polygon. `normal` is derived from the loop winding (right-hand
-/// rule), so CCW when seen from the outside.
+/// A planar polygon. `normal` is derived from the outer loop's winding
+/// (right-hand rule), so CCW when seen from the outside. `holes` holds the
+/// first half-edge of each inner boundary cycle; those cycles wind the other way
+/// and are not part of the outer loop.
 struct Face {
     int halfEdge = -1;
+    std::vector<int> holes;
     Vec3 normal{0.0, 0.0, 1.0};
     /// Stable identity; see Vertex::id.
     int id = -1;
@@ -53,24 +56,37 @@ public:
     /// This is what makes geometry stick together when the user draws on it.
     int addVertexWelded(const Vec3& position);
 
-    /// Adds a planar face from vertex indices, linking shared edges. Returns -1
-    /// when the loop is degenerate, or when it would put a third face on an
-    /// edge (non-manifold), or when it reuses an edge in the same direction.
-    int addFace(const std::vector<int>& loop);
+    /// Adds a planar face from vertex indices, linking shared edges. `holes` are
+    /// inner boundary loops in the same plane; their winding is normalised to
+    /// run opposite to the outer loop. Returns -1 when a loop is degenerate, when
+    /// it would put a third face on an edge (non-manifold), or when it reuses an
+    /// edge in the same direction.
+    int addFace(const std::vector<int>& loop,
+                const std::vector<std::vector<int>>& holes = {});
 
-    /// Welds the polygon's corners to existing vertices, then adds the face.
-    int addFaceWelded(const std::vector<Vec3>& polygon);
+    /// Welds the polygon's corners (and each hole's corners) to existing
+    /// vertices, then adds the face.
+    int addFaceWelded(const std::vector<Vec3>& polygon,
+                      const std::vector<std::vector<Vec3>>& holes = {});
 
     /// Merges adjacent coplanar faces, removing the edges between them: the
     /// heal step after an edit. Returns the number of merges performed.
     int mergeCoplanarFaces();
 
-    /// Splits `face` around a smaller polygon that lies entirely inside it, in
-    /// the same plane. The outer face becomes a ring of simple faces and the
-    /// inner polygon becomes a new face, so the plane stays covered exactly
-    /// once instead of holding two stacked coplanar faces. Returns the inner
-    /// face index, or -1 when no clean ring can be built.
+    /// Draws a smaller polygon entirely inside `face`, in the same plane. The
+    /// outer face gains an inner boundary (a hole) and the polygon becomes a
+    /// new face filling that hole, so the plane stays covered exactly once and
+    /// repeated shapes give a face with several loops. Returns the inner face
+    /// index, or -1 when the polygon is not strictly inside the face.
     int splitFaceByInnerLoop(int face, const std::vector<Vec3>& innerLoop);
+
+    /// Draws `polygon` on `face`'s plane when it crosses the face boundary.
+    /// Builds the planar arrangement of the face and the polygon, then replaces
+    /// the face with every arrangement cell inside the face or the polygon.
+    /// The result is their union, covered exactly once, so no coplanar faces
+    /// stack. Returns a new face index, or -1 when the polygon is not on the
+    /// face's plane or the arrangement fails.
+    int splitFaceByPolygon(int face, const std::vector<Vec3>& polygon);
 
     /// Flat per-face colour. An unset face uses the renderer's default. The
     /// colour is keyed by the face's stable id, so it survives splits and
@@ -88,10 +104,11 @@ public:
     int splitEdge(int halfEdge, const Vec3& position);
 
     /// Cuts `face` along the chord a-b, where both vertices are on that face's
-    /// loop and are not adjacent. The two resulting faces keep the original
-    /// winding, and the chord is shared between them. The first new face
-    /// reuses `face`'s slot; the second is appended. Returns false on failure
-    /// (the mesh is untouched).
+    /// outer loop and are not adjacent. The two resulting faces keep the
+    /// original winding, and the chord is shared between them. Openings stay
+    /// with the half that contains them; a chord through an opening is refused.
+    /// The first new face reuses `face`'s slot; the second is appended. Returns
+    /// false on failure (the mesh is untouched).
     bool splitFace(int face, int vertexA, int vertexB);
 
     /// Removes a face. Edges that belonged only to it disappear with it; edges it
@@ -101,14 +118,18 @@ public:
     /// Eraser on an edge. Coplanar neighbours heal into one face; a hard edge
     /// (the edge of a box, where the two faces meet at an angle) takes both
     /// faces with it, and a border edge takes the single face that used it.
+    /// Openings are preserved across an outer merge, and erasing the seam
+    /// between a ring and an exact fill face dissolves that opening. Seams
+    /// between two openings, or a partially filled opening, are refused.
     /// Returns false when the mesh could not be rebuilt.
     bool eraseEdge(int halfEdge);
 
     /// Offset: replaces `face` with an inner face plus a ring of quads between
     /// the old and new boundary, all in the face plane. Positive moves the
-    /// boundary outward, negative inward. The inner face keeps the original
-    /// face's id. Returns the inner face index, or -1 when the offset is
-    /// degenerate or self-intersecting.
+    /// boundary outward, negative inward. Every loop of a face with openings is
+    /// offset together, so growing the face shrinks its openings and shrinking
+    /// it grows them. The inner face keeps the original face's id. Returns the
+    /// inner face index, or -1 when the offset is degenerate or self-intersecting.
     int offsetFace(int face, double distance);
 
     /// Rounds the edge at `halfEdge` by replacing it with a strip of `segments`
@@ -131,7 +152,8 @@ public:
     /// - no stitched edges: the face stays in place as the low cap, a wall is
     ///   built on every boundary edge, and a new cap is added at the offset. A
     ///   rectangle pulled off the ground therefore becomes a closed box, not an
-    ///   open shell.
+    ///   open shell. A face with openings becomes a ring solid: every loop gets
+    ///   a wall and the far cap keeps the same openings.
     /// - any edge stitched to a neighbour: the face is part of a surface, so its
     ///   vertices move and the neighbours stretch with it — pushing the top of a
     ///   box makes it taller, pushing a wall slides that wall and stretches the
@@ -202,8 +224,12 @@ public:
     int vertexIndexById(int id) const;
     int halfEdgeByEdgeId(int id) const;
 
-    /// Vertex loop of a face, in winding order.
+    /// Outer vertex loop of a face, in winding order.
     std::vector<int> faceLoop(int face) const;
+    /// Every loop of a face: the outer loop first, then each hole.
+    std::vector<std::vector<int>> faceLoops(int face) const;
+    const std::vector<int>& faceHoles(int face) const;
+    bool faceHasHoles(int face) const;
     Vec3 faceCenter(int face) const;
     Vec3 faceNormal(int face) const;
 
@@ -242,8 +268,12 @@ private:
     /// indices stable and assigning each new face the id in `faceIds`. Edges that
     /// still run between the same two vertices keep their id. Builds into a
     /// scratch mesh, so a failure changes nothing.
+    /// `holes`, when given, is parallel to `loops`; otherwise holes are carried
+    /// over from the old face with the same id. This keeps splits and erases
+    /// from silently filling existing openings.
     bool rebuildFromLoops(const std::vector<std::vector<int>>& loops,
-                          const std::vector<int>& faceIds);
+                          const std::vector<int>& faceIds,
+                          const std::vector<std::vector<std::vector<int>>>* holes = nullptr);
     /// Inserts `position` between two connected vertices in every loop that uses
     /// that edge, and returns the new vertex.
     int insertVertexOnEdge(int from, int to, const Vec3& position);

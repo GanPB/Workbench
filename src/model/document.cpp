@@ -190,6 +190,30 @@ int containingFaceForPolygon(const Mesh& mesh, const std::vector<Vec3>& polygon)
         }
         if (!inside) continue;
 
+        // An opening is not part of the face: the new polygon must stay outside
+        // every hole and must not enclose one.
+        const std::vector<std::vector<int>> loops = mesh.faceLoops(face);
+        for (std::size_t hi = 1; hi < loops.size() && inside; ++hi) {
+            std::vector<glm::dvec2> hole;
+            hole.reserve(loops[hi].size());
+            for (int vertex : loops[hi])
+                hole.push_back(dropAxis(mesh.vertices()[vertex].position, axis));
+
+            for (const glm::dvec2& point : inner) {
+                if (insidePolygon(hole, point) || pointOnPolygonBoundary(hole, point, 1e-9)) {
+                    inside = false;
+                    break;
+                }
+            }
+            for (const glm::dvec2& point : hole) {
+                if (insidePolygon(inner, point) || pointOnPolygonBoundary(inner, point, 1e-9)) {
+                    inside = false;
+                    break;
+                }
+            }
+        }
+        if (!inside) continue;
+
         bool crosses = false;
         for (std::size_t i = 0; i < inner.size() && !crosses; ++i) {
             for (std::size_t j = 0; j < outer.size(); ++j) {
@@ -200,7 +224,97 @@ int containingFaceForPolygon(const Mesh& mesh, const std::vector<Vec3>& polygon)
                 }
             }
         }
+        for (std::size_t hi = 1; hi < loops.size() && !crosses; ++hi) {
+            std::vector<glm::dvec2> hole;
+            hole.reserve(loops[hi].size());
+            for (int vertex : loops[hi])
+                hole.push_back(dropAxis(mesh.vertices()[vertex].position, axis));
+            for (std::size_t i = 0; i < inner.size() && !crosses; ++i) {
+                for (std::size_t j = 0; j < hole.size(); ++j) {
+                    if (segmentsTouch2(inner[i], inner[(i + 1) % inner.size()], hole[j],
+                                       hole[(j + 1) % hole.size()])) {
+                        crosses = true;
+                        break;
+                    }
+                }
+            }
+        }
         if (!crosses) return face;
+    }
+    return -1;
+}
+
+/// Coplanar face whose region overlaps `polygon` without strictly containing
+/// it. Used when a shape crosses a face boundary: the two must be split into
+/// their union instead of stacking a second face over the first.
+int overlappingFaceForPolygon(const Mesh& mesh, const std::vector<Vec3>& polygon)
+{
+    for (int face = 0; face < mesh.faceCount(); ++face) {
+        const std::vector<std::vector<int>> faceLoops = mesh.faceLoops(face);
+        if (faceLoops.empty() || faceLoops.front().size() < 3) continue;
+
+        const Vec3 normal = mesh.faceNormal(face);
+        const Vec3 origin = mesh.vertices()[faceLoops.front().front()].position;
+        bool coplanar = true;
+        for (const Vec3& point : polygon) {
+            if (std::abs(glm::dot(point - origin, normal)) > 1e-7) {
+                coplanar = false;
+                break;
+            }
+        }
+        if (!coplanar) continue;
+
+        const int axis = dominantAxis(normal);
+        std::vector<glm::dvec2> inner;
+        inner.reserve(polygon.size());
+        for (const Vec3& point : polygon) inner.push_back(dropAxis(point, axis));
+
+        std::vector<std::vector<glm::dvec2>> flatLoops;
+        flatLoops.reserve(faceLoops.size());
+        for (const std::vector<int>& loop : faceLoops) {
+            std::vector<glm::dvec2> flat;
+            flat.reserve(loop.size());
+            for (int vertex : loop) flat.push_back(dropAxis(mesh.vertices()[vertex].position, axis));
+            flatLoops.push_back(std::move(flat));
+        }
+
+        const auto inFace = [&](const glm::dvec2& point) {
+            if (!insidePolygon(flatLoops.front(), point)) return false;
+            for (std::size_t hi = 1; hi < flatLoops.size(); ++hi)
+                if (insidePolygon(flatLoops[hi], point)) return false;
+            return true;
+        };
+
+        bool overlaps = false;
+        for (const glm::dvec2& point : inner) {
+            if (inFace(point)) {
+                overlaps = true;
+                break;
+            }
+        }
+        if (!overlaps) {
+            for (const glm::dvec2& point : flatLoops.front()) {
+                if (insidePolygon(inner, point)) {
+                    overlaps = true;
+                    break;
+                }
+            }
+        }
+        if (!overlaps) {
+            for (std::size_t i = 0; i < inner.size() && !overlaps; ++i) {
+                for (const std::vector<glm::dvec2>& loop : flatLoops) {
+                    for (std::size_t j = 0; j < loop.size(); ++j) {
+                        if (segmentsTouch2(inner[i], inner[(i + 1) % inner.size()], loop[j],
+                                           loop[(j + 1) % loop.size()])) {
+                            overlaps = true;
+                            break;
+                        }
+                    }
+                    if (overlaps) break;
+                }
+            }
+        }
+        if (overlaps) return face;
     }
     return -1;
 }
@@ -217,25 +331,37 @@ Vec3 Document::snap(const Vec3& point) const
 
 bool Document::pointInFace(int face, const Vec3& point) const
 {
-    const std::vector<int> loop = mesh_.faceLoop(face);
-    if (loop.size() < 3) return false;
+    const std::vector<std::vector<int>> loops = mesh_.faceLoops(face);
+    if (loops.empty() || loops.front().size() < 3) return false;
 
     const Vec3 normal = mesh_.faceNormal(face);
     const int axis = dominantAxis(normal);
-    const Vec3 origin = mesh_.vertices()[loop.front()].position;
+    const Vec3 origin = mesh_.vertices()[loops.front().front()].position;
     if (std::abs(glm::dot(point - origin, normal)) > kOnEdgeTolerance) return false;
 
-    std::vector<glm::dvec2> polygon;
-    polygon.reserve(loop.size());
-    for (int index : loop) polygon.push_back(dropAxis(mesh_.vertices()[index].position, axis));
+    for (std::size_t loopIndex = 0; loopIndex < loops.size(); ++loopIndex) {
+        const std::vector<int>& loop = loops[loopIndex];
+        std::vector<glm::dvec2> polygon;
+        polygon.reserve(loop.size());
+        for (int index : loop)
+            polygon.push_back(dropAxis(mesh_.vertices()[index].position, axis));
 
-    if (insidePolygon(polygon, dropAxis(point, axis))) return true;
-
-    // A point on the boundary is inside: SketchUp lets you draw from an edge.
-    for (std::size_t i = 0; i < loop.size(); ++i) {
-        const Vec3& a = mesh_.vertices()[loop[i]].position;
-        const Vec3& b = mesh_.vertices()[loop[(i + 1) % loop.size()]].position;
-        if (distanceToSegment(a, b, point, nullptr) <= kOnEdgeTolerance) return true;
+        bool hit = insidePolygon(polygon, dropAxis(point, axis));
+        if (!hit) {
+            // A point on the boundary is inside: SketchUp lets you draw from an
+            // edge. On a hole boundary that means the point is on the edge, not
+            // on the face surface.
+            for (std::size_t i = 0; i < loop.size(); ++i) {
+                const Vec3& a = mesh_.vertices()[loop[i]].position;
+                const Vec3& b = mesh_.vertices()[loop[(i + 1) % loop.size()]].position;
+                if (distanceToSegment(a, b, point, nullptr) <= kOnEdgeTolerance) {
+                    hit = true;
+                    break;
+                }
+            }
+        }
+        if (!hit) continue;
+        return loopIndex == 0;  // outer boundary hits, hole boundary misses
     }
     return false;
 }
@@ -545,7 +671,39 @@ bool Document::addFace(const std::vector<Vec3>& polygon)
         return true;
     }
 
+    // A shape crossing a face boundary is not a stack of two coplanar faces:
+    // split the face along the shape so its footprint becomes real edges, and
+    // cover only the union. More than one coplanar face can be crossed, so
+    // repeat until no untouched face overlaps the shape.
+    bool split = false;
+    for (int pass = 0; pass < 16; ++pass) {
+        const int overlapping = overlappingFaceForPolygon(mesh_, cleaned);
+        if (overlapping < 0) break;
+        if (mesh_.splitFaceByPolygon(overlapping, cleaned) < 0) break;
+        split = true;
+    }
+    if (split) {
+        reconcileEntities(selected);
+        record(before);
+        touch();
+        return true;
+    }
+
     if (mesh_.addFaceWelded(cleaned) < 0) return false;
+    reconcileEntities(selected);
+    record(before);
+    touch();
+    return true;
+}
+
+bool Document::addFaceWithHoles(const std::vector<Vec3>& polygon,
+                                const std::vector<std::vector<Vec3>>& holes)
+{
+    if (polygon.size() < 3) return false;
+
+    const Snapshot before = snapshot();
+    const SelectionIds selected = selectionIds();
+    if (mesh_.addFaceWelded(polygon, holes) < 0) return false;
     reconcileEntities(selected);
     record(before);
     touch();

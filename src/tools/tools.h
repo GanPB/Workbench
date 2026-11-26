@@ -50,8 +50,18 @@ private:
     std::vector<Vec3> preview_;
 };
 
-/// Click-click rectangle, always on the ground plane (the plane of the face you
-/// start on arrives with the push/pull work).
+/// In-plane frame for drawing shapes on a face (or the ground): u x v = normal,
+/// so a counter-clockwise rectangle in (u, v) has the face's outward winding.
+struct ShapePlane {
+    Vec3 origin{0.0};
+    Vec3 normal{0.0, 0.0, 1.0};
+    Vec3 u{1.0, 0.0, 0.0};
+    Vec3 v{0.0, 1.0, 0.0};
+    bool valid = false;
+};
+
+/// Click-click rectangle, on the plane of the face under the first click (the
+/// ground when there is no face).
 class RectangleTool {
 public:
     explicit RectangleTool(Document& document) : document_(document) {}
@@ -76,10 +86,13 @@ public:
     std::string prompt(Unit unit) const;
 
     /// Size of the pending rectangle, zero when nothing is pending.
-    double width() const { return hasCorner_ ? std::abs(cursor_.x - corner_.x) : 0.0; }
-    double depth() const { return hasCorner_ ? std::abs(cursor_.y - corner_.y) : 0.0; }
+    double width() const { return hasCorner_ ? std::abs(planeU(cursor_) - planeU(corner_)) : 0.0; }
+    double depth() const { return hasCorner_ ? std::abs(planeV(cursor_) - planeV(corner_)) : 0.0; }
 
 private:
+    double planeU(const Vec3& point) const;
+    double planeV(const Vec3& point) const;
+    Vec3 pointAt(double u, double v) const;
     void updatePreview();
     /// The four corners of a width x depth rectangle leaving `corner_` towards
     /// the cursor, always wound counter-clockwise seen from above.
@@ -88,6 +101,7 @@ private:
 
     Document& document_;
     SnapHit snap_;
+    ShapePlane plane_;
     Vec3 corner_{0.0};
     Vec3 cursor_{0.0};
     bool hasCorner_ = false;
@@ -95,8 +109,9 @@ private:
 };
 
 /// Circle and polygon: a centre, then a radius (clicked or typed), committed as
-/// one N-sided face on the ground plane. A circle is just a polygon with many
-/// segments, so both tools are this class with a different segment count.
+/// one N-sided face on the plane under the first click. A circle is just a
+/// polygon with many segments, so both tools are this class with a different
+/// segment count.
 class CircleTool {
 public:
     CircleTool(Document& document, int segments, const char* label)
@@ -133,6 +148,7 @@ private:
     int segments_;
     const char* label_;
     SnapHit snap_;
+    ShapePlane plane_;
     Vec3 centre_{0.0};
     double radius_ = 0.0;
     bool hasCentre_ = false;
@@ -167,6 +183,7 @@ private:
 
     Document& document_;
     SnapHit snap_;
+    ShapePlane plane_;
     Vec3 start_{0.0};
     Vec3 end_{0.0};
     Vec3 cursor_{0.0};

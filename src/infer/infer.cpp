@@ -43,26 +43,37 @@ bool pointOnSegment(const Vec3& a, const Vec3& b, const Vec3& point)
            kWeldTolerance;
 }
 
-bool insidePolygon(const Mesh& mesh, const std::vector<int>& loop, const Vec3& normal,
-                   const Vec3& point)
+/// True when the point is on the face: inside the outer loop or on its
+/// boundary, and outside every opening (a point on a hole edge belongs to the
+/// edge, not to the face surface).
+bool insidePolygon(const Mesh& mesh, int face, const Vec3& normal, const Vec3& point)
 {
+    const std::vector<std::vector<int>> loops = mesh.faceLoops(face);
+    if (loops.empty()) return false;
+
     const int axis = dominantAxis(normal);
     const glm::dvec2 cursor = dropAxis(point, axis);
-
-    bool inside = false;
-    const std::size_t count = loop.size();
-    for (std::size_t i = 0, j = count - 1; i < count; j = i++) {
-        const glm::dvec2 a = dropAxis(mesh.vertices()[loop[i]].position, axis);
-        const glm::dvec2 b = dropAxis(mesh.vertices()[loop[j]].position, axis);
-        if (pointOnSegment(mesh.vertices()[loop[i]].position,
-                           mesh.vertices()[loop[j]].position, point))
-            return true;
-        if ((a.y > cursor.y) != (b.y > cursor.y)) {
-            const double x = a.x + (cursor.y - a.y) / (b.y - a.y) * (b.x - a.x);
-            if (cursor.x < x) inside = !inside;
+    const auto insideLoop = [&](const std::vector<int>& loop) {
+        bool inside = false;
+        const std::size_t count = loop.size();
+        for (std::size_t i = 0, j = count - 1; i < count; j = i++) {
+            const glm::dvec2 a = dropAxis(mesh.vertices()[loop[i]].position, axis);
+            const glm::dvec2 b = dropAxis(mesh.vertices()[loop[j]].position, axis);
+            if (pointOnSegment(mesh.vertices()[loop[i]].position,
+                               mesh.vertices()[loop[j]].position, point))
+                return true;
+            if ((a.y > cursor.y) != (b.y > cursor.y)) {
+                const double x = a.x + (cursor.y - a.y) / (b.y - a.y) * (b.x - a.x);
+                if (cursor.x < x) inside = !inside;
+            }
         }
-    }
-    return inside;
+        return inside;
+    };
+
+    if (!insideLoop(loops.front())) return false;
+    for (std::size_t i = 1; i < loops.size(); ++i)
+        if (insideLoop(loops[i])) return false;
+    return true;
 }
 
 double distanceToSegment(const Vec3& a, const Vec3& b, const Vec3& point)
@@ -591,9 +602,15 @@ SnapHit infer(const InferQuery& query)
         }
     }
 
-    // Face snap: the cursor ray meets a face plane inside its boundary.
+    // Face snap: the cursor ray meets a face plane inside its boundary. Pick
+    // the nearest face along the ray, not the first one in mesh order:
+    // overlapping parallel faces otherwise tie on pixel distance and the
+    // result depends on how they happen to be stored.
     if (mesh) {
         const Ray ray = camera.rayThrough(query.screen);
+        int bestFace = -1;
+        double bestDepth = std::numeric_limits<double>::max();
+        SnapHit bestHit;
         for (int face = 0; face < mesh->faceCount(); ++face) {
             const Vec3 normal = mesh->faceNormal(face);
             const std::vector<int> loop = mesh->faceLoop(face);
@@ -604,19 +621,22 @@ SnapHit infer(const InferQuery& query)
 
             const Vec3 origin = mesh->vertices()[loop.front()].position;
             const double t = glm::dot(origin - ray.origin, normal) / denom;
-            if (!(t > 0.0)) continue;
+            if (!(t > 0.0) || t >= bestDepth) continue;
 
             const Vec3 point = ray.origin + ray.dir * t;
-            if (!insidePolygon(*mesh, loop, normal, point)) continue;
+            if (!insidePolygon(*mesh, face, normal, point)) continue;
 
+            bestDepth = t;
+            bestFace = face;
+            bestHit.kind = SnapKind::OnFace;
+            bestHit.point = point;
+            bestHit.face = face;
+        }
+
+        if (bestFace >= 0) {
             glm::dvec2 screen;
-            if (!camera.project(point, screen)) continue;
-
-            SnapHit hit;
-            hit.kind = SnapKind::OnFace;
-            hit.point = point;
-            hit.face = face;
-            consider(hit, kRankOnFace, glm::distance(screen, query.screen), tolerance);
+            if (camera.project(bestHit.point, screen))
+                consider(bestHit, kRankOnFace, glm::distance(screen, query.screen), tolerance);
         }
     }
 
@@ -656,7 +676,7 @@ int pickFace(const Mesh& mesh, const Camera& camera, const glm::dvec2& screen)
         if (!(t > 0.0) || t >= closest) continue;
 
         const Vec3 point = ray.origin + ray.dir * t;
-        if (!insidePolygon(mesh, loop, normal, point)) continue;
+        if (!insidePolygon(mesh, face, normal, point)) continue;
 
         picked = face;
         closest = t;

@@ -1736,14 +1736,16 @@ void coplanarOverlapAndSpanningLine()
     check(document.addFace({wb::Vec3(0.5, 0.5, 0.0), wb::Vec3(1.5, 0.5, 0.0),
                             wb::Vec3(1.5, 1.5, 0.0), wb::Vec3(0.5, 1.5, 0.0)}),
           "the inner square is drawn");
-    check(document.mesh().faceCount() == 3, "the inner square splits the outer face");
+    check(document.mesh().faceCount() == 2,
+          "the inner square leaves a holed ring plus the inner face");
+    check(document.mesh().faceHasHoles(0), "the ring carries an inner boundary");
     check(near(area(document), 4.0, 1e-9), "the plane is still covered once");
     checkValid(document, "after splitting around an inner shape");
 
     check(document.undo(), "the split is one undo step");
     check(document.mesh().faceCount() == 1, "undo restores the single outer face");
     check(document.redo(), "the split redoes");
-    check(document.mesh().faceCount() == 3, "redo restores the ring");
+    check(document.mesh().faceCount() == 2, "redo restores the ring and inner face");
 
     wb::Document spanned;
     check(spanned.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(1.0, 0.0, 0.0),
@@ -1850,6 +1852,176 @@ void filletToolRoundsAnEdge()
 
 /// A transform with no effect must not be recorded as an undo step or bump the
 /// revision, or a saved document would show as modified after a no-op scale.
+void shapesDrawOnFaces()
+{
+    // A vertical face in the XZ plane, facing -Y, seen from the default camera.
+    const std::vector<wb::Vec3> wall = {wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(1.0, 0.0, 0.0),
+                                        wb::Vec3(1.0, 0.0, 1.0), wb::Vec3(0.0, 0.0, 1.0)};
+
+    const auto wallCamera = [] {
+        Camera camera;
+        camera.setViewport(800, 600);
+        camera.setTarget(wb::Vec3(0.5, 0.0, 0.5));
+        camera.setDistance(2.0);
+        return camera;
+    };
+
+    {
+        wb::Document document;
+        check(document.addFace(wall), "the vertical wall is built");
+        Camera camera = wallCamera();
+
+        wb::RectangleTool tool(document);
+        tool.activate();
+        check(!tool.click(queryAt(camera, document, wb::Vec3(0.2, 0.0, 0.2))),
+              "the first wall corner only places the rectangle");
+        check(tool.click(queryAt(camera, document, wb::Vec3(0.7, 0.0, 0.7))),
+              "the rectangle commits on the wall");
+
+        check(document.mesh().faceCount() == 2, "the wall is split around the rectangle");
+        check(document.mesh().faceHasHoles(0), "the wall keeps the rectangle as an opening");
+        check(document.mesh().faceNormal(1).y < -0.99,
+              "the inner rectangle keeps the wall's normal");
+        for (int vertex : document.mesh().faceLoop(1))
+            check(std::abs(document.mesh().vertices()[vertex].position.y) < 1e-9,
+                  "a rectangle corner lies on the wall plane");
+        checkValid(document, "after a rectangle on a vertical face");
+    }
+
+    {
+        wb::Document document;
+        check(document.addFace(wall), "the vertical wall is built");
+        Camera camera = wallCamera();
+
+        wb::CircleTool tool(document, 6, "Polygon");
+        tool.activate();
+        check(!tool.click(queryAt(camera, document, wb::Vec3(0.5, 0.0, 0.5))),
+              "the polygon centre is placed on the wall");
+        check(tool.click(queryAt(camera, document, wb::Vec3(0.7, 0.0, 0.5))),
+              "the polygon commits on the wall");
+
+        check(document.mesh().faceCount() == 2, "the wall is split around the polygon");
+        check(document.mesh().faceHasHoles(0), "the polygon becomes an opening in the wall");
+        check(document.mesh().faceNormal(1).y < -0.99,
+              "the polygon keeps the wall's normal");
+        for (int vertex : document.mesh().faceLoop(1))
+            check(std::abs(document.mesh().vertices()[vertex].position.y) < 1e-9,
+                  "a polygon corner lies on the wall plane");
+        checkValid(document, "after a polygon on a vertical face");
+    }
+
+    {
+        wb::Document document;
+        check(document.addFace(wall), "the vertical wall is built");
+        Camera camera = wallCamera();
+
+        wb::ArcTool tool(document);
+        tool.activate();
+        check(!tool.click(queryAt(camera, document, wb::Vec3(0.2, 0.0, 0.3))),
+              "the arc start is placed on the wall");
+        check(!tool.click(queryAt(camera, document, wb::Vec3(0.8, 0.0, 0.3))),
+              "the arc end is placed on the wall");
+        check(tool.click(queryAt(camera, document, wb::Vec3(0.5, 0.0, 0.6))),
+              "the arc commits on the wall");
+
+        check(!document.looseEdges().empty(), "the arc becomes loose segments");
+        for (const wb::Segment& segment : document.looseEdges()) {
+            check(std::abs(segment.a.y) < 1e-9 && std::abs(segment.b.y) < 1e-9,
+                  "every arc point lies on the wall plane");
+        }
+    }
+}
+
+void faceInferenceIsDepthOrdered()
+{
+    wb::Mesh mesh;
+    check(mesh.addFaceWelded({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(1.0, 0.0, 0.0),
+                              wb::Vec3(1.0, 1.0, 0.0), wb::Vec3(0.0, 1.0, 0.0)}) >= 0,
+          "the lower face is built");
+    // Large enough that the perspective ray through the lower face also meets
+    // the upper one.
+    check(mesh.addFaceWelded({wb::Vec3(-5.0, -5.0, 2.0), wb::Vec3(5.0, -5.0, 2.0),
+                              wb::Vec3(5.0, 5.0, 2.0), wb::Vec3(-5.0, 5.0, 2.0)}) >= 0,
+          "the upper face is built");
+
+    Camera camera = testCamera();
+    glm::dvec2 screen;
+    check(camera.project(wb::Vec3(0.5, 0.5, 0.0), screen), "the face centre projects");
+    wb::InferQuery query;
+    query.mesh = &mesh;
+    query.camera = &camera;
+    query.tolerancePixels = 6.0;
+    query.screen = screen;
+    const wb::SnapHit hit = wb::infer(query);
+    check(hit.valid && hit.kind == wb::SnapKind::OnFace,
+          "the cursor snaps to a face, got " + std::string(wb::snapLabel(hit.kind)));
+    check(near(hit.point.z, 2.0, 1e-9),
+          "the nearer parallel face wins, got z " + std::to_string(hit.point.z));
+}
+
+void picksFacesWithOpenings()
+{
+    wb::Mesh mesh;
+    check(mesh.addFaceWelded({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(4.0, 0.0, 0.0),
+                              wb::Vec3(4.0, 4.0, 0.0), wb::Vec3(0.0, 4.0, 0.0)}) >= 0,
+          "the ring sheet is built");
+    const int inner = mesh.splitFaceByInnerLoop(
+        0, {wb::Vec3(1.0, 1.0, 0.0), wb::Vec3(3.0, 1.0, 0.0), wb::Vec3(3.0, 3.0, 0.0),
+            wb::Vec3(1.0, 3.0, 0.0)});
+    check(inner == 1, "the opening has a removable fill face");
+    check(mesh.removeFace(inner), "the fill face is erased");
+
+    Camera camera;
+    camera.setViewport(800, 600);
+    camera.setTarget(wb::Vec3(2.0, 2.0, 0.0));
+    camera.setDistance(10.0);
+
+    glm::dvec2 centre;
+    check(camera.project(wb::Vec3(2.0, 2.0, 0.0), centre),
+          "the opening centre projects");
+    check(wb::pickFace(mesh, camera, centre) == -1,
+          "picking through the opening finds no face");
+
+    glm::dvec2 ringPoint;
+    check(camera.project(wb::Vec3(0.5, 0.5, 0.0), ringPoint),
+          "a ring point projects");
+    check(wb::pickFace(mesh, camera, ringPoint) == 0, "the ring itself is still pickable");
+
+    wb::InferQuery query;
+    query.mesh = &mesh;
+    query.camera = &camera;
+    query.tolerancePixels = 6.0;
+    query.screen = centre;
+    const wb::SnapHit hit = wb::infer(query);
+    check(hit.kind != wb::SnapKind::OnFace,
+          "the opening is not offered as a face snap, got " +
+              std::string(wb::snapLabel(hit.kind)));
+}
+
+/// A shape crossing a face boundary is stamped into the face as one undo step,
+/// and undo puts the original single face back.
+void crossingShapeSplitsTheFace()
+{
+    wb::Document document;
+    check(document.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(10.0, 0.0, 0.0),
+                            wb::Vec3(10.0, 10.0, 0.0), wb::Vec3(0.0, 10.0, 0.0)}),
+          "the sheet is built");
+
+    check(document.addFace({wb::Vec3(5.0, -5.0, 0.0), wb::Vec3(15.0, -5.0, 0.0),
+                            wb::Vec3(15.0, 5.0, 0.0), wb::Vec3(5.0, 5.0, 0.0)}),
+          "a shape crossing the boundary is drawn");
+    check(document.mesh().faceCount() == 3, "the crossing shape splits the face, got " +
+                                                 std::to_string(document.mesh().faceCount()));
+    check(near(area(document), 175.0, 1e-9),
+          "the split covers the union once, got " + std::to_string(area(document)));
+    checkValid(document, "after drawing across a boundary");
+
+    check(document.undo(), "the crossing split is one undo step");
+    check(document.mesh().faceCount() == 1, "undo restores the single face");
+    check(near(area(document), 100.0, 1e-9), "undo restores its area");
+    checkValid(document, "after undoing the crossing split");
+}
+
 void identityTransformRecordsNothing()
 {
     wb::Document document;
@@ -1909,6 +2081,10 @@ int main()
     coplanarOverlapAndSpanningLine();
     arcAndEditableLabels();
     filletToolRoundsAnEdge();
+    shapesDrawOnFaces();
+    faceInferenceIsDepthOrdered();
+    picksFacesWithOpenings();
+    crossingShapeSplitsTheFace();
     identityTransformRecordsNothing();
 
     if (g_failures == 0) {

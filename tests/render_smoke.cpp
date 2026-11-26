@@ -600,6 +600,58 @@ int main(int argc, char** argv)
         }
     }
 
+    // --- A face with an opening must not be filled across it ----------------
+    {
+        wb::Mesh holed;
+        holed.addFaceWelded({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(4.0, 0.0, 0.0),
+                             wb::Vec3(4.0, 4.0, 0.0), wb::Vec3(0.0, 4.0, 0.0)});
+        const int fill = holed.splitFaceByInnerLoop(
+            0, {wb::Vec3(1.0, 1.0, 0.0), wb::Vec3(3.0, 1.0, 0.0), wb::Vec3(3.0, 3.0, 0.0),
+                wb::Vec3(1.0, 3.0, 0.0)});
+        if (fill < 0 || !holed.removeFace(fill)) {
+            std::printf("render_smoke: could not build a face with an opening\n");
+            ok = false;
+        } else {
+            holed.setFaceColor(0, wb::Vec3(0.18, 0.48, 0.88));
+
+            Camera holeCamera;
+            holeCamera.setViewport(kWidth, kHeight);
+            holeCamera.setTarget({2.0, 2.0, 0.0});
+            holeCamera.setDistance(14.0);
+
+            meshRenderer.setMesh(&gl, wb::triangulate(holed));
+            meshRenderer.setOverlay(&gl, {});
+            renderFrame(gl, grid, holeCamera, &meshRenderer);
+
+            const QImage holeFrame = fbo.toImage().convertToFormat(QImage::Format_RGB32);
+            holeFrame.save(QStringLiteral("render_hole.png"));
+
+            const glm::mat4 holeViewProjection = holeCamera.viewProjection();
+            int openingX = 0;
+            int openingY = 0;
+            int ringX = 0;
+            int ringY = 0;
+            const bool probes = projectToPixel(holeViewProjection, {2.0, 2.0, 0.0}, openingX,
+                                               openingY) &&
+                                projectToPixel(holeViewProjection, {0.5, 0.5, 0.0}, ringX, ringY);
+            if (!probes) {
+                std::printf("render_smoke: hole probes project off-screen\n");
+                ok = false;
+            } else {
+                const QRgb opening = holeFrame.pixel(openingX, openingY);
+                const QRgb ring = holeFrame.pixel(ringX, ringY);
+                const int openingBias = qBlue(opening) - qRed(opening);
+                const int ringBias = qBlue(ring) - qRed(ring);
+                std::printf("render_smoke: hole opening blue bias %d, ring %d\n", openingBias,
+                            ringBias);
+                if (ringBias < 25 || openingBias > ringBias - 25) {
+                    std::printf("render_smoke: the opening is filled like the face\n");
+                    ok = false;
+                }
+            }
+        }
+    }
+
     // --- Push/pull: an extruded face with the selection highlight -----------
     {
         wb::Document extruded;

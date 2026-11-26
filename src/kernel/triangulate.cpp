@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <limits>
 #include <numeric>
 
 namespace wb {
@@ -31,6 +32,11 @@ double signedArea(const std::vector<Point2>& polygon)
     return twiceArea * 0.5;
 }
 
+bool samePoint(const Point2& a, const Point2& b)
+{
+    return std::abs(a.x - b.x) <= 1e-12 && std::abs(a.y - b.y) <= 1e-12;
+}
+
 bool pointInTriangle(const Point2& point, const Point2& a, const Point2& b, const Point2& c)
 {
     const double d1 = area2(a, b, point);
@@ -39,6 +45,116 @@ bool pointInTriangle(const Point2& point, const Point2& a, const Point2& b, cons
     const bool negative = d1 < -kAreaEpsilon || d2 < -kAreaEpsilon || d3 < -kAreaEpsilon;
     const bool positive = d1 > kAreaEpsilon || d2 > kAreaEpsilon || d3 > kAreaEpsilon;
     return !(negative && positive);
+}
+
+bool pointOnSegment(const Point2& a, const Point2& b, const Point2& point)
+{
+    if (std::abs(area2(a, b, point)) > kAreaEpsilon) return false;
+    return point.x >= std::min(a.x, b.x) - 1e-12 && point.x <= std::max(a.x, b.x) + 1e-12 &&
+           point.y >= std::min(a.y, b.y) - 1e-12 && point.y <= std::max(a.y, b.y) + 1e-12;
+}
+
+bool segmentsTouch(const Point2& a, const Point2& b, const Point2& c, const Point2& d)
+{
+    const double o1 = area2(a, b, c);
+    const double o2 = area2(a, b, d);
+    const double o3 = area2(c, d, a);
+    const double o4 = area2(c, d, b);
+    if (((o1 > kAreaEpsilon && o2 < -kAreaEpsilon) ||
+         (o1 < -kAreaEpsilon && o2 > kAreaEpsilon)) &&
+        ((o3 > kAreaEpsilon && o4 < -kAreaEpsilon) ||
+         (o3 < -kAreaEpsilon && o4 > kAreaEpsilon)))
+        return true;
+    return pointOnSegment(a, b, c) || pointOnSegment(a, b, d) || pointOnSegment(c, d, a) ||
+           pointOnSegment(c, d, b);
+}
+
+bool pointInPolygon(const std::vector<Point2>& polygon, const Point2& point)
+{
+    bool inside = false;
+    const std::size_t count = polygon.size();
+    for (std::size_t i = 0, j = count - 1; i < count; j = i++) {
+        const Point2& a = polygon[i];
+        const Point2& b = polygon[j];
+        if ((a.y > point.y) != (b.y > point.y)) {
+            const double x = a.x + (point.y - a.y) / (b.y - a.y) * (b.x - a.x);
+            if (point.x < x) inside = !inside;
+        }
+    }
+    return inside;
+}
+
+/// Merge each hole into the outer loop with a bridge (a slit traversed in both
+/// directions), producing the single simple polygon ear clipping expects. The
+/// bridge endpoints are duplicated; ear clipping discards the resulting
+/// zero-area corners.
+std::vector<Point2> bridgeHoles(const std::vector<Point2>& outer,
+                                const std::vector<std::vector<Point2>>& holes)
+{
+    std::vector<Point2> path = outer;
+    if (signedArea(path) < 0.0) std::reverse(path.begin(), path.end());
+
+    for (std::size_t holeIndex = 0; holeIndex < holes.size(); ++holeIndex) {
+        std::vector<Point2> hole = holes[holeIndex];
+        if (signedArea(hole) > 0.0) std::reverse(hole.begin(), hole.end());
+        if (hole.size() < 3) return {};
+
+        int bestPath = -1;
+        int bestHole = -1;
+        double bestLength = std::numeric_limits<double>::max();
+
+        for (std::size_t i = 0; i < path.size(); ++i) {
+            for (std::size_t j = 0; j < hole.size(); ++j) {
+                const Point2& a = path[i];
+                const Point2& b = hole[j];
+                const Point2 midpoint{(a.x + b.x) * 0.5, (a.y + b.y) * 0.5};
+                if (!pointInPolygon(path, midpoint)) continue;
+
+                bool blocked = false;
+                for (const std::vector<Point2>& loop : holes) {
+                    if (pointInPolygon(loop, midpoint)) {
+                        blocked = true;
+                        break;
+                    }
+                }
+                if (blocked) continue;
+
+                // The bridge may touch only the two loops at its endpoints.
+                for (std::size_t k = 0; k < path.size() && !blocked; ++k) {
+                    if (k == i || (k + 1) % path.size() == i) continue;
+                    if (segmentsTouch(a, b, path[k], path[(k + 1) % path.size()])) blocked = true;
+                }
+                for (std::size_t li = 0; li < holes.size() && !blocked; ++li) {
+                    const std::vector<Point2>& loop = holes[li];
+                    for (std::size_t k = 0; k < loop.size() && !blocked; ++k) {
+                        if (li == holeIndex && (k == j || (k + 1) % loop.size() == j)) continue;
+                        if (segmentsTouch(a, b, loop[k], loop[(k + 1) % loop.size()]))
+                            blocked = true;
+                    }
+                }
+                if (blocked) continue;
+
+                const double length = (a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y);
+                if (length < bestLength) {
+                    bestLength = length;
+                    bestPath = static_cast<int>(i);
+                    bestHole = static_cast<int>(j);
+                }
+            }
+        }
+        if (bestPath < 0) return {};
+
+        std::vector<Point2> merged;
+        merged.reserve(path.size() + hole.size() + 2);
+        for (int i = 0; i <= bestPath; ++i) merged.push_back(path[static_cast<std::size_t>(i)]);
+        for (std::size_t k = 0; k <= hole.size(); ++k)
+            merged.push_back(hole[(static_cast<std::size_t>(bestHole) + k) % hole.size()]);
+        merged.push_back(path[static_cast<std::size_t>(bestPath)]);
+        for (std::size_t i = static_cast<std::size_t>(bestPath) + 1; i < path.size(); ++i)
+            merged.push_back(path[i]);
+        path = std::move(merged);
+    }
+    return path;
 }
 
 /// Ear clipping for a simple polygon, returning index triples into `polygon`.
@@ -75,6 +191,11 @@ std::vector<std::array<int, 3>> earClip(const std::vector<Point2>& polygon)
             bool encloses = false;
             for (int other : remaining) {
                 if (other == prev || other == current || other == next) continue;
+                // A bridged hole repeats its endpoints. The duplicate is the
+                // same corner, not a point that blocks this ear.
+                if (samePoint(polygon[other], a) || samePoint(polygon[other], b) ||
+                    samePoint(polygon[other], c))
+                    continue;
                 if (pointInTriangle(polygon[other], a, b, c)) {
                     encloses = true;
                     break;
@@ -109,8 +230,8 @@ RenderMesh triangulate(const Mesh& mesh)
     RenderMesh out;
 
     for (int face = 0; face < mesh.faceCount(); ++face) {
-        const std::vector<int> loop = mesh.faceLoop(face);
-        if (loop.size() < 3) continue;
+        const std::vector<std::vector<int>> loops = mesh.faceLoops(face);
+        if (loops.empty() || loops.front().size() < 3) continue;
 
         const Vec3 normal = mesh.faceNormal(face);
         const bool hasColor = mesh.hasFaceColor(face);
@@ -121,19 +242,34 @@ RenderMesh triangulate(const Mesh& mesh)
         const Vec3 helper = std::abs(normal.x) < 0.9 ? Vec3(1.0, 0.0, 0.0) : Vec3(0.0, 1.0, 0.0);
         const Vec3 u = glm::normalize(glm::cross(helper, normal));
         const Vec3 v = glm::cross(normal, u);
-        const Vec3 origin = mesh.vertices()[loop.front()].position;
+        const Vec3 origin = mesh.vertices()[loops.front().front()].position;
 
-        std::vector<Point2> flat;
-        flat.reserve(loop.size());
-        for (int index : loop) {
-            const Vec3 local = mesh.vertices()[index].position - origin;
-            flat.push_back({glm::dot(local, u), glm::dot(local, v)});
+        std::vector<std::vector<Point2>> flat;
+        flat.reserve(loops.size());
+        for (const std::vector<int>& loop : loops) {
+            std::vector<Point2> one;
+            one.reserve(loop.size());
+            for (int index : loop) {
+                const Vec3 local = mesh.vertices()[index].position - origin;
+                one.push_back({glm::dot(local, u), glm::dot(local, v)});
+            }
+            flat.push_back(std::move(one));
         }
 
-        for (const std::array<int, 3>& triangle : earClip(flat)) {
+        // A face with openings becomes one bridged polygon for ear clipping;
+        // the bridge corners are zero-area and are skipped by the clipper.
+        std::vector<Point2> polygon = flat.size() > 1
+                                          ? bridgeHoles(flat.front(),
+                                                        std::vector<std::vector<Point2>>(
+                                                            flat.begin() + 1, flat.end()))
+                                          : flat.front();
+        if (polygon.size() < 3) continue;
+
+        for (const std::array<int, 3>& triangle : earClip(polygon)) {
             out.triangleFaces.push_back(face);
             for (int corner : triangle) {
-                const Vec3& position = mesh.vertices()[loop[corner]].position;
+                const Point2& point = polygon[corner];
+                const Vec3 position = origin + u * point.x + v * point.y;
                 out.trianglePositions.push_back(static_cast<float>(position.x));
                 out.trianglePositions.push_back(static_cast<float>(position.y));
                 out.trianglePositions.push_back(static_cast<float>(position.z));

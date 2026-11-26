@@ -8,22 +8,69 @@
 namespace wb {
 namespace {
 
-/// Ground-plane point under the cursor: inference first, so endpoints, midpoints
-/// and axis locks work, then a plain ray/ground intersection.
-SnapHit groundSnap(const InferQuery& query, const Vec3* anchor)
+/// Plane of the face under the cursor, or a horizontal plane through the hit
+/// when there is no face. The basis has u x v == normal, so a CCW shape in (u, v)
+/// is wound outward like the face it is drawn on.
+ShapePlane planeAt(const InferQuery& query, const SnapHit& hit)
 {
+    ShapePlane plane;
+    if (!hit.valid) return plane;
+
+    int face = -1;
+    if (query.mesh && query.camera)
+        face = pickFace(*query.mesh, *query.camera, query.screen);
+
+    plane.origin = hit.point;
+    plane.normal = face >= 0 ? query.mesh->faceNormal(face) : Vec3(0.0, 0.0, 1.0);
+    if (glm::length(plane.normal) <= kGeometryEpsilon) plane.normal = Vec3(0.0, 0.0, 1.0);
+    plane.normal = glm::normalize(plane.normal);
+
+    // Keep the origin exactly on the plane (an endpoint of a face already is).
+    if (face >= 0) {
+        const std::vector<int> loop = query.mesh->faceLoop(face);
+        if (!loop.empty()) {
+            const Vec3 onPlane = query.mesh->vertices()[loop.front()].position;
+            plane.origin -= plane.normal * glm::dot(plane.origin - onPlane, plane.normal);
+        }
+    }
+
+    // Keep the familiar world axes on the ground (u = X, v = Y), and use the
+    // other two world axes on a vertical face. u x v is always the face normal.
+    const glm::dvec3 magnitude = glm::abs(plane.normal);
+    if (magnitude.z >= magnitude.x && magnitude.z >= magnitude.y) {
+        plane.u = Vec3(1.0, 0.0, 0.0);
+        plane.v = plane.normal.z >= 0.0 ? Vec3(0.0, 1.0, 0.0) : Vec3(0.0, -1.0, 0.0);
+    } else if (magnitude.x >= magnitude.y) {
+        plane.u = Vec3(0.0, 1.0, 0.0);
+        plane.v = plane.normal.x >= 0.0 ? Vec3(0.0, 0.0, 1.0) : Vec3(0.0, 0.0, -1.0);
+    } else {
+        plane.u = Vec3(0.0, 0.0, 1.0);
+        plane.v = plane.normal.y >= 0.0 ? Vec3(1.0, 0.0, 0.0) : Vec3(-1.0, 0.0, 0.0);
+    }
+    plane.valid = true;
+    return plane;
+}
+
+/// Inference first, but only hits on the shape's plane are accepted; otherwise
+/// the cursor ray is intersected with that plane. This is what keeps a shape on
+/// the face it started on instead of jumping to the ground or a nearby wall.
+SnapHit planeSnap(const InferQuery& query, const ShapePlane& plane, const Vec3* anchor)
+{
+    if (!plane.valid) return SnapHit{};
+
     InferQuery local = query;
     local.anchor = anchor;
     const SnapHit hit = infer(local);
-    if (hit.valid && std::abs(hit.point.z) <= kWeldTolerance) return hit;
+    if (hit.valid &&
+        std::abs(glm::dot(hit.point - plane.origin, plane.normal)) <= 1e-6)
+        return hit;
 
     SnapHit fallback;
     if (!query.camera) return fallback;
-
     const Ray ray = query.camera->rayThrough(query.screen);
-    if (std::abs(ray.dir.z) <= 1e-9) return fallback;
-
-    const double t = -ray.origin.z / ray.dir.z;
+    const double denominator = glm::dot(ray.dir, plane.normal);
+    if (std::abs(denominator) <= 1e-9) return fallback;
+    const double t = glm::dot(plane.origin - ray.origin, plane.normal) / denominator;
     if (!(t > 0.0)) return fallback;
 
     fallback.valid = true;
@@ -47,11 +94,12 @@ void collectSelection(const Document& document, const std::vector<int>& faces,
 
     for (int face : faces) {
         if (face < 0 || face >= mesh.faceCount()) continue;
-        const std::vector<int> loop = mesh.faceLoop(face);
-        for (std::size_t i = 0; i < loop.size(); ++i) {
-            addVertex(loop[i]);
-            boundary->push_back(mesh.vertices()[loop[i]].position);
-            boundary->push_back(mesh.vertices()[loop[(i + 1) % loop.size()]].position);
+        for (const std::vector<int>& loop : mesh.faceLoops(face)) {
+            for (std::size_t i = 0; i < loop.size(); ++i) {
+                addVertex(loop[i]);
+                boundary->push_back(mesh.vertices()[loop[i]].position);
+                boundary->push_back(mesh.vertices()[loop[(i + 1) % loop.size()]].position);
+            }
         }
     }
 
@@ -194,6 +242,7 @@ void RectangleTool::activate()
 {
     hasCorner_ = false;
     snap_ = SnapHit{};
+    plane_ = ShapePlane{};
     preview_.clear();
 }
 
@@ -207,8 +256,7 @@ void RectangleTool::hover(const InferQuery& query)
         return;
     }
 
-    // A rectangle lives on the ground plane, so only ground-plane snaps are used.
-    snap_ = groundSnap(query, hasCorner_ ? &corner_ : nullptr);
+    snap_ = hasCorner_ ? planeSnap(query, plane_, &corner_) : infer(query);
     cursor_ = snap_.point;
     updatePreview();
 }
@@ -220,49 +268,59 @@ bool RectangleTool::click(const InferQuery& query)
 
     if (!hasCorner_) {
         corner_ = snap_.point;
+        plane_ = planeAt(query, snap_);
+        if (!plane_.valid) return false;
         hasCorner_ = true;
+        cursor_ = corner_;
         updatePreview();
         return false;
     }
 
-    const double width = std::abs(cursor_.x - corner_.x);
-    const double depth = std::abs(cursor_.y - corner_.y);
+    const double width = this->width();
+    const double depth = this->depth();
     if (width <= kWeldTolerance || depth <= kWeldTolerance) return false;
 
-    const double x0 = std::min(corner_.x, cursor_.x);
-    const double x1 = std::max(corner_.x, cursor_.x);
-    const double y0 = std::min(corner_.y, cursor_.y);
-    const double y1 = std::max(corner_.y, cursor_.y);
-
-    // Counter-clockwise seen from above, so the face normal points up.
-    const bool changed = document_.addFace(
-        {Vec3(x0, y0, 0.0), Vec3(x1, y0, 0.0), Vec3(x1, y1, 0.0), Vec3(x0, y1, 0.0)});
-
+    const bool changed = document_.addFace(corners(width, depth));
     hasCorner_ = false;
     preview_.clear();
     return changed;
 }
 
+double RectangleTool::planeU(const Vec3& point) const
+{
+    return glm::dot(point - plane_.origin, plane_.u);
+}
+
+double RectangleTool::planeV(const Vec3& point) const
+{
+    return glm::dot(point - plane_.origin, plane_.v);
+}
+
+Vec3 RectangleTool::pointAt(double u, double v) const
+{
+    return plane_.origin + plane_.u * u + plane_.v * v;
+}
+
 std::vector<Vec3> RectangleTool::corners(double width, double depth) const
 {
-    // Axis-aligned, towards the cursor: a typed size sets the dimensions but the
-    // quadrant still comes from where the mouse is, as in SketchUp.
-    const double sx = cursor_.x >= corner_.x ? 1.0 : -1.0;
-    const double sy = cursor_.y >= corner_.y ? 1.0 : -1.0;
-    const double ax = corner_.x + sx * width;
-    const double ay = corner_.y + sy * depth;
+    // Axis-aligned in the shape plane, towards the cursor: a typed size sets the
+    // dimensions but the quadrant still comes from where the mouse is.
+    const double cu = planeU(corner_);
+    const double cv = planeV(corner_);
+    const double sx = planeU(cursor_) >= cu ? 1.0 : -1.0;
+    const double sy = planeV(cursor_) >= cv ? 1.0 : -1.0;
+    const double u0 = std::min(cu, cu + sx * width);
+    const double u1 = std::max(cu, cu + sx * width);
+    const double v0 = std::min(cv, cv + sy * depth);
+    const double v1 = std::max(cv, cv + sy * depth);
 
-    const double x0 = std::min(corner_.x, ax);
-    const double x1 = std::max(corner_.x, ax);
-    const double y0 = std::min(corner_.y, ay);
-    const double y1 = std::max(corner_.y, ay);
-
-    // Counter-clockwise seen from above, so the face normal points up.
-    return {Vec3(x0, y0, 0.0), Vec3(x1, y0, 0.0), Vec3(x1, y1, 0.0), Vec3(x0, y1, 0.0)};
+    // Counter-clockwise in (u, v), so the face winds along the plane normal.
+    return {pointAt(u0, v0), pointAt(u1, v0), pointAt(u1, v1), pointAt(u0, v1)};
 }
 
 bool RectangleTool::place(double width, double depth)
 {
+    if (!hasCorner_ || !plane_.valid) return false;
     const bool changed = document_.addFace(corners(width, depth));
     hasCorner_ = false;
     preview_.clear();
@@ -848,6 +906,7 @@ void CircleTool::activate()
     hasCentre_ = false;
     radius_ = 0.0;
     snap_ = SnapHit{};
+    plane_ = ShapePlane{};
     preview_.clear();
 }
 
@@ -861,10 +920,10 @@ void CircleTool::hover(const InferQuery& query)
         return;
     }
 
-    snap_ = groundSnap(query, hasCentre_ ? &centre_ : nullptr);
+    snap_ = hasCentre_ ? planeSnap(query, plane_, &centre_) : infer(query);
     if (hasCentre_ && snap_.valid) {
         Vec3 delta = snap_.point - centre_;
-        delta.z = 0.0;
+        delta -= plane_.normal * glm::dot(delta, plane_.normal);
         radius_ = glm::length(delta);
     }
 
@@ -878,6 +937,8 @@ bool CircleTool::click(const InferQuery& query)
 
     if (!hasCentre_) {
         centre_ = snap_.point;
+        plane_ = planeAt(query, snap_);
+        if (!plane_.valid) return false;
         hasCentre_ = true;
         hover(query);
         return false;
@@ -914,8 +975,8 @@ bool CircleTool::commit(double radius)
     points.reserve(static_cast<std::size_t>(segments_));
     for (int i = 0; i < segments_; ++i) {
         const double angle = kTwoPi * static_cast<double>(i) / static_cast<double>(segments_);
-        points.emplace_back(centre_.x + radius * std::cos(angle),
-                            centre_.y + radius * std::sin(angle), 0.0);
+        points.push_back(centre_ + plane_.u * (radius * std::cos(angle)) +
+                         plane_.v * (radius * std::sin(angle)));
     }
 
     const bool changed = document_.addFace(points);
@@ -931,8 +992,8 @@ void CircleTool::updatePreview()
 
     const auto pointAt = [this](int index) {
         const double angle = kTwoPi * static_cast<double>(index) / static_cast<double>(segments_);
-        return Vec3(centre_.x + radius_ * std::cos(angle),
-                    centre_.y + radius_ * std::sin(angle), 0.0);
+        return centre_ + plane_.u * (radius_ * std::cos(angle)) +
+               plane_.v * (radius_ * std::sin(angle));
     };
 
     for (int i = 0; i < segments_; ++i) {
@@ -1026,6 +1087,7 @@ void ArcTool::activate()
     hasStart_ = false;
     hasEnd_ = false;
     snap_ = SnapHit{};
+    plane_ = ShapePlane{};
     preview_.clear();
 }
 
@@ -1037,7 +1099,7 @@ void ArcTool::hover(const InferQuery& query)
         return;
     }
 
-    snap_ = groundSnap(query, hasStart_ ? &start_ : nullptr);
+    snap_ = hasStart_ ? planeSnap(query, plane_, &start_) : infer(query);
     if (snap_.valid) cursor_ = snap_.point;
     updatePreview();
 }
@@ -1049,7 +1111,10 @@ bool ArcTool::click(const InferQuery& query)
 
     if (!hasStart_) {
         start_ = snap_.point;
+        plane_ = planeAt(query, snap_);
+        if (!plane_.valid) return false;
         hasStart_ = true;
+        cursor_ = start_;
         updatePreview();
         return false;
     }

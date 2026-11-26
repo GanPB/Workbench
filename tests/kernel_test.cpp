@@ -670,12 +670,15 @@ void testSplittingAFaceWithAnInnerLoop()
     const std::vector<wb::Vec3> inner = {wb::Vec3(0.5, 0.5, 0.0), wb::Vec3(1.5, 0.5, 0.0),
                                          wb::Vec3(1.5, 1.5, 0.0), wb::Vec3(0.5, 1.5, 0.0)};
     const int innerFace = mesh.splitFaceByInnerLoop(0, inner);
-    check(innerFace == 2, "the inner polygon is the last face, got " +
+    check(innerFace == 1, "the inner polygon is the last face, got " +
                               std::to_string(innerFace));
-    check(mesh.faceCount() == 3, "the ring is two faces plus the inner one, got " +
+    check(mesh.faceCount() == 2, "the ring is one holed face plus the inner one, got " +
                                      topology(mesh));
+    check(mesh.faceHasHoles(0) && mesh.faceLoops(0).size() == 2,
+          "the outer face now has an inner boundary");
     check(near(areaOf(wb::triangulate(mesh)), 4.0, 1e-9),
-          "the three faces still cover the square once");
+          "the ring and inner face still cover the square once, got " +
+              std::to_string(areaOf(wb::triangulate(mesh))));
     checkValid(mesh, "after splitting a face around an inner loop");
 
     // A polygon touching the boundary is not strictly inside and must not split.
@@ -749,6 +752,40 @@ void testFilletingEdges()
     check(sheet.filletEdge(0, 0.1, 4) == -1, "border edge without twin is refused");
 }
 
+/// A face can carry several inner boundaries, and the render mesh leaves the
+/// openings uncovered.
+void testMultipleHoles()
+{
+    wb::Mesh mesh;
+    check(mesh.addFaceWelded({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(10.0, 0.0, 0.0),
+                              wb::Vec3(10.0, 10.0, 0.0), wb::Vec3(0.0, 10.0, 0.0)}) >= 0,
+          "the 10x10 sheet is built");
+
+    check(mesh.splitFaceByInnerLoop(0, {wb::Vec3(2.0, 2.0, 0.0), wb::Vec3(4.0, 2.0, 0.0),
+                                        wb::Vec3(4.0, 4.0, 0.0), wb::Vec3(2.0, 4.0, 0.0)}) >= 0,
+          "the first opening is drawn");
+    check(mesh.splitFaceByInnerLoop(0, {wb::Vec3(6.0, 2.0, 0.0), wb::Vec3(8.0, 2.0, 0.0),
+                                        wb::Vec3(8.0, 4.0, 0.0), wb::Vec3(6.0, 4.0, 0.0)}) >= 0,
+          "the second opening is drawn on the same face");
+
+    check(mesh.faceHasHoles(0), "the sheet has openings");
+    check(mesh.faceLoops(0).size() == 3, "the sheet has three loops, got " +
+                                             std::to_string(mesh.faceLoops(0).size()));
+    check(near(areaOf(wb::triangulate(mesh)), 100.0, 1e-9),
+          "the ring and both inner fills still cover the sheet once, got " +
+              std::to_string(areaOf(wb::triangulate(mesh))));
+    checkValid(mesh, "after two inner loops");
+
+    // Erasing the inner face leaves the ring open: the mesh still has a hole.
+    check(mesh.removeFace(1), "the first inner face is removed");
+    check(mesh.faceHasHoles(0) && mesh.faceLoops(0).size() == 3,
+          "the ring keeps both openings when the fill is erased");
+    check(near(areaOf(wb::triangulate(mesh)), 96.0, 1e-9),
+          "the open ring plus the remaining fill cover 96 square metres, got " +
+              std::to_string(areaOf(wb::triangulate(mesh))));
+    checkValid(mesh, "after erasing one inner face");
+}
+
 /// A transform that moves nothing is not an edit, and a face that is refused
 /// must not leave the vertices it welded on the way in.
 void testNoOpEditsAndRefusedFaces()
@@ -791,6 +828,143 @@ void testNoOpEditsAndRefusedFaces()
     }
 }
 
+/// Offset and push/pull must treat every loop of a ring as a boundary, not
+/// refuse the face because it has an opening.
+void testOffsetAndPushOnAHoledFace()
+{
+    const std::vector<wb::Vec3> outer = {wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(10.0, 0.0, 0.0),
+                                        wb::Vec3(10.0, 10.0, 0.0), wb::Vec3(0.0, 10.0, 0.0)};
+    const std::vector<std::vector<wb::Vec3>> hole = {{
+        wb::Vec3(4.0, 4.0, 0.0), wb::Vec3(6.0, 4.0, 0.0),
+        wb::Vec3(6.0, 6.0, 0.0), wb::Vec3(4.0, 6.0, 0.0)}};
+
+    wb::Mesh ring;
+    check(ring.addFaceWelded(outer, hole) >= 0, "the ring face is built");
+
+    wb::Mesh outward = ring;
+    check(outward.offsetFace(0, 0.5) >= 0, "a holed face offsets outward");
+    check(outward.faceHasHoles(0) && outward.faceLoops(0).size() == 2,
+          "the offset face keeps its opening");
+    check(near(areaOf(wb::triangulate(outward)), 120.0, 1e-9),
+          "the outward ring covers 11x11 minus the new 1x1 opening, got " +
+              std::to_string(areaOf(wb::triangulate(outward))));
+    checkValid(outward, "after offsetting a holed face outward");
+
+    wb::Mesh inward = ring;
+    check(inward.offsetFace(0, -1.0) >= 0, "a holed face offsets inward");
+    check(near(areaOf(wb::triangulate(inward)), 96.0, 1e-9),
+          "the inward ring still covers the sheet once, got " +
+              std::to_string(areaOf(wb::triangulate(inward))));
+    checkValid(inward, "after offsetting a holed face inward");
+
+    wb::Mesh solid = ring;
+    const int cap = solid.extrudeFace(0, 2.0);
+    check(cap >= 0, "a holed face can be pushed into a ring solid");
+    check(solid.faceHasHoles(cap) && solid.faceLoops(cap).size() == 2,
+          "the far cap keeps the opening");
+    check(solid.faceCount() == 10, "the ring solid has two caps and eight walls, got " +
+                                       topology(solid));
+    check(near(volumeOf(wb::triangulate(solid)), 192.0, 1e-9),
+          "the ring solid is a 10x10x2 block minus a 2x2x2 hole, got " +
+              std::to_string(volumeOf(wb::triangulate(solid))));
+    checkValid(solid, "after extruding a holed face");
+}
+
+/// Drawing across a face boundary subdivides the union instead of stacking a
+/// second coplanar face over the first.
+void testPolygonCrossingAFaceBoundary()
+{
+    wb::Mesh mesh;
+    check(mesh.addFaceWelded({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(10.0, 0.0, 0.0),
+                              wb::Vec3(10.0, 10.0, 0.0), wb::Vec3(0.0, 10.0, 0.0)}) >= 0,
+          "the sheet is built before the crossing polygon");
+
+    const int first = mesh.splitFaceByPolygon(
+        0, {wb::Vec3(5.0, -5.0, 0.0), wb::Vec3(15.0, -5.0, 0.0),
+            wb::Vec3(15.0, 5.0, 0.0), wb::Vec3(5.0, 5.0, 0.0)});
+    check(first >= 0, "a polygon crossing the boundary splits the face");
+    check(mesh.faceCount() == 3, "the union is three cells, got " + topology(mesh));
+    check(near(areaOf(wb::triangulate(mesh)), 175.0, 1e-9),
+          "the cells cover the union once, got " +
+              std::to_string(areaOf(wb::triangulate(mesh))));
+    checkValid(mesh, "after splitting with a crossing polygon");
+
+    // A polygon wholly inside is the inner-loop path's job; this one must not
+    // duplicate the area by treating the two loops as independent cells.
+    wb::Mesh inside;
+    check(inside.addFaceWelded({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(10.0, 0.0, 0.0),
+                                wb::Vec3(10.0, 10.0, 0.0), wb::Vec3(0.0, 10.0, 0.0)}) >= 0,
+          "the inner-test sheet is built");
+    check(inside.splitFaceByPolygon(
+              0, {wb::Vec3(2.0, 2.0, 0.0), wb::Vec3(4.0, 2.0, 0.0),
+                  wb::Vec3(4.0, 4.0, 0.0), wb::Vec3(2.0, 4.0, 0.0)}) < 0,
+          "a wholly inside polygon is left to the inner-loop split");
+    check(inside.faceCount() == 1 && near(areaOf(wb::triangulate(inside)), 100.0, 1e-9),
+          "the refused crossing split changes nothing");
+}
+
+/// A cut across a holed face keeps each opening on the half that contains it,
+/// and erasing the edge between a ring and its fill dissolves the opening.
+void testSplittingAndErasingHoleBoundaries()
+{
+    const std::vector<wb::Vec3> outer = {wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(10.0, 0.0, 0.0),
+                                        wb::Vec3(10.0, 10.0, 0.0), wb::Vec3(0.0, 10.0, 0.0)};
+    const std::vector<wb::Vec3> inner = {wb::Vec3(4.0, 4.0, 0.0), wb::Vec3(6.0, 4.0, 0.0),
+                                         wb::Vec3(6.0, 6.0, 0.0), wb::Vec3(4.0, 6.0, 0.0)};
+
+    wb::Mesh mesh;
+    check(mesh.addFaceWelded(outer) >= 0, "the sheet is built for the hole cut");
+    check(mesh.splitFaceByInnerLoop(0, inner) >= 0, "the opening and its fill are built");
+
+    const auto vertexAt = [&mesh](const wb::Vec3& point) {
+        for (int i = 0; i < mesh.vertexCount(); ++i)
+            if (glm::distance(mesh.vertices()[i].position, point) <= 1e-9) return i;
+        return -1;
+    };
+    int outerEdge = -1;
+    for (int h = 0; h < mesh.halfEdgeCount(); ++h) {
+        const wb::HalfEdge& edge = mesh.halfEdges()[h];
+        if (edge.face != 0 || edge.next < 0 || edge.origin != vertexAt(wb::Vec3(10.0, 0.0, 0.0)))
+            continue;
+        outerEdge = h;
+        break;
+    }
+    check(outerEdge >= 0, "the ring has its right-hand outer edge");
+    check(mesh.splitEdge(outerEdge, wb::Vec3(10.0, 2.0, 0.0)) >= 0,
+          "a vertex is inserted on the ring's outer edge");
+
+    const int corner = vertexAt(wb::Vec3(0.0, 0.0, 0.0));
+    const int cut = vertexAt(wb::Vec3(10.0, 2.0, 0.0));
+    check(mesh.splitFace(0, corner, cut), "a chord below the opening splits the ring");
+    check(mesh.faceCount() == 3, "the ring becomes two faces plus the fill, got " +
+                                     topology(mesh));
+    check(near(areaOf(wb::triangulate(mesh)), 100.0, 1e-9),
+          "the cut halves and the fill still cover the sheet once, got " +
+              std::to_string(areaOf(wb::triangulate(mesh))));
+    checkValid(mesh, "after cutting a holed face");
+
+    wb::Mesh dissolve;
+    check(dissolve.addFaceWelded(outer) >= 0, "the dissolve sheet is built");
+    const int fill = dissolve.splitFaceByInnerLoop(0, inner);
+    check(fill >= 0, "the dissolve fill is built");
+
+    int seam = -1;
+    for (int h = 0; h < dissolve.halfEdgeCount(); ++h) {
+        const wb::HalfEdge& edge = dissolve.halfEdges()[h];
+        if (edge.face == 0 && edge.twin >= 0 && dissolve.halfEdges()[edge.twin].face == fill) {
+            seam = h;
+            break;
+        }
+    }
+    check(seam >= 0, "the edge between the ring and its fill exists");
+    check(dissolve.eraseEdge(seam), "erasing that edge heals the ring and fill");
+    check(dissolve.faceCount() == 1 && !dissolve.faceHasHoles(0),
+          "the opening is gone after the fill is erased with it");
+    check(near(areaOf(wb::triangulate(dissolve)), 100.0, 1e-9),
+          "the healed face covers the whole sheet");
+    checkValid(dissolve, "after dissolving an opening");
+}
+
 }  // namespace
 
 int main()
@@ -813,6 +987,10 @@ int main()
     testSplittingAFaceWithAnInnerLoop();
     testFilletingEdges();
     testNoOpEditsAndRefusedFaces();
+    testMultipleHoles();
+    testOffsetAndPushOnAHoledFace();
+    testPolygonCrossingAFaceBoundary();
+    testSplittingAndErasingHoleBoundaries();
 
     if (g_failures == 0) {
         std::printf("kernel_test: PASS\n");

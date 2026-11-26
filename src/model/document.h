@@ -58,6 +58,12 @@ public:
     /// face into a ring around the new face instead of stacking two faces.
     bool addFace(const std::vector<Vec3>& polygon);
 
+    /// Adds a polygon with explicit inner boundaries, without the automatic
+    /// containment split. Used when restoring a saved file, where the hole
+    /// loops are already part of the face definition.
+    bool addFaceWithHoles(const std::vector<Vec3>& polygon,
+                          const std::vector<std::vector<Vec3>>& holes);
+
     /// Adds a chain of edges as one undo step. Used by the arc tool, where a
     /// curve is a polyline of straight segments.
     bool addPolyline(const std::vector<Vec3>& points);

@@ -42,8 +42,8 @@ QString area(double squareMetres, wb::Unit unit)
 
 double faceArea(const wb::Mesh& mesh, int face)
 {
-    const std::vector<int> loop = mesh.faceLoop(face);
-    if (loop.size() < 3) return 0.0;
+    const std::vector<std::vector<int>> loops = mesh.faceLoops(face);
+    if (loops.empty() || loops.front().size() < 3) return 0.0;
 
     // Project onto the dominant plane and take one signed shoelace area. A fan
     // of absolute triangle areas is only correct for convex faces: the ring
@@ -62,25 +62,31 @@ double faceArea(const wb::Mesh& mesh, int face)
         return glm::dvec2(point.x, point.y);
     };
 
+    // Outer loops wind one way and holes the other, so their signed areas sum
+    // to the surface area without a special subtraction step.
     double twiceArea = 0.0;
-    for (std::size_t i = 0; i < loop.size(); ++i) {
-        const glm::dvec2 a = project(mesh.vertices()[loop[i]].position);
-        const glm::dvec2 b = project(mesh.vertices()[loop[(i + 1) % loop.size()]].position);
-        twiceArea += a.x * b.y - b.x * a.y;
+    for (const std::vector<int>& loop : loops) {
+        for (std::size_t i = 0; i < loop.size(); ++i) {
+            const glm::dvec2 a = project(mesh.vertices()[loop[i]].position);
+            const glm::dvec2 b = project(mesh.vertices()[loop[(i + 1) % loop.size()]].position);
+            twiceArea += a.x * b.y - b.x * a.y;
+        }
     }
     return 0.5 * std::abs(twiceArea);
 }
 
 double facePerimeter(const wb::Mesh& mesh, int face)
 {
-    const std::vector<int> loop = mesh.faceLoop(face);
-    if (loop.size() < 2) return 0.0;
+    const std::vector<std::vector<int>> loops = mesh.faceLoops(face);
+    if (loops.empty() || loops.front().size() < 2) return 0.0;
 
     double perimeter = 0.0;
-    for (std::size_t i = 0; i < loop.size(); ++i) {
-        const wb::Vec3& first = mesh.vertices()[loop[i]].position;
-        const wb::Vec3& second = mesh.vertices()[loop[(i + 1) % loop.size()]].position;
-        perimeter += glm::length(second - first);
+    for (const std::vector<int>& loop : loops) {
+        for (std::size_t i = 0; i < loop.size(); ++i) {
+            const wb::Vec3& first = mesh.vertices()[loop[i]].position;
+            const wb::Vec3& second = mesh.vertices()[loop[(i + 1) % loop.size()]].position;
+            perimeter += glm::length(second - first);
+        }
     }
     return perimeter;
 }

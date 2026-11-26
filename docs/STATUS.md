@@ -2,9 +2,124 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
-Last updated: 2026-11-26 (session 45: white background and close-up push/pull)
-Current milestone: **M1–M6 — done**, edge fillets implemented
-Next milestone: true multi-loop holes
+Last updated: 2026-11-26 (session 47: hole-aware edits and crossing-shape splits)
+Current milestone: **M1–M6 — done**, edge fillets and multi-loop holes implemented
+Next milestone: hole-aware fillets and coplanar merge
+
+## Session 47 — hole-aware push/pull, offset, crossing shapes, and edge edits
+
+Closed the three limits from session 46.
+
+### Offset and push/pull on faces with openings
+
+- `offsetFace` now offsets every loop of a holed face. Positive distance grows the face (outer
+  boundary out, openings shrink); negative distance shrinks it (outer boundary in, openings grow).
+  The rings around all boundaries use the face's normal for winding, so the plane stays covered once.
+  Degenerate offsets, collapsing openings, and welds onto old boundaries are refused.
+- `extrudeFace` builds a ring solid when the face has openings and no stitched edges: source face
+  as one cap, walls on every loop, and a far cap with the same openings. A stitched ring uses
+  `extrudeFaceDetached`, which now also builds walls for every loop and a holed cap, so neighbouring
+  faces are not dragged into a fold.
+
+### Shapes crossing a face boundary
+
+- New `Mesh::splitFaceByPolygon` builds the planar arrangement of the face and the drawn polygon,
+  then replaces the face with every arrangement cell inside either region. The union is covered
+  exactly once, with the shape's edges as real mesh edges. It refuses a disconnected arrangement
+  (polygon wholly inside or wholly outside), leaving that case to `splitFaceByInnerLoop` or a new
+  face. `Document::addFace` tries the containing split first, then repeats the crossing split for
+  coplanar faces still overlapping the shape.
+- A cell outside the target face but inside another coplanar face is skipped, so drawing across
+  adjacent coplanar faces does not duplicate the covered area.
+
+### Hole-aware edge edits
+
+- `splitFace` supports a holed face when the chord does not touch or cross any opening, assigning
+  each opening to the half that contains it. A chord through an opening is refused.
+- `eraseEdge` handles openings: a border opening edge removes its face as before; a coplanar seam
+  between an opening and an exact fill face dissolves the opening and removes the fill; outer-outer
+  merges carry both faces' openings. Partial fills, two-opening seams, and other unsupported hole
+  cases are still refused untouched.
+
+### Verification
+
+```
+cmake --build build            -> succeeds, no warnings
+ctest --output-on-failure      -> 6/6 passed
+```
+
+New `kernel_test` coverage: outward/inward offset of a ring with exact areas (120 m² and 96 m²),
+ring push/pull volume (192 m³), a crossing rectangle producing three cells and 175 m² of union, a
+chord splitting a holed face while keeping 100 m², and erasing a ring/fill seam dissolving the
+opening. `tools_test` checks the same crossing split through `Document` and that undo restores the
+single face. `docs/USER_GUIDE.md` records the new behaviour and the remaining hole limits.
+
+Still refused or limited: fillet and coplanar merge on faces with openings; a chord that runs
+through an opening; erasing a seam between a partially filled opening and its ring. The crossing
+split requires the face and shape boundaries to form one connected arrangement.
+
+## Session 46 — drawing on faces, depth-ordered snaps, and true holes
+
+Worked through the three items listed as next steps: face-aware drawing, OnFace inference ordering,
+and multi-loop holes.
+
+### Face-aware shape tools
+
+- `RectangleTool`, `CircleTool` (also Polygon), and `ArcTool` now take their drawing plane from the
+  face under the first click. A new `ShapePlane` frame keeps `u x v` equal to the face normal, so
+  rectangles keep the face's winding and circles/polygons lie exactly in its plane. With no face
+  under the cursor the plane is horizontal through the hit point, preserving the old ground-plane
+  behaviour. Inference points off the chosen plane are ignored and the cursor ray is intersected
+  with the plane instead, so a shape cannot jump to a nearby wall or the ground mid-draw.
+- Rectangle width/depth are now measured in the plane's own axes; typed sizes still point into the
+  cursor's quadrant. Circle radius is the in-plane distance. Arcs were already 3D polylines; only
+  their point acquisition changed.
+
+### Inference depth ordering
+
+The OnFace candidate now keeps the nearest ray/plane hit instead of calling `consider` per face.
+Overlapping parallel faces no longer tie on pixel distance and depend on mesh order; `pickFace`
+and the face snap use the same nearest-`t` rule.
+
+### True multi-loop holes
+
+- `Face` now stores a list of hole half-edge starts in addition to its outer loop. `addFace` accepts
+  inner loops, normalises their winding relative to the outer boundary, and links all cycles into
+  the same half-edge graph (hole edges share twins with the fill face when one exists).
+  `faceLoops(face)`, `faceHoles(face)` and `faceHasHoles(face)` are the new accessors.
+- `splitFaceByInnerLoop` no longer builds two bridged ring pieces. It gives the outer face a true
+  inner boundary and adds the drawn polygon as a separate fill face, so a face can gain any number
+  of openings. Repeated shapes on a holed ring add further holes. Erasing a fill face leaves the
+  ring with a real opening.
+- Triangulation projects every loop into the face plane, bridges holes into one simple polygon, and
+  ear-clips it; the bridge's duplicated endpoints are ignored by the ear test. Picking, OnFace
+  inference, selection, face area/perimeter, face movement and planarity checks all walk every
+  loop. The renderer's existing edge pass draws hole boundaries for free.
+- The `.wb` format is version 3. A face line uses `|` between its outer loop and each opening; older
+  files still load with one loop. `Document::addFaceWithHoles` restores faces without re-running
+  containment splitting.
+- Operations that do not yet have a hole-aware plan refuse a holed face cleanly rather than
+  corrupting it: push/pull, offset, fillet, `splitFace`, erasing a boundary edge, and merging
+  coplanar regions. This is deliberate and recorded below.
+
+### Verification
+
+```
+cmake --build build            -> succeeds, no warnings
+ctest --output-on-failure      -> 6/6 passed
+```
+
+New coverage: `kernel_test` builds a sheet with two openings, checks three loops and exact
+render-mesh area, then erases one fill and checks the remaining area. `tools_test` draws a
+rectangle, polygon and arc on a vertical face (all corners stay on `y = 0`), checks that the nearer
+of two parallel faces wins an OnFace snap, and picks a ring around an erased fill (the opening
+returns no face). `io_test` round-trips a holed face and verifies its opening survives. `render_smoke`
+now renders a blue ring with an opening and samples both the ring and the hole; `build/render_hole.png`
+was inspected and shows the grid through the opening.
+
+Remaining limits: a shape that crosses its face's boundary still stacks a coplanar face (the
+containment split only handles a shape strictly inside); push/pull, offset and fillet of a holed face
+are refused; and edge erase/split/coplanar merge are refused while a face has openings.
 
 ## Session 45 — white background, vanishing grid, and close-up push/pull
 

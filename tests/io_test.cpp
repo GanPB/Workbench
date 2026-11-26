@@ -111,6 +111,39 @@ void roundTrip()
     check(loaded.mesh().validate(&meshError), "the loaded mesh is valid: " + meshError);
 }
 
+void holesRoundTrip()
+{
+    wb::Document original;
+    original.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(10.0, 0.0, 0.0),
+                      wb::Vec3(10.0, 10.0, 0.0), wb::Vec3(0.0, 10.0, 0.0)});
+    original.addFace({wb::Vec3(3.0, 3.0, 0.0), wb::Vec3(7.0, 3.0, 0.0),
+                      wb::Vec3(7.0, 7.0, 0.0), wb::Vec3(3.0, 7.0, 0.0)});
+    original.clearHistory();
+
+    std::stringstream stream;
+    std::string error;
+    check(wb::saveDocument(original, stream, &error), "saving a holed face succeeds: " + error);
+
+    wb::Document loaded;
+    check(wb::loadDocument(loaded, stream, &error), "loading a holed face succeeds: " + error);
+    check(loaded.mesh().faceCount() == 2, "the ring and inner face come back");
+    check(loaded.mesh().faceHasHoles(0), "the ring still has an opening");
+    check(loaded.mesh().faceLoops(0).size() == 2, "the ring keeps both loops");
+    const std::vector<std::vector<int>> loadedLoops = loaded.mesh().faceLoops(0);
+    if (loadedLoops.size() == 2) {
+        const std::vector<int>& hole = loadedLoops[1];
+        check(hole.size() == 4, "the opening keeps four corners");
+        bool inside = true;
+        for (int vertex : hole) {
+            const wb::Vec3& point = loaded.mesh().vertices()[vertex].position;
+            if (point.x < 3.0 - 1e-9 || point.x > 7.0 + 1e-9 || point.y < 3.0 - 1e-9 ||
+                point.y > 7.0 + 1e-9 || std::abs(point.z) > 1e-9)
+                inside = false;
+        }
+        check(inside, "the opening keeps its position in the face");
+    }
+}
+
 void malformedFilesAreRefused()
 {
     const wb::Document original = makeDocument();
@@ -177,6 +210,7 @@ void componentsRoundTrip()
 int main()
 {
     roundTrip();
+    holesRoundTrip();
     malformedFilesAreRefused();
     componentsRoundTrip();
 

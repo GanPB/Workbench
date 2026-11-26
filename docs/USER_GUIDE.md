@@ -86,6 +86,10 @@ instead: four side walls and a cap, leaving the existing geometry flat and untou
 to ask for that new volume even when the neighbours could have followed. Pushing a face through the
 far side of a solid is still refused.
 
+A face with openings is a ring, and every boundary gets its own wall: pulling it up builds a hollow
+ring-shaped solid whose cap has the same opening. A ring that is already stitched to neighbouring
+faces gets a detached ring volume instead, so the neighbours are not folded into the opening.
+
 While a push/pull is in progress, pointing at another face snaps the distance to that face's plane
 ("push/pull to here"). The target face is tinted while it is the snap. Moving back off the face, or
 typing a distance, restores the free cursor measurement. A solid cannot be collapsed onto its own
@@ -163,7 +167,9 @@ nothing. Each committed rotation or scale is one undo step.
 Click a face, then move the cursor in or out and click again, or type a distance. Positive distances
 move the boundary outward, negative inward (for example `-10`). The face is retiled: the smaller
 boundary stays one face and a ring of quads fills the space out to the original or new boundary, so
-a face that is part of a box keeps the solid closed. An offset that would collapse the face, turn
+a face that is part of a box keeps the solid closed. Every boundary of a face with openings offsets
+together: growing the face moves the outer boundary out and shrinks its openings, and shrinking it
+moves the outer boundary in and grows the openings. An offset that would collapse the face, turn
 it inside out, or make the boundary cross itself is refused and changes nothing.
 
 ### Tape Measure
@@ -270,8 +276,10 @@ readable during close-up work. Typed values and readouts still use whole millime
 
 ## Current limits
 
-- Rectangles, circles, and polygons are currently drawn on the ground plane, and drawing one over
-  an existing face stacks a second face instead of splitting the first.
+- Rectangles, circles, polygons, and arcs draw on the plane of the face under the first click (or
+  the ground when there is no face). A shape drawn entirely inside a face becomes an inner face
+  with a real opening around it. A shape that crosses the face boundary is cut into the face, so
+  the plane is covered by the union instead of two stacked coplanar faces.
 - A line that crosses the edge between two coplanar faces stays a loose line; only one face at a
   time can be cut.
 - Loose lines are inferable and can close into faces, but are not yet part of edge/vertex selection.
@@ -282,7 +290,11 @@ readable during close-up work. Typed values and readouts still use whole millime
 - Groups are flat and have no nesting, and clicking a group does not move an independent
 group-level transform.
 - Grouped geometry is not isolated from its neighbours during push/pull.
-- Arcs, holes, and scale handles are not implemented; per-axis scaling is typed only.
+- Faces can have several openings, and offset, push/pull, and cutting a face with a chord that
+  stays clear of its openings all handle them. Erasing an edge between a ring and an exact fill
+  dissolves that opening. Fillet, coplanar merging, and cuts that run through an opening still
+  refuse rather than guess at new topology. Scale handles are not implemented; per-axis scaling is
+  typed only.
 - There is no SketchUp file compatibility, parametric history, materials, or web stack.
 
 For architecture and design constraints, see [PROJECT_GUIDE.md](PROJECT_GUIDE.md). For the current
