@@ -778,6 +778,7 @@ std::string SelectTool::prompt() const
 void MoveTool::activate()
 {
     hasBase_ = false;
+    freeHeight_ = false;
     snap_ = SnapHit{};
     hoveredFace_ = -1;
     hoveredEdge_ = -1;
@@ -844,13 +845,32 @@ void MoveTool::hover(const InferQuery& query)
     InferQuery local = query;
     local.anchor = hasBase_ ? &base_ : nullptr;
     SnapHit hit = infer(local);
+
+    // Ctrl is a free move: empty ground is no longer a floor. The cursor's
+    // height along the vertical through the base chooses the elevation, so the
+    // selection can be taken below the ground. A snap on real geometry still
+    // wins, because landing exactly on a face or edge is the whole point of a
+    // Ctrl move.
+    if (hasBase_ && freeHeight_ && query.lockedAxis < 0 &&
+        (!hit.valid || hit.kind == SnapKind::None)) {
+        InferQuery vertical = local;
+        vertical.lockedAxis = 2;
+        const SnapHit onAxis = infer(vertical);
+        if (onAxis.valid) {
+            if (hit.valid)
+                hit.point.z = onAxis.point.z;
+            else
+                hit = onAxis;
+        }
+    }
     if (!hit.valid) return;
 
     // The cursor picks the destination in plan; the selection keeps the height
     // it had at the base point. Without this, dragging a box whose base sits on
     // the ground would drop it through the floor whenever the cursor moved off
-    // its top. The blue axis lock is the explicit way to move vertically.
-    if (hasBase_ && query.lockedAxis != 2) hit.point.z = base_.z;
+    // its top. Ctrl and the blue axis lock are the explicit ways to move
+    // vertically.
+    if (hasBase_ && !freeHeight_ && query.lockedAxis != 2) hit.point.z = base_.z;
 
     snap_ = hit;
     target_ = hit.point;
@@ -951,8 +971,12 @@ std::string MoveTool::prompt(Unit unit) const
     if (count == 0 && !hasBase_) return "Move: click a face, edge, or vertex";
     if (!hasBase_) return "Move: click a base point";
 
-    return "Move: " + formatLength(distance(), unit) +
-           " along the ground - click the target, type a distance, or press Up to move up";
+    const std::string amount = formatLength(distance(), unit);
+    if (freeHeight_)
+        return "Move: " + amount + " freely - click the target point, or type a distance";
+    return "Move: " + amount +
+           " along the ground - click the target, type a distance, press Up to move up, or hold "
+           "Ctrl to move freely";
 }
 
 // ---------------------------------------------------------------------------

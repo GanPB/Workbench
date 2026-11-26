@@ -148,6 +148,10 @@ that is itself part of an opening's boundary is still refused.
   This also means a click on a distant face or the ground only sets the horizontal destination.
 - To move something up or down, press **Up** to lock the blue axis, then drag or type a distance.
   Up-arrow again releases the lock.
+- Hold **Ctrl** while moving for a free move: the cursor's height decides the elevation, so the
+  selection can be taken below the ground. Over empty ground the vertical position of the cursor
+  sets the height; a snap on real geometry still wins, so a Ctrl move lands exactly on a face,
+  edge, or vertex at any height. Release Ctrl to return to moving along the ground.
 - Move preserves planar faces. A move that would bend a connected face is refused and leaves the
   document unchanged.
 

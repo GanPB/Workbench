@@ -318,8 +318,8 @@ private:
 /// Move: click a base point, then a target (or type a distance). Moves selected
 /// faces, edges, or vertices, otherwise selecting the entity under the cursor.
 /// A move is a ground-plane operation: the selection keeps its height, so a
-/// drag slides it across the floor instead of dropping it. The blue axis lock
-/// (Up arrow) is how a move is deliberately taken off the floor.
+/// drag slides it across the floor instead of dropping it. Holding Ctrl, or the
+/// blue axis lock (Up arrow), is how a move is deliberately taken off the floor.
 class MoveTool {
 public:
     explicit MoveTool(Document& document) : document_(document) {}
@@ -336,6 +336,10 @@ public:
 
     bool hasBase() const { return hasBase_; }
     const Vec3& base() const { return base_; }
+    /// Ctrl: follow the cursor in height as well, so the selection can be taken
+    /// below the ground. The tool has no Qt, so the viewport sets this.
+    void setFreeHeight(bool on) { freeHeight_ = on; }
+    bool freeHeight() const { return freeHeight_; }
     /// The point the selection would land on: the inferred point with its height
     /// held at the base, so a move stays in the ground plane.
     const SnapHit& snap() const { return snap_; }
@@ -366,6 +370,7 @@ private:
     Vec3 target_{0.0};
     SnapHit snap_;
     bool hasBase_ = false;
+    bool freeHeight_ = false;
     int hoveredFace_ = -1;
     int hoveredEdge_ = -1;
     int hoveredVertex_ = -1;

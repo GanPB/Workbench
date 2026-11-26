@@ -2,9 +2,39 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
-Last updated: 2026-11-26 (session 60: moves stay in the ground plane)
+Last updated: 2026-11-26 (session 61: Ctrl makes a move free in height)
 Current milestone: **M1–M6 — done**, edge fillets and multi-loop holes implemented
 Next milestone: reusable component instances and independent component definitions
+
+## Session 61 — Ctrl frees a move from the ground
+
+Requested: keep the ground-plane move as it is, but make it possible to take an object below the
+ground when the user holds Ctrl.
+
+- `MoveTool::setFreeHeight` (Ctrl, set by the viewport on mouse press and mouse move, the same way
+  push/pull gets Ctrl) drops the height clamp. `activate` clears it.
+- A free move does not simply stop clamping, because inference almost always finds the ground plane
+  and would still pin the selection at z = 0. When the hit is the empty-ground fallback
+  (`SnapKind::None`), the height is taken from the blue axis through the base instead, so the
+  cursor's vertical position chooses the elevation and the selection can go below the ground. Any
+  real snap (face, edge, vertex, axis) still wins, so a Ctrl move can also land exactly on geometry
+  at another height.
+- The prompt reports the two modes: "… along the ground - click the target, type a distance, press
+  Up to move up, or hold Ctrl to move freely", and "… freely - click the target point, or type a
+  distance" while Ctrl is down.
+- User guide updated in Selection and Move.
+
+### Verification
+
+```
+cmake --build build        -> succeeds, no compiler warnings
+ctest --output-on-failure  -> 6/6 passed (render_smoke included)
+```
+
+`tools_test::moveStaysInTheGroundPlane` gained a Ctrl block: a plate at z = 2 with Ctrl held and the
+cursor below the ground ends below z = 0 with its 16 m² area intact and the mesh valid, and a plain
+move of the same face afterwards holds the selection's height again. The Ctrl gesture itself (the
+modifier reaching the tool) is Qt input code, compiled but not seen on a display (none here).
 
 ## Session 60 — a move stays in the ground plane
 

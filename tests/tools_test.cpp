@@ -1119,6 +1119,44 @@ void moveStaysInTheGroundPlane()
         check(highest > 0.5, "the face ended up above the ground");
         checkValid(document, "after a vertical move");
     }
+
+    // Ctrl releases the height, so the selection can be taken below the ground.
+    {
+        wb::Document document;
+        document.addFace({wb::Vec3(0.0, 0.0, 2.0), wb::Vec3(4.0, 0.0, 2.0),
+                          wb::Vec3(4.0, 4.0, 2.0), wb::Vec3(0.0, 4.0, 2.0)});
+
+        wb::MoveTool tool(document);
+        tool.activate();
+        tool.setSelection({0});
+
+        check(!tool.click(queryAt(camera, document, wb::Vec3(2.0, 2.0, 2.0))),
+              "the free move places its base point");
+
+        tool.setFreeHeight(true);
+        const wb::InferQuery down = queryAt(camera, document, wb::Vec3(2.0, 2.0, -1.0));
+        tool.hover(down);
+        check(tool.snap().point.z < 0.0,
+              "Ctrl lets the move follow the cursor in height, got " +
+                  std::to_string(tool.snap().point.z));
+        check(tool.click(down), "the free move commits");
+
+        double highest = -10.0;
+        for (const wb::Vertex& vertex : document.mesh().vertices())
+            highest = std::max(highest, vertex.position.z);
+        check(highest < 0.0, "the face ended up below the ground, at " + std::to_string(highest));
+        check(near(area(document), 16.0, 1e-6), "the free move keeps the face's area");
+        checkValid(document, "after a free move below the ground");
+
+        // Releasing Ctrl restores the ground-plane behaviour.
+        wb::MoveTool grounded(document);
+        grounded.activate();
+        grounded.setSelection({0});
+        grounded.click(queryAt(camera, document, wb::Vec3(2.0, 2.0, highest)));
+        grounded.hover(queryAt(camera, document, wb::Vec3(2.0, 4.0, 0.0)));
+        check(near(grounded.snap().point.z, grounded.base().z),
+              "a plain move keeps the selection's height once Ctrl is released");
+    }
 }
 
 /// Offset replaces a face with an inner face plus a ring, in the same plane.
