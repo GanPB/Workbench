@@ -821,6 +821,23 @@ void Viewport::endComponentEdit()
     update();
 }
 
+bool Viewport::toolHasPendingAction() const
+{
+    switch (tool_) {
+        case ToolKind::Line: return lineTool_.hasAnchor();
+        case ToolKind::Rectangle: return rectangleTool_.hasCorner();
+        case ToolKind::Circle: return circleTool_.hasCentre();
+        case ToolKind::Polygon: return polygonTool_.hasCentre();
+        case ToolKind::Arc: return arcTool_.hasStart();
+        case ToolKind::Move: return moveTool_.hasBase();
+        case ToolKind::Rotate: return rotateTool_.hasPivot();
+        case ToolKind::Scale: return scaleTool_.hasPivot();
+        case ToolKind::TapeMeasure: return tapeTool_.hasStart();
+        case ToolKind::Text: return textTool_.hasAnchor();
+        default: return false;
+    }
+}
+
 bool Viewport::toolTakesAxisLock() const
 {
     switch (tool_) {
@@ -2247,9 +2264,17 @@ void Viewport::keyPressEvent(QKeyEvent* event)
     }
 
     if (event->key() == Qt::Key_Escape) {
-        // Escape leaves a component before it cancels a tool: the open
-        // component is the larger of the two contexts, and leaving it abandons
-        // any half-finished action inside it.
+        // Escape unwinds one layer at a time: the half-finished action first,
+        // then the open component, then the selection. A line in progress inside
+        // a component is abandoned on its own; leaving the component takes
+        // another Escape.
+        if (toolHasPendingAction()) {
+            // Restart the tool rather than cancel it, so the tool, the selection
+            // and the open component all stay as they were.
+            setTool(tool_);
+            event->accept();
+            return;
+        }
         if (editComponent_ >= 0) {
             endComponentEdit();
             event->accept();

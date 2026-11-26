@@ -193,6 +193,10 @@ private:
     /// Whether the active tool places points, so an arrow key can lock it to an
     /// axis. Selection, push/pull, offset and fillet take no base point.
     bool toolTakesAxisLock() const;
+    /// Whether the active tool is part-way through an action (a line anchor, a
+    /// rectangle corner, a move base...). Escape abandons that before it
+    /// touches the selection or the open component.
+    bool toolHasPendingAction() const;
     /// Re-uploads the document to the GPU. Requires a current context.
     void rebuildModel();
     /// Re-uploads only when the set of highlighted faces changed.

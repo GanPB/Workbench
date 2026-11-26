@@ -2,9 +2,41 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
-Last updated: 2026-11-26 (session 65: hidden geometry is not pickable)
+Last updated: 2026-11-26 (session 66: Escape cancels the action, not the component)
 Current milestone: **M1–M6 — done**, edge fillets and multi-loop holes implemented
 Next milestone: reusable component instances and independent component definitions
+
+## Session 66 — Escape unwinds one layer at a time
+
+Reported: while editing a component, pressing Escape to stop drawing a line also closed the
+component. Escape checked the open component before it looked at the tool.
+
+- New `Viewport::toolHasPendingAction()`: line anchor, rectangle corner, circle or polygon centre,
+  arc start, move base, rotate pivot, scale pivot, tape start, text anchor. Selection, push/pull,
+  offset, fillet and eraser act on a click, so they have nothing pending.
+- Escape now handles that first by restarting the active tool (`setTool(tool_)`), which drops the
+  half-finished action while keeping the tool selected, the selection, and the open component.
+  Only when nothing is pending does Escape close a component, and only with no component does it
+  cancel the tool and clear the selection as before.
+- Every tool was checked for the same problem: the single check above covers them, and each tool's
+  `activate()` (which `setTool` calls) is what clears the pending state.
+- One behaviour change worth knowing: abandoning an action no longer clears the selection as a side
+  effect. Outside a component, Escape with a move or rotate base point now keeps the selection; the
+  next Escape clears it.
+
+### Verification
+
+```
+cmake --build build        -> succeeds, no compiler warnings
+ctest --output-on-failure  -> 6/6 passed (render_smoke included)
+```
+
+New `tools_test::toolsAbandonAHalfFinishedAction`: for line, rectangle, circle, arc, move, tape and
+text, the first click leaves the tool with a pending action, `activate()` clears it, and the document
+is untouched.
+
+Not verified on screen: the key handling and the restart path are Qt code, compiled here but not
+seen on a display (none available).
 
 ## Session 65 — a face hides the geometry behind it
 

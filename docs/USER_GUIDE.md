@@ -37,6 +37,7 @@ check uses a separate offscreen OpenGL harness; it does not launch the widget ap
 | X-ray on/off | Settings -> X-Ray, or Ctrl+Shift+X |
 | Context menu | Right-click an object or empty ground |
 | Cancel the current tool action | Esc, or choose Cancel Current Tool from the context menu |
+| Leave a component being edited | Esc (once nothing is in progress), or Finish Component Edit |
 
 X-ray draws faces as glass, so the edges and corners on the far side of a solid show through it,
 and the grid and axes stay visible behind the model. While it is off, a face hides the geometry
@@ -200,8 +201,10 @@ therefore leaves the component whole, with the geometry you added inside it. Del
 removes it from the component.
 
 Press Escape, or right-click and choose Finish Component Edit, to return to the ordinary view.
-Component editing is only a working context: it changes nothing in the document by itself, and it
-is not an undo step.
+Escape unwinds one layer at a time: if a line, rectangle, move, or any other tool is half finished,
+the first Escape only abandons that action and leaves you in the component with the tool still
+selected; the next one closes the component. Component editing is only a working context: it
+changes nothing in the document by itself, and it is not an undo step.
 
 If the component loses its last face while it is open, the mode closes by itself. Opening,
 undoing to before its creation, and New/Open also leave the mode.
@@ -255,6 +258,14 @@ Esc to leave the tool.
 Before drawing a circle or polygon, type a side count with an `s` suffix: `12s` makes the next
 circle a 12-sided polygon. Counts from 3 to 96 are accepted. The radius can then be typed or clicked
 as usual.
+
+## Cancelling an action
+
+Escape unwinds one layer at a time. While a tool is part-way through an action (a line anchor, a
+rectangle corner, a circle centre, an arc start, a move, rotate or scale base point, a tape start,
+or a placed text anchor) the first Escape abandons only that action: the tool stays selected, the
+selection stays selected, and nothing in the document changes. The next Escape clears the
+selection, and inside a component being edited it leaves the component.
 
 ## Files
 

@@ -2137,6 +2137,97 @@ void lineSpansSeamsToTheFarEdge()
           "the split face snaps the same way as the whole one");
 }
 
+/// Escape abandons the action the tool is part-way through, not the tool: every
+/// multi-step tool reports its pending state and clears it when it is restarted.
+void toolsAbandonAHalfFinishedAction()
+{
+    Camera camera = testCamera();
+
+    const auto plate = [](wb::Document& document) {
+        document.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(4.0, 0.0, 0.0),
+                          wb::Vec3(4.0, 4.0, 0.0), wb::Vec3(0.0, 4.0, 0.0)});
+    };
+
+    {
+        wb::Document document;
+        plate(document);
+        wb::LineTool tool(document);
+        tool.activate();
+        tool.click(queryAt(camera, document, wb::Vec3(0.0, 2.0, 0.0)));
+        check(tool.hasAnchor(), "a line anchor is a pending action");
+        tool.activate();
+        check(!tool.hasAnchor(), "restarting the line drops the anchor");
+        check(document.mesh().faceCount() == 1, "abandoning the line changes nothing");
+    }
+
+    {
+        wb::Document document;
+        plate(document);
+        wb::RectangleTool tool(document);
+        tool.activate();
+        tool.click(queryAt(camera, document, wb::Vec3(0.0, 0.0, 0.0)));
+        check(tool.hasCorner(), "a rectangle corner is a pending action");
+        tool.activate();
+        check(!tool.hasCorner(), "restarting the rectangle drops the corner");
+    }
+
+    {
+        wb::Document document;
+        plate(document);
+        wb::CircleTool tool(document, 24, "Circle");
+        tool.activate();
+        tool.click(queryAt(camera, document, wb::Vec3(2.0, 2.0, 0.0)));
+        check(tool.hasCentre(), "a circle centre is a pending action");
+        tool.activate();
+        check(!tool.hasCentre(), "restarting the circle drops the centre");
+    }
+
+    {
+        wb::Document document;
+        plate(document);
+        wb::ArcTool tool(document);
+        tool.activate();
+        tool.click(queryAt(camera, document, wb::Vec3(0.0, 0.0, 0.0)));
+        check(tool.hasStart(), "an arc start is a pending action");
+        tool.activate();
+        check(!tool.hasStart(), "restarting the arc drops the start");
+    }
+
+    {
+        wb::Document document;
+        plate(document);
+        wb::MoveTool tool(document);
+        tool.activate();
+        tool.setSelection({0});
+        tool.click(queryAt(camera, document, wb::Vec3(2.0, 2.0, 0.0)));
+        check(tool.hasBase(), "a move base point is a pending action");
+        tool.activate();
+        check(!tool.hasBase(), "restarting the move drops the base point");
+    }
+
+    {
+        wb::Document document;
+        plate(document);
+        wb::TapeMeasureTool tool(document);
+        tool.activate();
+        tool.click(queryAt(camera, document, wb::Vec3(0.0, 0.0, 0.0)));
+        check(tool.hasStart(), "a tape start is a pending action");
+        tool.activate();
+        check(!tool.hasStart(), "restarting the tape drops the start");
+    }
+
+    {
+        wb::Document document;
+        plate(document);
+        wb::TextTool tool(document);
+        tool.activate();
+        tool.click(queryAt(camera, document, wb::Vec3(1.0, 1.0, 0.0)));
+        check(tool.hasAnchor(), "a text anchor is a pending action");
+        tool.activate();
+        check(!tool.hasAnchor(), "restarting the text tool drops the anchor");
+    }
+}
+
 void guidesSnapPoints()
 {
     wb::Document document;
@@ -2764,6 +2855,7 @@ int main()
     lineReferenceLinesShowThePerpendicular();
     lineSplitsTheTopOfABox();
     hiddenGeometryIsNotPicked();
+    toolsAbandonAHalfFinishedAction();
     pushPullOnHalfADividedTop();
     ctrlPushBuildsANewVolume();
     ctrlLatchesAndTypedPullsRetarget();
