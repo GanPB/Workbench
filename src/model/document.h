@@ -75,9 +75,9 @@ public:
 
     /// Push/pull: extrudes `face` along its normal. Returns the new face index,
     /// or -1 when nothing changed. When the face is stitched to neighbours they
-    /// move with it, and if they cannot (only part of a shared edge travels)
-    /// a new volume is built on the face instead. `asNew` asks for that new
-    /// volume even when the neighbours could have followed.
+    /// move with it; if they cannot (only part of a shared edge travels) the
+    /// face rises into the top of a step, with the figure left as one solid.
+    /// `asNew` asks for a separate volume standing on the face instead.
     int extrudeFace(int face, double distance, bool asNew = false);
 
     /// Offset: replaces `face` with an inner face and a ring of quads between

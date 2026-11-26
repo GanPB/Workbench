@@ -158,21 +158,28 @@ public:
     ///   vertices move and the neighbours stretch with it — pushing the top of a
     ///   box makes it taller, pushing a wall slides that wall and stretches the
     ///   faces around it. If that would leave any face non-planar (half of a split
-    ///   face, for example), a detached volume is used when safe. A face with a
-    ///   border edge also gets a detached volume so its floor cannot be pulled
-    ///   away; an inward detached push that would overlap a coplanar neighbour
-    ///   is refused.
+    ///   face, for example), the face becomes the top of a **step**: walls stand
+    ///   where it was and the figure stays one solid. A face with a border edge
+    ///   (a side of a detached volume, which has no floor of its own) grows that
+    ///   volume the same way instead of pulling its base off the floor. `asNew`
+    ///   asks for a separate volume standing on the face instead of a step.
     ///
     /// Returns the moved face index, or -1.
     int extrudeFace(int face, double distance, bool asNew = false);
 
     /// Builds a new volume standing on `face` without disturbing the face or
     /// its neighbours. The source face stays where it is and becomes the floor
-    /// of the new volume, which is how a push/pull on half of a divided face
-    /// has to work: its neighbours cannot follow, so new geometry is created
-    /// instead of an edit being refused. Returns -1 when a swept wall would
-    /// overlap a coplanar neighbouring face.
+    /// of the new volume, which is what Ctrl asks for. The volume's boundary is
+    /// a copy, so it is a separate figure, not a step. Returns -1 when a swept
+    /// wall would overlap a coplanar neighbouring face.
     int extrudeFaceDetached(int face, double distance);
+
+    /// Raises `face` into the top of a step on the figure it belongs to: the
+    /// face is replaced by walls standing on its own boundary and a cap, so the
+    /// neighbours keep their shape and the result stays one closed solid. Only
+    /// forward pushes; a push into the solid keeps the old behaviour. Returns
+    /// the cap face index, or -1 when the walls cannot be placed.
+    int extrudeFaceStep(int face, double distance);
 
     /// Translates the given vertices by `delta`. Connected faces are dragged
     /// with them and the move is refused (and rolled back) when any face would
@@ -281,6 +288,15 @@ private:
     /// Moves a fully stitched face's vertices along its normal, dragging the
     /// neighbours with it. Rolls back if any face would stop being planar.
     bool moveFaceAlongNormal(int face, double distance);
+
+    /// True when `point` lies on the face's plane and strictly inside its outer
+    /// loop. Used to spot a wall swept across a coplanar neighbour.
+    bool pointIsInsideFace(int face, const Vec3& point) const;
+
+    /// True when the wall a push sweeps from the edge `from`-`to` would land on
+    /// top of the coplanar face across that edge. Two independent faces in one
+    /// plane z-fight, so such a push has to be refused or built a different way.
+    bool wallSweepsIntoNeighbour(int face, int from, int to, const Vec3& delta) const;
 
     /// Applies absolute positions to the given vertices, then checks that every
     /// face is still planar and rolls the whole edit back if not. The shared

@@ -523,11 +523,11 @@ void testSplitSidePushDoesNotOverlapBottom()
     checkValid(box, "after refusing an overlapping split-side push");
 
     check(box.extrudeFace(half, 0.5) >= 0, "an outward split-side push still works");
-    check(box.faceCount() == 12, "the outward push adds one detached volume");
+    check(box.faceCount() == 11, "the outward push builds a step on the wall, got " + topology(box));
     checkValid(box, "after an outward split-side push");
 }
 
-void testPushOnDetachedFigureKeepsItsFloor()
+void testPushOnHalfADividedTopBecomesAStep()
 {
     wb::Mesh mesh;
     mesh.addFaceWelded({{0.0, 0.0, 0.0}, {2.0, 0.0, 0.0}, {2.0, 2.0, 0.0},
@@ -573,10 +573,22 @@ void testPushOnDetachedFigureKeepsItsFloor()
     check(half >= 0, "one half of the split top is found");
     if (half < 0) return;
 
-    check(mesh.extrudeFace(half, 0.2) >= 0, "the split top half becomes a detached volume");
-    check(mesh.faceCount() == 12, "the first detached volume adds five faces");
-    const wb::Vec3 floorBefore = mesh.faceCenter(half);
+    const int halfId = mesh.faceId(half);
+    const int cap = mesh.extrudeFace(half, 0.2);
+    check(cap >= 0, "the split top half rises into the top of a step");
+    check(mesh.faceCount() == 11, "four walls and a cap replace the half, got " + topology(mesh));
+    check(mesh.faceId(cap) == halfId,
+          "the step's top keeps the half's identity, so its colour and group travel with it");
 
+    // The figure stays one closed solid: the box plus the raised half, and no
+    // separate volume stands on the face.
+    // Triangle positions are packed as float, so the volume is compared loosely.
+    check(near(volumeOf(wb::triangulate(mesh)), 4.4, 1e-6),
+          "the stepped solid encloses the box and the raised half, got " +
+              std::to_string(volumeOf(wb::triangulate(mesh))));
+
+    // Pushing a wall of the step grows it in place instead of standing another
+    // volume beside it.
     int side = -1;
     for (int face = 0; face < mesh.faceCount(); ++face) {
         const wb::Vec3 centre = mesh.faceCenter(face);
@@ -585,23 +597,70 @@ void testPushOnDetachedFigureKeepsItsFloor()
             break;
         }
     }
-    check(side >= 0, "a side of the new detached volume is found");
+    check(side >= 0, "a wall of the step is found");
     if (side < 0) return;
 
-    check(mesh.extrudeFace(side, 0.2) >= 0,
-          "pushing a side of the detached volume creates another volume");
-    check(mesh.faceCount() == 17, "the second push adds a separate five-face volume");
-    check(near(mesh.faceCenter(half).z, floorBefore.z, 1e-9) &&
-              near(mesh.faceCenter(half).x, floorBefore.x, 1e-9) &&
-              near(mesh.faceCenter(half).y, floorBefore.y, 1e-9),
-          "the first volume floor stays in place");
-    checkValid(mesh, "after pushing a side of a detached volume");
+    const int beforeSidePush = mesh.faceCount();
+    check(mesh.extrudeFace(side, 0.2) >= 0, "a wall of the step can be pushed");
+    check(mesh.faceCount() == beforeSidePush - 1 + 5,
+          "the step grows by four walls and a cap, got " + topology(mesh));
+    checkValid(mesh, "after pushing a wall of a step");
 }
 
 /// The user's sequence: a cube, its top split in two, one half extruded with
 /// Ctrl, then a side face of that new volume. Every step has to leave the
 /// earlier geometry alone and build its own volume on fresh vertices, so the
 /// pieces behave as independent objects.
+/// Without Ctrl, a push that can neither move the face nor build a step is
+/// refused. Standing a volume inside the figure would be geometry the user never
+/// asked for.
+void testPushIntoADividedTopIsRefused()
+{
+    wb::Mesh mesh;
+    mesh.addFaceWelded({{0.0, 0.0, 0.0}, {2.0, 0.0, 0.0}, {2.0, 2.0, 0.0}, {0.0, 2.0, 0.0}});
+    const int top = mesh.extrudeFace(0, 1.0);
+    check(top >= 0, "the box is built");
+    if (top < 0) return;
+
+    const auto same = [](const wb::Vec3& a, const wb::Vec3& b) {
+        return glm::distance(a, b) <= 1e-9;
+    };
+    const auto edgeAt = [&mesh, &same](const wb::Vec3& a, const wb::Vec3& b) {
+        for (int h = 0; h < mesh.halfEdgeCount(); ++h) {
+            const wb::HalfEdge& edge = mesh.halfEdges()[h];
+            if (edge.next < 0) continue;
+            const wb::Vec3 from = mesh.vertices()[edge.origin].position;
+            const wb::Vec3 to = mesh.vertices()[mesh.halfEdges()[edge.next].origin].position;
+            if ((same(from, a) && same(to, b)) || (same(from, b) && same(to, a))) return h;
+        }
+        return -1;
+    };
+    const auto vertexAt = [&mesh, &same](const wb::Vec3& point) {
+        for (int index = 0; index < mesh.vertexCount(); ++index)
+            if (same(mesh.vertices()[index].position, point)) return index;
+        return -1;
+    };
+
+    check(mesh.splitEdge(edgeAt({0.0, 0.0, 1.0}, {2.0, 0.0, 1.0}), {1.0, 0.0, 1.0}) >= 0 &&
+              mesh.splitEdge(edgeAt({0.0, 2.0, 1.0}, {2.0, 2.0, 1.0}), {1.0, 2.0, 1.0}) >= 0,
+          "both top edges get a midpoint");
+    check(mesh.splitFace(top, vertexAt({1.0, 0.0, 1.0}), vertexAt({1.0, 2.0, 1.0})),
+          "the top is split into two halves");
+
+    int half = -1;
+    for (int face = 0; face < mesh.faceCount(); ++face)
+        if (mesh.faceNormal(face).z > 0.99 && mesh.faceCenter(face).x < 1.0) half = face;
+    check(half >= 0, "one half of the split top is found");
+    if (half < 0) return;
+
+    const int faces = mesh.faceCount();
+    const int vertices = mesh.vertexCount();
+    check(mesh.extrudeFace(half, -0.2) < 0, "a push into the divided top is refused");
+    check(mesh.faceCount() == faces && mesh.vertexCount() == vertices,
+          "the refused push leaves nothing behind, got " + topology(mesh));
+    checkValid(mesh, "after refusing a push into a divided top");
+}
+
 void testExtrudeChainStandsVolumesApart()
 {
     wb::Mesh mesh;
@@ -673,8 +732,9 @@ void testExtrudeChainStandsVolumesApart()
               near(mesh.faceCenter(half).y, floorCentre.y, 1e-9),
           "moving the cap leaves the face it stands on where it was");
 
-    // A side face of the new volume. It has no stitched floor of its own, so a
-    // plain push stands another volume on it; Ctrl is not what decides here.
+    // A side face of the new volume. A plain push grows that volume: its base
+    // edge stays on the floor it stands on, and the face becomes the top of a
+    // step. No third figure appears.
     int side = -1;
     for (int face = 0; face < mesh.faceCount(); ++face) {
         const wb::Vec3 centre = mesh.faceCenter(face);
@@ -684,12 +744,11 @@ void testExtrudeChainStandsVolumesApart()
     if (side < 0) return;
 
     const int beforeSecond = mesh.faceCount();
-    const int secondOldVertices = mesh.vertexCount();
-    check(mesh.extrudeFace(side, 0.2, false) >= 0,
-          "a plain push on that side builds another volume");
-    check(mesh.faceCount() == beforeSecond + 5, "another five faces appear, got " + topology(mesh));
-    check(newFacesAreIndependent(beforeSecond, secondOldVertices),
-          "the second volume owns its own vertices too");
+    check(mesh.extrudeFace(side, 0.2, false) >= 0, "a plain push on that side grows the volume");
+    check(mesh.faceCount() == beforeSecond - 1 + 5,
+          "four walls and a cap replace the side, got " + topology(mesh));
+    check(near(mesh.faceCenter(half).z, floorCentre.z, 1e-9),
+          "the face the volume stands on stays where it was");
     checkValid(mesh, "after extruding a side of a detached volume");
 }
 
@@ -1176,7 +1235,8 @@ int main()
     testSplittingASharedEdge();
     testPushingThroughTheFarSide();
     testSplitSidePushDoesNotOverlapBottom();
-    testPushOnDetachedFigureKeepsItsFloor();
+    testPushOnHalfADividedTopBecomesAStep();
+    testPushIntoADividedTopIsRefused();
     testExtrudeChainStandsVolumesApart();
     testMovingFacesFreely();
     testSplittingAFaceWithAnInnerLoop();

@@ -2063,6 +2063,74 @@ int Mesh::filletEdge(int halfEdge, double radius, int segments)
     return firstFilletFace;
 }
 
+bool Mesh::pointIsInsideFace(int face, const Vec3& point) const
+{
+    const std::vector<int> loop = faceLoop(face);
+    if (loop.size() < 3) return false;
+
+    const Vec3 normal = faces_[face].normal;
+    const Vec3 origin = vertices_[loop.front()].position;
+    if (std::abs(glm::dot(point - origin, normal)) > 1e-7) return false;
+
+    const Vec3 helper = std::abs(normal.x) < 0.9 ? Vec3(1.0, 0.0, 0.0) : Vec3(0.0, 1.0, 0.0);
+    const Vec3 u = glm::normalize(glm::cross(helper, normal));
+    const Vec3 v = glm::cross(normal, u);
+    const Vec3 relative = point - origin;
+    const glm::dvec2 query(glm::dot(relative, u), glm::dot(relative, v));
+
+    bool inside = false;
+    for (std::size_t i = 0; i < loop.size(); ++i) {
+        const Vec3& a3 = vertices_[loop[i]].position;
+        const Vec3& b3 = vertices_[loop[(i + 1) % loop.size()]].position;
+        const Vec3 aRelative = a3 - origin;
+        const Vec3 bRelative = b3 - origin;
+        const glm::dvec2 a(glm::dot(aRelative, u), glm::dot(aRelative, v));
+        const glm::dvec2 b(glm::dot(bRelative, u), glm::dot(bRelative, v));
+        const glm::dvec2 edge = b - a;
+        const glm::dvec2 toQuery = query - a;
+        const double edgeLengthSquared = glm::dot(edge, edge);
+        const double cross = edge.x * toQuery.y - edge.y * toQuery.x;
+        if (std::abs(cross) <= 1e-9 && edgeLengthSquared > kGeometryEpsilon) {
+            const double along = glm::dot(toQuery, edge) / edgeLengthSquared;
+            if (along >= 0.0 && along <= 1.0) return false;  // shared boundary only
+        }
+
+        if ((a.y > query.y) != (b.y > query.y)) {
+            const double crossing = (b.x - a.x) * (query.y - a.y) / (b.y - a.y) + a.x;
+            if (query.x < crossing) inside = !inside;
+        }
+    }
+    return inside;
+}
+
+bool Mesh::wallSweepsIntoNeighbour(int face, int from, int to, const Vec3& delta) const
+{
+    const auto slot = edgeSlots_.find(std::minmax(from, to));
+    if (slot == edgeSlots_.end()) return false;
+
+    const int halfEdge = slot->second[from < to ? 0 : 1];
+    if (halfEdge < 0 || halfEdges_[halfEdge].twin < 0) return false;
+    const int neighbour = halfEdges_[halfEdges_[halfEdge].twin].face;
+    if (neighbour < 0 || neighbour == face) return false;
+
+    const Vec3 edge = vertices_[to].position - vertices_[from].position;
+    const Vec3 wallNormal = glm::cross(edge, delta);
+    const double wallLength = glm::length(wallNormal);
+    if (wallLength <= kGeometryEpsilon) return false;
+
+    const Vec3 neighbourNormal = faces_[neighbour].normal;
+    const double alignment = std::abs(glm::dot(wallNormal / wallLength, neighbourNormal));
+    if (alignment < 1.0 - 1e-9) return false;
+
+    const Vec3 sourceMidpoint = 0.5 * (vertices_[from].position + vertices_[to].position);
+    // Sampling along the swept edge catches both the normal-sized push and a
+    // longer push that enters and then exits the neighbouring polygon.
+    for (const double fraction : {0.25, 0.5, 0.75, 1.0}) {
+        if (pointIsInsideFace(neighbour, sourceMidpoint + delta * fraction)) return true;
+    }
+    return false;
+}
+
 int Mesh::extrudeFace(int face, double distance, bool asNew)
 {
     if (face < 0 || face >= faceCount()) return -1;
@@ -2170,23 +2238,31 @@ int Mesh::extrudeFace(int face, double distance, bool asNew)
     // would put three faces on the stitched edges — and would leave the old
     // walls behind as a shell inside the new one.
     if (stitched > 0) {
+        // Ctrl asks for a separate volume standing on the face, which leaves the
+        // face and everything around it untouched.
+        if (asNew) return extrudeFaceDetached(face, distance);
+
         // A neighbour can follow a push when it only stretches: a wall gets
-        // taller but keeps its plane. When the push would tilt it — half of a
-        // divided top pulls the other half into a ramp — the move is not what
-        // the user asked for, so a new volume is built on the face instead. A
+        // taller but keeps its plane. When one cannot — half of a divided top
+        // would be pulled into a ramp — the face becomes the top of a step, so
+        // the figure stays one solid instead of growing a new object. A
         // neighbour that would turn over means the push is trying to pass
         // through the solid, which stays refused.
         const Vec3 delta = faces_[face].normal * distance;
-        // Detached volumes deliberately keep a private copy of their base
-        // vertices, so a side face has at least one border edge even though its
-        // other edges are stitched to the new volume. Moving that face would
-        // pull its private base edge away from the floor. Stand another volume
-        // on it instead, leaving the existing figure closed.
-        if (asNew || border > 0) return extrudeFaceDetached(face, distance);
+
+        // A detached volume keeps a private copy of its base, so a side face has
+        // a border edge where its floor would be. Moving that face would lift
+        // the base off the floor; a step grows the volume from where it is.
+        //
+        // Without Ctrl a push never stands a volume of its own: when no step can
+        // be built (a push into the figure, or walls that would land on another
+        // face) the edit is refused. Ctrl is the way to ask for new geometry, so
+        // nothing appears in the model that the user did not ask for.
+        if (border > 0) return extrudeFaceStep(face, distance);
 
         switch (neighbourEffect(*this, loop, delta)) {
             case NeighbourEffect::Flip: return -1;
-            case NeighbourEffect::Tilt: return extrudeFaceDetached(face, distance);
+            case NeighbourEffect::Tilt: return extrudeFaceStep(face, distance);
             case NeighbourEffect::None: break;
         }
         return moveFaceAlongNormal(face, distance) ? face : -1;
@@ -2250,81 +2326,13 @@ int Mesh::extrudeFaceDetached(int face, double distance)
     // boundary walls across a coplanar neighbour (the bottom or top face of a
     // box). Adding that wall would create two independent faces in the same
     // plane, which renders as z-fighting and looks like the neighbour vanished.
-    // Refuse the edit until the adjacent face can be split and stitched as part
-    // of a real attached extrusion.
-    const auto pointStrictlyInsideFace = [this](int candidateFace, const Vec3& point) {
-        const std::vector<int> candidateLoop = faceLoop(candidateFace);
-        if (candidateLoop.size() < 3) return false;
-
-        const Vec3 candidateNormal = faces_[candidateFace].normal;
-        const Vec3 origin = vertices_[candidateLoop.front()].position;
-        if (std::abs(glm::dot(point - origin, candidateNormal)) > 1e-7) return false;
-
-        const Vec3 helper = std::abs(candidateNormal.x) < 0.9 ? Vec3(1.0, 0.0, 0.0)
-                                                               : Vec3(0.0, 1.0, 0.0);
-        const Vec3 u = glm::normalize(glm::cross(helper, candidateNormal));
-        const Vec3 v = glm::cross(candidateNormal, u);
-        const Vec3 relative = point - origin;
-        const glm::dvec2 query(glm::dot(relative, u), glm::dot(relative, v));
-
-        bool inside = false;
-        for (std::size_t i = 0; i < candidateLoop.size(); ++i) {
-            const Vec3& a3 = vertices_[candidateLoop[i]].position;
-            const Vec3& b3 = vertices_[candidateLoop[(i + 1) % candidateLoop.size()]].position;
-            const Vec3 aRelative = a3 - origin;
-            const Vec3 bRelative = b3 - origin;
-            const glm::dvec2 a(glm::dot(aRelative, u), glm::dot(aRelative, v));
-            const glm::dvec2 b(glm::dot(bRelative, u), glm::dot(bRelative, v));
-            const glm::dvec2 edge = b - a;
-            const glm::dvec2 toQuery = query - a;
-            const double edgeLengthSquared = glm::dot(edge, edge);
-            const double cross = edge.x * toQuery.y - edge.y * toQuery.x;
-            if (std::abs(cross) <= 1e-9 && edgeLengthSquared > kGeometryEpsilon) {
-                const double along = glm::dot(toQuery, edge) / edgeLengthSquared;
-                if (along >= 0.0 && along <= 1.0) return false;  // shared boundary only
-            }
-
-            if ((a.y > query.y) != (b.y > query.y)) {
-                const double crossing = (b.x - a.x) * (query.y - a.y) / (b.y - a.y) + a.x;
-                if (query.x < crossing) inside = !inside;
-            }
-        }
-        return inside;
-    };
-
-    const auto wallSweepsIntoNeighbour = [&](int from, int to) {
-        const auto slot = edgeSlots_.find(std::minmax(from, to));
-        if (slot == edgeSlots_.end()) return false;
-
-        const int halfEdge = slot->second[from < to ? 0 : 1];
-        if (halfEdge < 0 || halfEdges_[halfEdge].twin < 0) return false;
-        const int neighbour = halfEdges_[halfEdges_[halfEdge].twin].face;
-        if (neighbour < 0 || neighbour == face) return false;
-
-        const Vec3 edge = vertices_[to].position - vertices_[from].position;
-        const Vec3 wallNormal = glm::cross(edge, delta);
-        const double wallLength = glm::length(wallNormal);
-        if (wallLength <= kGeometryEpsilon) return false;
-
-        const Vec3 neighbourNormal = faces_[neighbour].normal;
-        const double alignment = std::abs(glm::dot(wallNormal / wallLength, neighbourNormal));
-        if (alignment < 1.0 - 1e-9) return false;
-
-        const Vec3 sourceMidpoint =
-            0.5 * (vertices_[from].position + vertices_[to].position);
-        // Sampling along the swept edge catches both the normal-sized push and
-        // a longer push that enters and then exits the neighbouring polygon.
-        for (const double fraction : {0.25, 0.5, 0.75, 1.0}) {
-            if (pointStrictlyInsideFace(neighbour, sourceMidpoint + delta * fraction)) return true;
-        }
-        return false;
-    };
-
+    // Refuse that edit instead.
     for (const std::vector<int>& cycle : detachedLoops) {
         const int cycleCount = static_cast<int>(cycle.size());
         for (int i = 0; i < cycleCount; ++i) {
-            if (wallSweepsIntoNeighbour(cycle[static_cast<std::size_t>(i)],
-                                        cycle[static_cast<std::size_t>((i + 1) % cycleCount)]))
+            if (wallSweepsIntoNeighbour(face, cycle[static_cast<std::size_t>(i)],
+                                        cycle[static_cast<std::size_t>((i + 1) % cycleCount)],
+                                        delta))
                 return -1;
         }
     }
@@ -2381,6 +2389,56 @@ int Mesh::extrudeFaceDetached(int face, double distance)
 
     const int capIndex = static_cast<int>(loops.size()) - 1;
     if (!rebuildFromLoops(loops, faceIds, &holes)) return -1;
+    return capIndex;
+}
+
+int Mesh::extrudeFaceStep(int face, double distance)
+{
+    if (face < 0 || face >= faceCount()) return -1;
+    // Only a forward push makes a step. Pushing into a solid carves a recess,
+    // where the walls are not all new faces; that case keeps the old path.
+    if (distance <= kGeometryEpsilon) return -1;
+
+    const std::vector<std::vector<int>> stepLoops = faceLoops(face);
+    if (stepLoops.size() != 1 || stepLoops.front().size() < 3) return -1;
+    const std::vector<int>& loop = stepLoops.front();
+    const int count = static_cast<int>(loop.size());
+
+    const Vec3 delta = faces_[face].normal * distance;
+    for (int i = 0; i < count; ++i) {
+        if (wallSweepsIntoNeighbour(face, loop[i], loop[(i + 1) % count], delta)) return -1;
+    }
+
+    std::vector<int> topLoop;
+    topLoop.reserve(static_cast<std::size_t>(count));
+    for (int index : loop)
+        topLoop.push_back(addVertexWelded(vertices_[index].position + delta));
+
+    // The face leaves the surface and becomes the step's top: same id, so its
+    // colour, its selection and its group membership travel with it. The walls
+    // stand on the boundary the face had, which is why the neighbours keep
+    // their own shape instead of being dragged along.
+    const int faceId = faces_[face].id;
+
+    std::vector<std::vector<int>> loops;
+    std::vector<int> faceIds;
+    loops.reserve(faces_.size() + static_cast<std::size_t>(count));
+    faceIds.reserve(faces_.size() + static_cast<std::size_t>(count));
+    for (int other = 0; other < faceCount(); ++other) {
+        if (other == face) continue;
+        loops.push_back(faceLoop(other));
+        faceIds.push_back(faces_[other].id);
+    }
+    for (int i = 0; i < count; ++i) {
+        const int j = (i + 1) % count;
+        loops.push_back({loop[i], loop[j], topLoop[j], topLoop[i]});
+        faceIds.push_back(nextFaceId_++);
+    }
+    loops.push_back(topLoop);
+    faceIds.push_back(faceId);
+
+    const int capIndex = static_cast<int>(loops.size()) - 1;
+    if (!rebuildFromLoops(loops, faceIds)) return -1;
     return capIndex;
 }
 

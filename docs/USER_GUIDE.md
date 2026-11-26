@@ -96,12 +96,20 @@ usual.
 
 Pushing a face whose neighbours can follow — the top of a box, where the walls simply get taller —
 moves the face and stretches them. When a neighbour cannot follow without being bent, for example
-one half of a top that has been divided by a line, the push stands a **new volume** on the face
-instead: four side walls and a cap, leaving the existing geometry flat and untouched. Press **Ctrl**
-to ask for that new volume even when the neighbours could have followed. The choice latches when the
-face is picked, so Ctrl can be released during the drag and the pull still builds the new volume;
-Ctrl does not carry over to the next pull. Pushing a face through the far side of a solid is still
-refused.
+one half of a top that has been divided by a line, the face rises into the top of a **step**: walls
+stand where the face was, so the figure stays one solid and the rest of it keeps its shape. The
+other half of a divided top stays flat, and a wall beside the raised part is left as it is. Pushing
+a wall of that step grows the step the same way, again without creating anything new.
+
+Press **Ctrl** to ask for a **separate volume** instead: four side walls and a cap standing on the
+face, leaving the face and the existing geometry untouched, so it can be selected and moved on its
+own. The choice latches when the face is picked, so Ctrl can be released during the drag and the
+pull still builds the volume; Ctrl does not carry over to the next pull.
+
+A push that can do neither — move the face, or build a step out of it — is refused, and nothing is
+added to the model: the same goes for a push through the far side of a solid, and for pushing a
+divided face into the figure, which would need a recess rather than a step. Hold **Ctrl** for those
+if a new volume is what you want.
 
 A face with openings is a ring, and every boundary gets its own wall: pulling it up builds a hollow
 ring-shaped solid whose cap has the same opening. A ring that is already stitched to neighbouring

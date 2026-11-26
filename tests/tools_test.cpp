@@ -1636,10 +1636,11 @@ void pushPullOnHalfADividedTop()
     check(!tool.click(queryAt(camera, document, centre)), "the first click selects the half");
     check(tool.hasFace(), "the half is the pull target");
 
-    // The neighbouring half cannot follow without being bent, so a new volume is
-    // stood on the face instead of tilting it into a ramp.
-    check(tool.applyDistance(0.5), "the half extrudes into a new volume");
-    check(document.mesh().faceCount() == 12, "four walls and a cap were added, got " +
+    // The neighbouring half cannot follow without being bent, so the half rises
+    // into the top of a step: the figure stays one solid and no new object is
+    // created.
+    check(tool.applyDistance(0.5), "the half extrudes into a step");
+    check(document.mesh().faceCount() == 11, "four walls and a cap replace the half, got " +
                                                 std::to_string(document.mesh().faceCount()));
 
     int flatTop = 0;
@@ -1650,12 +1651,12 @@ void pushPullOnHalfADividedTop()
         highest = std::max(highest, z);
         if (normal.z > 0.99 && near(z, 1.0, 1e-9)) ++flatTop;
     }
-    check(flatTop == 2, "both halves are still flat at the old height");
-    check(near(highest, 1.5, 1e-9), "the new cap sits half a metre higher");
+    check(flatTop == 1, "the untouched half is still flat at the old height");
+    check(near(highest, 1.5, 1e-9), "the step's top sits half a metre higher");
     checkValid(document, "after a push on half a divided top");
 
     check(document.undo(), "the push is one undo step");
-    check(document.mesh().faceCount() == 7, "undo removes the new volume");
+    check(document.mesh().faceCount() == 7, "undo puts the half back");
 }
 
 void ctrlPushBuildsANewVolume()

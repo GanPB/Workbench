@@ -2,9 +2,59 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
-Last updated: 2026-11-26 (session 67: checked what Ctrl push/pull creates)
+Last updated: 2026-11-26 (session 68: a plain push builds a step, Ctrl stands a volume)
 Current milestone: **M1–M6 — done**, edge fillets and multi-loop holes implemented
 Next milestone: reusable component instances and independent component definitions
+
+## Session 68 — a plain push builds a step; only Ctrl stands a volume
+
+Follow-up to the session 67 check: the user expects new geometry only with Ctrl. A push without Ctrl
+now never creates a figure of its own.
+
+- New `Mesh::extrudeFaceStep(face, distance)`. The face leaves the surface and becomes the top of a
+  **step**: walls stand on the boundary it had, and the cap takes over its stable face id, so its
+  colour, its selection and its component membership travel with it. The neighbours keep their own
+  shape, so the figure stays one closed solid.
+- `Mesh::pointIsInsideFace` and `Mesh::wallSweepsIntoNeighbour` were lifted out of
+  `extrudeFaceDetached` into private helpers, and both volume paths now share the coplanar-sweep
+  guard. The step refuses a push whose walls would land on another face.
+- Routing in `extrudeFace` for a face with stitched edges: `asNew` (Ctrl) still builds the detached
+  volume; a border edge (a side of such a volume) and `NeighbourEffect::Tilt` build a step; a flip is
+  refused; anything else moves the face and stretches the neighbours. There is no automatic detached
+  fallback any more, so a push that cannot become a step is **refused** instead of quietly standing
+  a volume — including a push into the figure, which would have hidden a volume inside it.
+- Measured: a 2 x 2 x 1 box with its top split in two, one half pushed by 0.2, gives 11 faces (the
+  half is replaced by four walls and a cap), the other half stays flat at z = 1, the raised top is at
+  z = 1.2 with the half's old face id, and the signed volume is the box plus the raised half (4.4).
+  Pushing a wall of the step grows the step the same way. Pushing a side of a Ctrl-built volume now
+  grows that volume instead of adding a second one beside it.
+
+### Limits
+
+- Only forward pushes make a step. A push into the figure (a recess) needs the surrounding faces
+  split differently and is refused for now.
+- A stitched face with an opening (a ring) still stands a detached volume without Ctrl; the step
+  path handles a single outer loop only.
+- A Ctrl volume still has no floor of its own, so a push that would sweep a wall onto a coplanar
+  neighbour is refused.
+
+### Verification
+
+```
+cmake --build build        -> succeeds, no compiler warnings
+ctest --output-on-failure  -> 6/6 passed (render_smoke included)
+```
+
+Tests updated for the new answer: `kernel_test::testPushOnHalfADividedTopBecomesAStep` (11 faces,
+face id preserved, volume 4.4, a wall of the step can be pushed), new
+`testPushIntoADividedTopIsRefused` (nothing added or left behind), and
+`testExtrudeChainStandsVolumesApart` now checks that the plain side push grows the Ctrl volume
+instead of making a third figure. `tools_test::pushPullOnHalfADividedTop` expects the step (11 faces,
+one flat half, undo back to 7). `testSplitSidePushDoesNotOverlapBottom` expects 11 faces for the
+outward split-side push.
+
+Not verified on screen: the step is checked geometrically and by signed volume; the shaded result
+was not seen (no display server).
 
 ## Session 67 — what Ctrl push/pull actually creates
 

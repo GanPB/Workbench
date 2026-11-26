@@ -172,6 +172,12 @@ Implemented in M4 (`Mesh::extrudeFace`) with two cases:
 - **Any face touching a neighbour:** its vertices move instead, so neighbours stretch with it and
   free edges travel along. Pushing a box's top makes it taller; pushing a wall slides that wall and
   stretches the faces around it. A planarity check rolls the move back rather than bending a face.
+- **A neighbour that cannot follow** (half of a divided top would be pulled into a ramp, or a face
+  with a border edge would leave the floor it stands on): the face becomes the top of a **step**.
+  The face leaves the surface, walls stand on the boundary it had, and the cap takes over its face
+  id, so the figure stays one closed solid and nothing new appears in the model. Ctrl (`asNew`)
+  asks for the other answer: a separate volume whose boundary is a copy, standing on the face and
+  leaving it untouched.
 
 There is no vertex splitting yet, so a push that would need new geometry (dragging an edge through
 another face) is refused instead of half-done.
