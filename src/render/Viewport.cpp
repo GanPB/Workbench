@@ -563,7 +563,8 @@ void Viewport::reloadDocument()
 const wb::SnapHit& Viewport::activeSnap() const
 {
     static const wb::SnapHit kNone;
-    if (tool_ == ToolKind::Select || tool_ == ToolKind::Move) return hoverSnap_;
+    if (tool_ == ToolKind::Select) return hoverSnap_;
+    if (tool_ == ToolKind::Move) return moveTool_.snap();
     if (tool_ == ToolKind::Line) return lineTool_.snap();
     if (tool_ == ToolKind::Rectangle) return rectangleTool_.snap();
     if (tool_ == ToolKind::Circle) return circleTool_.snap();
@@ -596,6 +597,7 @@ const std::vector<wb::Vec3>& Viewport::activePreview() const
 void Viewport::resetToolActions()
 {
     emit measurementReset();
+    axisLock_ = -1;
     hoverSnap_ = wb::SnapHit{};
     snapLabelTimer_.stop();
     snapLabelVisible_ = false;
@@ -694,6 +696,34 @@ void Viewport::setXray(bool on)
     xray_ = on;
     meshRenderer_.setXray(on);
     update();
+}
+
+void Viewport::setAxisLock(int axis)
+{
+    const int next = axis >= 0 && axis < 3 ? axis : -1;
+    if (next == axisLock_) return;
+
+    axisLock_ = next;
+    // The stored snap belongs to the old constraint, so re-infer at the cursor
+    // instead of waiting for the next mouse move.
+    refreshHoverAtCursor();
+    emitToolStatus();
+    update();
+}
+
+bool Viewport::toolTakesAxisLock() const
+{
+    switch (tool_) {
+        case ToolKind::Line:
+        case ToolKind::Rectangle:
+        case ToolKind::Circle:
+        case ToolKind::Polygon:
+        case ToolKind::Arc:
+        case ToolKind::Move:
+        case ToolKind::TapeMeasure:
+        case ToolKind::Text: return true;
+        default: return false;
+    }
 }
 
 void Viewport::setReferenceLines(bool on)
@@ -810,6 +840,7 @@ wb::InferQuery Viewport::inferQueryAt(const QPointF& position) const
     const double sx = viewport.x / std::max(1.0, static_cast<double>(width()));
     const double sy = viewport.y / std::max(1.0, static_cast<double>(height()));
     query.screen = {position.x() * sx, position.y() * sy};
+    query.lockedAxis = axisLock_;
     return query;
 }
 
@@ -818,8 +849,13 @@ void Viewport::hoverTool(const QPointF& position)
     if (tool_ == ToolKind::None) return;
 
     const wb::InferQuery query = inferQueryAt(position);
-    if (tool_ == ToolKind::Select || tool_ == ToolKind::Move)
-        hoverSnap_ = wb::infer(query);
+    if (tool_ == ToolKind::Select) {
+        // Selection shows the marker for what it would pick; an axis guide
+        // would advertise a snap the tool cannot use.
+        wb::InferQuery local = query;
+        local.allowAxis = false;
+        hoverSnap_ = wb::infer(local);
+    }
     switch (tool_) {
         case ToolKind::Select: selectTool_.hover(query); break;
         case ToolKind::Move: moveTool_.hover(query); break;
@@ -1140,6 +1176,19 @@ void Viewport::updateOverlay()
                 appendDashedLine(references[i], references[i + 1], referenceColor);
         }
 
+        if (snap.valid && snap.kind == wb::SnapKind::Axis) {
+            // Show the axis itself as a dotted guide in its own colour, so the
+            // constraint is visible instead of only being implied by the
+            // status bar. The span is about a viewport either side.
+            const double length = glm::length(snap.axis);
+            if (length > 1e-9) {
+                const wb::Vec3 axis = snap.axis / length;
+                const double span = camera_.worldPerPixelAt(snap.point) * 800.0;
+                appendDashedLine(snap.point - axis * span, snap.point + axis * span,
+                                 axisColor(axis));
+            }
+        }
+
         if (snap.valid) {
             // Edge-related snaps use a filled camera-facing circle: green
             // endpoints, blue midpoints, and red points elsewhere along an
@@ -1221,6 +1270,11 @@ void Viewport::emitToolStatus()
     if (snap.valid && !lineHasDistance) {
         status += tr("  ·  %1").arg(QString::fromLatin1(wb::snapLabel(snap.kind)));
         status += tr(" (inferred)");
+    }
+    if (axisLock_ >= 0) {
+        static const char* const names[3] = {"red (X)", "green (Y)", "blue (Z)"};
+        status += tr("  ·  %1 axis locked, press the arrow again to release")
+                      .arg(QString::fromLatin1(names[axisLock_]));
     }
     emit toolStatusChanged(status);
 }
@@ -2016,6 +2070,28 @@ void Viewport::wheelEvent(QWheelEvent* event)
 
 void Viewport::keyPressEvent(QKeyEvent* event)
 {
+    // Arrow keys constrain the next point to a world axis: right = red (X),
+    // left = green (Y), up = blue (Z). Pressing the same arrow again, Down,
+    // Esc or a tool change releases it. Latched rather than held, so a typed
+    // length still follows the axis with both hands free.
+    if (toolTakesAxisLock() &&
+        !(event->modifiers() & (Qt::ControlModifier | Qt::AltModifier | Qt::MetaModifier))) {
+        const int axis = event->key() == Qt::Key_Right   ? 0
+                         : event->key() == Qt::Key_Left  ? 1
+                         : event->key() == Qt::Key_Up    ? 2
+                                                         : -1;
+        if (axis >= 0) {
+            setAxisLock(axisLock_ == axis ? -1 : axis);
+            event->accept();
+            return;
+        }
+        if (event->key() == Qt::Key_Down && axisLock_ >= 0) {
+            setAxisLock(-1);
+            event->accept();
+            return;
+        }
+    }
+
     // Shift locks the line's current direction. Modifier keys arrive here too,
     // so the preview can change without any mouse movement.
     if (tool_ == ToolKind::Line && event->key() == Qt::Key_Shift) {

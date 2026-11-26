@@ -54,7 +54,8 @@ public:
     std::string prompt(Unit unit) const;
 
 private:
-    /// Direction the preview currently points, preferring the locked one.
+    /// Direction the preview currently points: the arrow-key axis, else the
+    /// Shift-locked one, else the direction the cursor established.
     Vec3 currentDirection() const;
     /// Captures the preview's direction for a Shift lock. No-op until the anchor
     /// and a non-zero preview exist.
@@ -78,6 +79,9 @@ private:
     bool lockRequested_ = false;
     bool lockValid_ = false;
     Vec3 lockDirection_{0.0};
+    /// Axis requested with the arrow keys (0 = X, 1 = Y, 2 = Z, -1 = free).
+    /// Mirrored from the query so typed lengths follow the same axis.
+    int lockedAxis_ = -1;
     std::vector<Vec3> preview_;
 };
 
@@ -313,6 +317,9 @@ private:
 
 /// Move: click a base point, then a target (or type a distance). Moves selected
 /// faces, edges, or vertices, otherwise selecting the entity under the cursor.
+/// A move is a ground-plane operation: the selection keeps its height, so a
+/// drag slides it across the floor instead of dropping it. The blue axis lock
+/// (Up arrow) is how a move is deliberately taken off the floor.
 class MoveTool {
 public:
     explicit MoveTool(Document& document) : document_(document) {}
@@ -328,6 +335,10 @@ public:
     const std::vector<int>& vertices() const { return vertexIndices_; }
 
     bool hasBase() const { return hasBase_; }
+    const Vec3& base() const { return base_; }
+    /// The point the selection would land on: the inferred point with its height
+    /// held at the base, so a move stays in the ground plane.
+    const SnapHit& snap() const { return snap_; }
     int hoveredFace() const { return hoveredFace_; }
     int hoveredEdge() const { return hoveredEdge_; }
     int hoveredVertex() const { return hoveredVertex_; }
@@ -353,6 +364,7 @@ private:
     std::vector<Vec3> boundary_;
     Vec3 base_{0.0};
     Vec3 target_{0.0};
+    SnapHit snap_;
     bool hasBase_ = false;
     int hoveredFace_ = -1;
     int hoveredEdge_ = -1;

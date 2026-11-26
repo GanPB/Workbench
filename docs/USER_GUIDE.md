@@ -143,6 +143,11 @@ that is itself part of an opening's boundary is still refused.
   takes the faces around it with it.
 - Select first, then press M to move the selection.
 - With nothing selected, Move selects the entity under the first click.
+- A move is a ground-plane operation. The cursor chooses where the selection goes in plan, and it
+  keeps the height it had at the base point, so dragging a box never drops it through the floor.
+  This also means a click on a distant face or the ground only sets the horizontal destination.
+- To move something up or down, press **Up** to lock the blue axis, then drag or type a distance.
+  Up-arrow again releases the lock.
 - Move preserves planar faces. A move that would bend a connected face is refused and leaves the
   document unchanged.
 
@@ -245,7 +250,7 @@ The status bar and the viewport label the active inference:
 | Parallel | The line follows an existing edge's direction | Magenta cross |
 | Perpendicular | The line is at right angles to an existing edge | Magenta cross |
 | On Guide | A point along a tape measure guide | Purple cross |
-| On Axis | The cursor is aligned to the active X, Y, or Z axis | Axis-coloured cross |
+| On Axis | The cursor is aligned to, or locked to, the X, Y, or Z axis | Axis-coloured cross |
 | On Face | The cursor is on a face interior | Blue cross |
 | Ground Plane | The fallback XY drawing plane | Neutral cross |
 
@@ -277,6 +282,29 @@ they do not unexpectedly magnetize interior points to a boundary.
 The Line tool also infers directions parallel and perpendicular to existing edges once it has an
 anchor. Perpendicular is measured in the ground plane. These snaps are magenta and rank below
 endpoint, midpoint, and on-edge snaps, but above the world axes.
+
+### Snapping to the axes
+
+The red, green and blue axes work as guides of their own. When nothing else is under the cursor,
+a point within the snap tolerance of one of the world axes lands exactly on that axis, whatever the
+document contains — including an empty one, where the axes run through the origin. While a point
+is on an axis, a dotted line in that axis's colour is drawn through it so the guide is visible rather
+than implied. A face under the cursor still wins, so clicking geometry never jumps onto a distant
+point of an axis.
+
+Arrow keys constrain the next point to one axis, as in SketchUp:
+
+| Key | Axis |
+|---|---|
+| Right arrow | Red (X) |
+| Left arrow | Green (Y) |
+| Up arrow | Blue (Z) |
+| Down arrow | Release the lock |
+
+The lock is latched rather than held: press once, draw or type as many points as needed, then press
+the same arrow again (or Down, or Esc) to release it. It works for Line, Rectangle, Circle, Polygon,
+Arc, Move, Tape Measure and Text, and it survives typed lengths, so `2m` Enter draws exactly two
+metres up the locked axis. The status bar names the locked axis. Switching tools releases the lock.
 
 ### Locking the line direction
 

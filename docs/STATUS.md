@@ -2,9 +2,80 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
-Last updated: 2026-11-26 (session 58: README rewrite)
+Last updated: 2026-11-26 (session 60: moves stay in the ground plane)
 Current milestone: **M1–M6 — done**, edge fillets and multi-loop holes implemented
 Next milestone: reusable component instances and independent component definitions
+
+## Session 60 — a move stays in the ground plane
+
+Requested: moving an object should slide it along the ground instead of dropping it below, and
+moving anything below the ground should be deliberate.
+
+- `MoveTool::hover` now holds the inference point's height at the base point's height, so the
+  cursor picks the destination in plan and the selection keeps its elevation. Dragging a box whose
+  base sits on the floor no longer pushes it through the floor when the cursor leaves the top.
+- The blue axis lock (Up arrow) is the deliberate way to move vertically: with `lockedAxis == 2`
+  the height is left to the axis snap, so a move can still be lifted or pushed down. No other code
+  path moves geometry vertically except push/pull, which was already the tool for going below the
+  ground.
+- Move now stores its own `SnapHit` and exposes `snap()`. The viewport used to infer a separate
+  marker point without the move's base, so the marker and status described a different point from
+  the one the object would land on; `activeSnap` reads `moveTool_.snap()` instead, which also puts
+  an axis guide on the right axis line while moving. The useless Move branch in `hoverTool` is gone.
+- The Move prompt reads "… along the ground - click the target, type a distance, or press Up to
+  move up", and the user guide records the behaviour in Selection and Move.
+
+### Verification
+
+```
+cmake --build build        -> succeeds, no compiler warnings
+ctest --output-on-failure  -> 6/6 passed (render_smoke included)
+```
+
+New `tools_test::moveStaysInTheGroundPlane`: a plate one metre up, dragged with the cursor over the
+ground, keeps every vertex at z = 1, keeps its 16 m² area and stays valid; the same document with
+Up held lifts the face above the ground. The preview text and marker are Qt/overlay code, compiled
+but not seen on a display (none here).
+
+## Session 59 — the world axes work as guides
+
+Requested first: drawing or creating anything should be able to use the red, green and blue axes as
+a guide.
+
+- **Axis-line inference.** New `closestOnAxisLine` in `infer` solves the closest point between the
+  cursor ray and an infinite world axis, and `infer` now considers the three axes through the origin
+  whenever `allowAxis` is on. Previously only an axis through an existing anchor could be snapped,
+  so a first point in an empty document never landed on one. The new candidate has its own rank
+  (`kRankAxisLine`, below `OnFace`), so clicking geometry never jumps onto a distant point of an
+  axis; it replaces only the ground-plane fallback. `kRankNone` moved from 6 to 7 to make room.
+- **Arrow-key axis lock.** `InferQuery::lockedAxis` (0 = X, 1 = Y, 2 = Z, -1 = free) outranks every
+  inference and keeps the point on that axis through the anchor, or through the origin before the
+  first click. `Viewport` owns the lock: Right locks red, Left green, Up blue, and the same arrow,
+  Down, Esc or a tool change releases it. It is latched, not held, so typed dimensions follow the
+  axis; `LineTool::currentDirection` now returns the locked axis for typed lengths and resets it in
+  `activate`. `toolTakesAxisLock` limits it to Line, Rectangle, Circle, Polygon, Arc, Move, Tape
+  Measure and Text. The status bar names the locked axis.
+- **Visible guide.** While a point is on an axis, `Viewport::updateOverlay` draws a dotted line in
+  the axis's own colour through the point, about a viewport either side, so the constraint shows
+  rather than being implied by the status bar. This applies to both the guide and the anchored
+  axis snap.
+- **Move's marker follows its own point.** `hoverSnap_` for Move was inferred without the base point,
+  so its marker and status described the origin axis rather than the point being moved. It now uses
+  `MoveTool::base()`, which also puts an axis guide on the right line while moving. Select keeps
+  `allowAxis = false` for its marker, so it never advertises a snap it cannot use.
+
+### Verification
+
+```
+cmake --build build        -> succeeds, no compiler warnings
+ctest --output-on-failure  -> 6/6 passed (render_smoke included)
+```
+
+New `tools_test::axisGuidesAndLock`: a cursor two pixels off the projected red axis snaps onto it in
+an empty document and stays near the cursor; a Z lock holds the point on the blue axis with the
+cursor far from the projected line; a locked line with a typed length commits `(0,0,0)` to `(0,0,2)`;
+and a face under the cursor still outranks the axis guide. The arrow keys, the dotted guide and the
+status text are Qt/overlay code, so they were compiled but not seen on a display (none here).
 
 ## Session 58 — concise README
 

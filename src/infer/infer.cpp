@@ -13,7 +13,8 @@ constexpr int kRankOnEdge = 2;
 constexpr int kRankDirection = 3;
 constexpr int kRankAxis = 4;
 constexpr int kRankOnFace = 5;
-constexpr int kRankNone = 6;
+constexpr int kRankAxisLine = 6;
+constexpr int kRankNone = 7;
 constexpr double kOppositeEdgeTolerancePixels = 28.0;
 
 int dominantAxis(const Vec3& normal)
@@ -106,6 +107,39 @@ double worldEdgeParameter(const Camera& camera, const Vec3& a, const Vec3& b,
     if (std::abs(denominator) <= 1e-12) return screenParameter;
 
     return std::clamp(screenParameter * depthA / denominator, 0.0, 1.0);
+}
+
+/// Closest point between the cursor ray and the infinite line through `origin`
+/// along `axis`, reported as a screen distance. False when the line is nearly
+/// parallel to the view, where no unique point exists, or when the closest
+/// point is behind the eye.
+bool closestOnAxisLine(const Camera& camera, const InferQuery& query, const Vec3& origin,
+                       const Vec3& axis, double maxPixels, SnapHit& hit, double& distance)
+{
+    const Ray ray = camera.rayThrough(query.screen);
+    const double b = glm::dot(axis, ray.dir);
+    const double denominator = 1.0 - b * b;
+    if (std::abs(denominator) < 1e-9) return false;
+
+    const Vec3 offset = origin - ray.origin;
+    const double along = (b * glm::dot(ray.dir, offset) - glm::dot(axis, offset)) / denominator;
+    const double depth = (glm::dot(ray.dir, offset) - b * glm::dot(axis, offset)) / denominator;
+    if (!(depth > 0.0)) return false;
+
+    const Vec3 point = origin + axis * along;
+    glm::dvec2 screen;
+    if (!camera.project(point, screen)) return false;
+
+    const double pixels = glm::distance(screen, query.screen);
+    if (!(pixels <= maxPixels)) return false;
+
+    hit = SnapHit{};
+    hit.valid = true;
+    hit.kind = SnapKind::Axis;
+    hit.point = point;
+    hit.axis = axis;
+    distance = pixels;
+    return true;
 }
 
 /// If the anchor is on a face boundary and the cursor is approaching the
@@ -371,6 +405,22 @@ SnapHit infer(const InferQuery& query)
         result.pixelDistance = distance;
     };
 
+    // An explicit axis lock outranks every inference: the user asked for this
+    // axis, so the point stays on it however far the cursor has strayed from
+    // the projected line. It also works before the first click, where the axis
+    // runs through the origin.
+    if (query.lockedAxis >= 0 && query.lockedAxis < 3) {
+        const Vec3 axes[3] = {Vec3(1.0, 0.0, 0.0), Vec3(0.0, 1.0, 0.0), Vec3(0.0, 0.0, 1.0)};
+        const Vec3 origin = query.anchor ? *query.anchor : Vec3(0.0);
+        SnapHit locked;
+        double distance = 0.0;
+        if (closestOnAxisLine(camera, query, origin, axes[query.lockedAxis],
+                              std::numeric_limits<double>::infinity(), locked, distance)) {
+            locked.pixelDistance = distance;
+            return locked;
+        }
+    }
+
     const Mesh* mesh = query.mesh;
     if (mesh) {
         // Endpoints are the strongest snap: they are what "sticky geometry"
@@ -597,28 +647,13 @@ SnapHit infer(const InferQuery& query)
 
     // Axis lock from the current anchor, which is what makes a line snap to the
     // red, green or blue axis as you draw it.
-    if (mesh && query.anchor && query.allowAxis) {
-        const Ray ray = camera.rayThrough(query.screen);
+    if (query.anchor && query.allowAxis) {
         const Vec3 axes[3] = {Vec3(1.0, 0.0, 0.0), Vec3(0.0, 1.0, 0.0), Vec3(0.0, 0.0, 1.0)};
         for (const Vec3& axis : axes) {
-            const Vec3 w0 = *query.anchor - ray.origin;
-            const double b = glm::dot(axis, ray.dir);
-            const double denom = 1.0 - b * b;
-            if (std::abs(denom) < 1e-9) continue;
-
-            const double d = glm::dot(axis, w0);
-            const double e = glm::dot(ray.dir, w0);
-            const double along = (b * e - d) / denom;
-            const Vec3 point = *query.anchor + axis * along;
-
-            glm::dvec2 screen;
-            if (!camera.project(point, screen)) continue;
-
             SnapHit hit;
-            hit.kind = SnapKind::Axis;
-            hit.point = point;
-            hit.axis = axis;
-            consider(hit, kRankAxis, glm::distance(screen, query.screen), tolerance);
+            double distance = 0.0;
+            if (closestOnAxisLine(camera, query, *query.anchor, axis, tolerance, hit, distance))
+                consider(hit, kRankAxis, distance, tolerance);
         }
     }
 
@@ -657,6 +692,19 @@ SnapHit infer(const InferQuery& query)
             glm::dvec2 screen;
             if (camera.project(bestHit.point, screen))
                 consider(bestHit, kRankOnFace, glm::distance(screen, query.screen), tolerance);
+        }
+    }
+
+    // The world axes as guides in their own right: a first point can land on
+    // the red, green or blue axis with no geometry there yet. Ranked below a
+    // face, so a click on geometry never jumps onto a distant axis point.
+    if (query.allowAxis) {
+        const Vec3 axes[3] = {Vec3(1.0, 0.0, 0.0), Vec3(0.0, 1.0, 0.0), Vec3(0.0, 0.0, 1.0)};
+        for (const Vec3& axis : axes) {
+            SnapHit hit;
+            double distance = 0.0;
+            if (closestOnAxisLine(camera, query, Vec3(0.0), axis, tolerance, hit, distance))
+                consider(hit, kRankAxisLine, distance, tolerance);
         }
     }
 

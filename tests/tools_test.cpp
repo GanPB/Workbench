@@ -253,6 +253,81 @@ void directionInference()
           "direction inference is off unless a drawing tool asks for it");
 }
 
+/// The world axes double as guides: an empty document lets a point land on the
+/// red, green or blue axis line, the arrow-key lock holds a point on a chosen
+/// axis, and geometry under the cursor still outranks an axis guide.
+void axisGuidesAndLock()
+{
+    Camera camera = testCamera();
+    wb::Document empty;
+
+    // Two pixels off the projected red axis is inside the snap tolerance, so the
+    // point comes back exactly on the axis instead of on the ground below it.
+    wb::InferQuery nearAxis = queryAt(camera, empty, wb::Vec3(3.0, 0.0, 0.0));
+    nearAxis.screen += glm::dvec2(0.0, 2.0);
+    const wb::SnapHit guide = wb::infer(nearAxis);
+    check(guide.kind == wb::SnapKind::Axis,
+          "an empty document snaps to the red axis, got " +
+              std::string(wb::snapLabel(guide.kind)));
+    check(std::abs(guide.axis.x) > 0.5, "the guide is the X axis");
+    check(std::abs(guide.point.y) < 1e-9 && std::abs(guide.point.z) < 1e-9,
+          "the guided point lies exactly on the red axis");
+    check(guide.point.x > 1.0 && guide.point.x < 5.0,
+          "the guided point stays near the cursor");
+
+    // The explicit lock holds the point on the requested axis even when the
+    // cursor is far from the projected line.
+    wb::InferQuery locked = queryAt(camera, empty, wb::Vec3(2.0, 0.0, 3.0));
+    locked.lockedAxis = 2;
+    const wb::SnapHit vertical = wb::infer(locked);
+    check(vertical.kind == wb::SnapKind::Axis,
+          "the arrow-key lock reports an axis snap, got " +
+              std::string(wb::snapLabel(vertical.kind)));
+    check(std::abs(vertical.axis.z) > 0.9, "the lock holds the blue axis");
+    check(std::abs(vertical.point.x) < 1e-9 && std::abs(vertical.point.y) < 1e-9,
+          "the locked point stays on the blue axis");
+    // Perspective means the cursor's screen height maps to a slightly nearer
+    // point on the axis; it only has to be at the cursor, up in the air.
+    check(vertical.point.z > 1.0 && vertical.point.z < 4.0,
+          "the locked point follows the cursor up the axis, got " +
+              std::to_string(vertical.point.z));
+
+    // A line locked to the blue axis, with the length typed: the axis has to
+    // drive the segment, not only the inferred preview point.
+    wb::Document document;
+    wb::LineTool tool(document);
+    tool.activate();
+    const wb::InferQuery start = queryAt(camera, document, wb::Vec3(0.0, 0.0, 0.0));
+    check(!tool.click(start), "the first line click only sets the anchor");
+
+    wb::InferQuery lockedLine = queryAt(camera, document, wb::Vec3(2.0, 0.0, 3.0));
+    lockedLine.lockedAxis = 2;
+    tool.hover(lockedLine);
+    check(tool.snap().kind == wb::SnapKind::Axis && std::abs(tool.snap().axis.z) > 0.9,
+          "the line tool previews on the locked blue axis");
+    check(tool.applyLength(2.0), "a typed length commits on the locked axis");
+
+    const std::vector<wb::Segment>& edges = document.looseEdges();
+    check(edges.size() == 1, "the locked line left one loose edge, got " +
+                                 std::to_string(edges.size()));
+    if (edges.size() == 1) {
+        check(near(edges[0].a.x, 0.0) && near(edges[0].a.y, 0.0) &&
+                  near(edges[0].b.x, 0.0) && near(edges[0].b.y, 0.0),
+              "the committed segment runs up the blue axis");
+        check(near(edges[0].b.z, 2.0, 1e-9), "the segment takes the typed length");
+    }
+
+    // Geometry under the cursor wins over an axis guide: clicking a face near an
+    // axis must not jump onto a point of the axis far from the surface.
+    wb::Document faced;
+    faced.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(4.0, 0.0, 0.0),
+                   wb::Vec3(4.0, 4.0, 0.0), wb::Vec3(0.0, 4.0, 0.0)});
+    const wb::SnapHit onFace = wb::infer(queryAt(camera, faced, wb::Vec3(2.0, 0.04, 0.0)));
+    check(onFace.kind != wb::SnapKind::Axis,
+          "a face near the axis still wins over the axis guide, got " +
+              std::string(wb::snapLabel(onFace.kind)));
+}
+
 void lineSplitsFace()
 {
     wb::Document document;
@@ -978,6 +1053,72 @@ void moveTranslatesFaces()
     check(!picker.click(queryAt(camera, document, wb::Vec3(1.5, 1.0, 0.0))),
           "with nothing selected, the first click picks the face");
     check(picker.faces().size() == 1, "the picked face becomes the moving set");
+}
+
+/// Moving is a ground-plane operation: the cursor chooses the destination in
+/// plan and the selection keeps its height, so a drag cannot drop geometry
+/// through the floor. The blue axis lock is how a move leaves the floor.
+void moveStaysInTheGroundPlane()
+{
+    Camera camera = testCamera();
+
+    // A plate one metre up: dragging toward the ground must not sink it.
+    {
+        wb::Document document;
+        document.addFace({wb::Vec3(0.0, 0.0, 1.0), wb::Vec3(4.0, 0.0, 1.0),
+                          wb::Vec3(4.0, 4.0, 1.0), wb::Vec3(0.0, 4.0, 1.0)});
+
+        wb::MoveTool tool(document);
+        tool.activate();
+        tool.setSelection({0});
+
+        check(!tool.click(queryAt(camera, document, wb::Vec3(2.0, 2.0, 1.0))),
+              "the first move click only sets the base point");
+        check(tool.hasBase(), "the ground-plane move holds its base point");
+
+        const wb::InferQuery below = queryAt(camera, document, wb::Vec3(2.0, 4.0, 0.0));
+        tool.hover(below);
+        check(near(tool.snap().point.z, 1.0),
+              "a cursor on the ground keeps the move at the base height, got " +
+                  std::to_string(tool.snap().point.z));
+        check(tool.distance() > 0.5, "the move still follows the cursor in plan");
+
+        check(tool.click(below), "the ground-plane move commits");
+        bool level = true;
+        for (const wb::Vertex& vertex : document.mesh().vertices())
+            level = level && near(vertex.position.z, 1.0);
+        check(level, "every moved vertex keeps its height");
+        check(near(area(document), 16.0, 1e-6), "the moved face keeps its area");
+        checkValid(document, "after a ground-plane move");
+    }
+
+    // Up arrow (the blue axis lock) is the deliberate way to move vertically.
+    {
+        wb::Document document;
+        document.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(4.0, 0.0, 0.0),
+                          wb::Vec3(4.0, 4.0, 0.0), wb::Vec3(0.0, 4.0, 0.0)});
+
+        wb::MoveTool tool(document);
+        tool.activate();
+        tool.setSelection({0});
+
+        check(!tool.click(queryAt(camera, document, wb::Vec3(2.0, 2.0, 0.0))),
+              "the vertical move places its base point");
+
+        wb::InferQuery up = queryAt(camera, document, wb::Vec3(2.0, 2.0, 2.0));
+        up.lockedAxis = 2;
+        tool.hover(up);
+        check(tool.snap().point.z > 0.5,
+              "the blue lock lifts the move off the ground, got " +
+                  std::to_string(tool.snap().point.z));
+        check(tool.click(up), "the vertical move commits");
+
+        double highest = 0.0;
+        for (const wb::Vertex& vertex : document.mesh().vertices())
+            highest = std::max(highest, vertex.position.z);
+        check(highest > 0.5, "the face ended up above the ground");
+        checkValid(document, "after a vertical move");
+    }
 }
 
 /// Offset replaces a face with an inner face plus a ring, in the same plane.
@@ -2310,6 +2451,7 @@ int main()
     inferenceHits();
     facePickingIncludesItsBoundary();
     directionInference();
+    axisGuidesAndLock();
     lineSplitsFace();
     triangleClosesIntoFace();
     pushPullExtrudesFace();
@@ -2323,6 +2465,7 @@ int main()
     selectionPicksAndBoxes();
     selectionPicksEdgesAndVertices();
     moveTranslatesFaces();
+    moveStaysInTheGroundPlane();
     offsetKeepsThePlaneTiled();
     pushPullToFace();
     nonUniformScale();

@@ -56,6 +56,11 @@ struct InferQuery {
     const Vec3* anchor = nullptr;
     double tolerancePixels = 10.0;
     bool allowAxis = true;
+    /// Arrow-key axis lock: 0 = X, 1 = Y, 2 = Z, -1 = free inference. When set,
+    /// the point stays on that world axis through the anchor (or the origin)
+    /// however far the cursor is from the projected axis, because the user has
+    /// explicitly asked to draw along it.
+    int lockedAxis = -1;
     /// Line drawing may extend an edge-bound anchor to the opposite face
     /// boundary; other tools keep ordinary cursor inference.
     bool allowOppositeEdge = false;

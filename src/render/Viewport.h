@@ -92,6 +92,11 @@ public:
     bool cursorDot() const { return cursorDot_; }
     void setCursorDot(bool on);
 
+    /// Axis the drawing tools are constrained to: 0 = X (red), 1 = Y (green),
+    /// 2 = Z (blue), -1 = free inference. Set by the arrow keys.
+    int axisLock() const { return axisLock_; }
+    void setAxisLock(int axis);
+
     /// Document history. Both abandon any half-finished tool action first, so
     /// no tool is left holding an index into geometry that just changed.
     bool undo();
@@ -176,6 +181,9 @@ private:
     void refreshHoverAtCursor();
     void updateOverlay();
     void scheduleSnapLabel();
+    /// Whether the active tool places points, so an arrow key can lock it to an
+    /// axis. Selection, push/pull, offset and fillet take no base point.
+    bool toolTakesAxisLock() const;
     /// Re-uploads the document to the GPU. Requires a current context.
     void rebuildModel();
     /// Re-uploads only when the set of highlighted faces changed.
@@ -237,6 +245,7 @@ private:
     bool ready_ = false;
     bool xray_ = false;
     bool referenceLines_ = false;
+    int axisLock_ = -1;
     bool cursorDot_ = false;
     QString glVersion_;
     QString glRenderer_;

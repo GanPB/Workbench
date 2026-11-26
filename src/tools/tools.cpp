@@ -145,6 +145,7 @@ void LineTool::activate()
     snap_ = SnapHit{};
     anchorReferences_.clear();
     lockValid_ = false;
+    lockedAxis_ = -1;
     reference_.clear();
     preview_.clear();
 }
@@ -176,6 +177,11 @@ void LineTool::captureLockedDirection()
 
 Vec3 LineTool::currentDirection() const
 {
+    if (lockedAxis_ >= 0 && lockedAxis_ < 3) {
+        Vec3 axis(0.0);
+        axis[lockedAxis_] = 1.0;
+        return axis;
+    }
     if (directionLocked()) return lockDirection_;
 
     Vec3 direction = snap_.valid ? snap_.point - anchor_ : Vec3(0.0);
@@ -190,6 +196,7 @@ void LineTool::hover(const InferQuery& query)
     local.anchor = hasAnchor_ ? &anchor_ : nullptr;
     local.allowOppositeEdge = hasAnchor_;
     local.allowDirections = hasAnchor_;
+    lockedAxis_ = local.lockedAxis;
     snap_ = infer(local);
 
     if (hasAnchor_ && lockRequested_) {
@@ -771,6 +778,7 @@ std::string SelectTool::prompt() const
 void MoveTool::activate()
 {
     hasBase_ = false;
+    snap_ = SnapHit{};
     hoveredFace_ = -1;
     hoveredEdge_ = -1;
     hoveredVertex_ = -1;
@@ -835,8 +843,16 @@ void MoveTool::hover(const InferQuery& query)
 
     InferQuery local = query;
     local.anchor = hasBase_ ? &base_ : nullptr;
-    const SnapHit hit = infer(local);
+    SnapHit hit = infer(local);
     if (!hit.valid) return;
+
+    // The cursor picks the destination in plan; the selection keeps the height
+    // it had at the base point. Without this, dragging a box whose base sits on
+    // the ground would drop it through the floor whenever the cursor moved off
+    // its top. The blue axis lock is the explicit way to move vertically.
+    if (hasBase_ && query.lockedAxis != 2) hit.point.z = base_.z;
+
+    snap_ = hit;
     target_ = hit.point;
 
     if (!hasBase_) {
@@ -936,7 +952,7 @@ std::string MoveTool::prompt(Unit unit) const
     if (!hasBase_) return "Move: click a base point";
 
     return "Move: " + formatLength(distance(), unit) +
-           " - click the target point, or type a distance";
+           " along the ground - click the target, type a distance, or press Up to move up";
 }
 
 // ---------------------------------------------------------------------------
