@@ -310,6 +310,26 @@ bool oppositeBoundaryHit(const Mesh& mesh, const Camera& camera, const InferQuer
 
 }  // namespace
 
+int worldAxisOfDirection(const Vec3& direction)
+{
+    const double length = glm::length(direction);
+    if (!(length > 1e-12)) return -1;
+
+    const glm::dvec3 unit = direction / length;
+    int dominant = 0;
+    for (int i = 1; i < 3; ++i) {
+        if (std::abs(unit[i]) > std::abs(unit[dominant])) dominant = i;
+    }
+
+    // A locked direction copied from an axis snap is exact to rounding; the
+    // tolerance only keeps deliberately angled lines from looking axis-aligned.
+    constexpr double kTolerance = 1e-6;
+    for (int i = 0; i < 3; ++i) {
+        if (i != dominant && std::abs(unit[i]) > kTolerance) return -1;
+    }
+    return dominant;
+}
+
 const char* snapLabel(SnapKind kind)
 {
     switch (kind) {

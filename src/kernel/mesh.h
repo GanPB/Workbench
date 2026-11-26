@@ -294,7 +294,7 @@ private:
     std::array<int, 2>& slotFor(int from, int to);
 
     /// Boundary loop of a group of faces that are being merged.
-    std::vector<int> boundaryLoopOf(const std::vector<int>& members) const;
+    std::vector<std::vector<int>> boundaryCyclesOf(const std::vector<int>& members) const;
 
     std::vector<Vertex> vertices_;
     std::vector<HalfEdge> halfEdges_;

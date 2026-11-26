@@ -83,6 +83,15 @@ public:
     bool xray() const { return xray_; }
     void setXray(bool on);
 
+    /// Dotted alignment lines while the line tool draws. Off by default: they
+    /// are a reading aid, and some users find them distracting.
+    bool referenceLines() const { return referenceLines_; }
+    void setReferenceLines(bool on);
+
+    /// A small dot at the drawing cursor's hotspot for precise aiming.
+    bool cursorDot() const { return cursorDot_; }
+    void setCursorDot(bool on);
+
     /// Document history. Both abandon any half-finished tool action first, so
     /// no tool is left holding an index into geometry that just changed.
     bool undo();
@@ -151,8 +160,12 @@ protected:
     void contextMenuEvent(QContextMenuEvent* event) override;
     void wheelEvent(QWheelEvent* event) override;
     void keyPressEvent(QKeyEvent* event) override;
+    void keyReleaseEvent(QKeyEvent* event) override;
 
 private:
+    /// Installs the arrow or the drawing crosshair for the active tool.
+    void applyToolCursor();
+
     /// Cursor position in the camera's pixel space (equals widget pixels unless
     /// the display is scaled).
     wb::InferQuery inferQueryAt(const QPointF& position) const;
@@ -223,6 +236,8 @@ private:
 
     bool ready_ = false;
     bool xray_ = false;
+    bool referenceLines_ = false;
+    bool cursorDot_ = false;
     QString glVersion_;
     QString glRenderer_;
 

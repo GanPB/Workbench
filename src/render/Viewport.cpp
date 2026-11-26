@@ -11,6 +11,8 @@
 #include <QMouseEvent>
 #include <QOpenGLContext>
 #include <QPainter>
+#include <QPainterPath>
+#include <QPixmap>
 #include <QWheelEvent>
 
 #include <algorithm>
@@ -35,6 +37,99 @@ glm::vec3 axisColor(const wb::Vec3& axis)
     if (std::abs(axis.x) > 0.5) return {0.78f, 0.16f, 0.16f};
     if (std::abs(axis.y) > 0.5) return {0.16f, 0.62f, 0.22f};
     return {0.15f, 0.32f, 0.80f};
+}
+
+/// Small glyph in the bottom-right quadrant that tells tools with their own
+/// behaviour apart without hiding the hotspot.
+enum class CursorBadge { None, Eraser, PushPull };
+
+/// Drawing cursor: a small crosshair whose arms stop short of the hotspot, so
+/// the inferred point markers underneath stay visible. A white underlay keeps
+/// it readable on both the pale grid and dark geometry. `withDot` adds a tiny
+/// centre dot for precise aiming; it is much smaller than a snap marker, so the
+/// marker still shows around it.
+QCursor makeCrosshairCursor(qreal devicePixelRatio, bool withDot, CursorBadge badge)
+{
+    constexpr int kSize = 26;  // logical pixels
+    constexpr double kGap = 5.0;
+    constexpr double kMargin = 1.5;
+    constexpr double kDotOuter = 1.7;
+    constexpr double kDotInner = 0.9;
+
+    // Build the bitmap in device pixels and scale the painter, so the hotspot
+    // needs no device-pixel-ratio bookkeeping beyond this line.
+    const qreal ratio = devicePixelRatio > 0.0 ? devicePixelRatio : 1.0;
+    const int size = qRound(kSize * ratio);
+    QPixmap pixmap(size, size);
+    pixmap.fill(Qt::transparent);
+
+    const double middle = kSize / 2.0;
+    QPainterPath path;
+    path.moveTo(middle, kMargin);
+    path.lineTo(middle, middle - kGap);
+    path.moveTo(middle, middle + kGap);
+    path.lineTo(middle, kSize - kMargin);
+    path.moveTo(kMargin, middle);
+    path.lineTo(middle - kGap, middle);
+    path.moveTo(middle + kGap, middle);
+    path.lineTo(kSize - kMargin, middle);
+
+    QPainter painter(&pixmap);
+    painter.setRenderHint(QPainter::Antialiasing, true);
+    painter.scale(ratio, ratio);
+    painter.setPen(QPen(QColor(255, 255, 255, 220), 3.0, Qt::SolidLine, Qt::RoundCap));
+    painter.drawPath(path);
+    painter.setPen(QPen(QColor(20, 22, 28, 235), 1.2, Qt::SolidLine, Qt::RoundCap));
+    painter.drawPath(path);
+
+    if (withDot) {
+        const QPointF hotspot(middle, middle);
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(QColor(255, 255, 255, 220));
+        painter.drawEllipse(hotspot, kDotOuter, kDotOuter);
+        painter.setBrush(QColor(20, 22, 28, 235));
+        painter.drawEllipse(hotspot, kDotInner, kDotInner);
+    }
+
+    if (badge != CursorBadge::None) {
+        painter.save();
+        painter.translate(kSize - 6.0, kSize - 6.0);
+
+        if (badge == CursorBadge::Eraser) {
+            painter.rotate(-45.0);
+            const QRectF body(-5.0, -3.0, 10.0, 6.0);
+            painter.setPen(QPen(QColor(255, 255, 255, 220), 3.0, Qt::SolidLine,
+                                Qt::RoundCap, Qt::RoundJoin));
+            painter.setBrush(Qt::NoBrush);
+            painter.drawRoundedRect(body, 1.5, 1.5);
+            painter.setPen(QPen(QColor(20, 22, 28, 235), 1.2));
+            painter.setBrush(QColor(238, 241, 245, 235));
+            painter.drawRoundedRect(body, 1.5, 1.5);
+            painter.setPen(Qt::NoPen);
+            painter.setBrush(QColor(74, 80, 92, 235));
+            painter.drawRect(QRectF(0.5, -2.2, 3.8, 4.4));
+        } else {
+            QPainterPath arrow;
+            arrow.moveTo(0.0, -4.8);
+            arrow.lineTo(3.2, -1.2);
+            arrow.moveTo(0.0, 4.8);
+            arrow.lineTo(-3.2, 1.2);
+            arrow.moveTo(0.0, -4.8);
+            arrow.lineTo(0.0, 4.8);
+            painter.setBrush(Qt::NoBrush);
+            painter.setPen(QPen(QColor(255, 255, 255, 220), 3.0, Qt::SolidLine,
+                                Qt::RoundCap, Qt::RoundJoin));
+            painter.drawPath(arrow);
+            painter.setPen(QPen(QColor(20, 22, 28, 235), 1.2, Qt::SolidLine, Qt::RoundCap,
+                                Qt::RoundJoin));
+            painter.drawPath(arrow);
+        }
+
+        painter.restore();
+    }
+    painter.end();
+
+    return QCursor(pixmap, size / 2, size / 2);
 }
 
 glm::vec3 snapColor(wb::SnapKind kind, const wb::Vec3& axis)
@@ -575,8 +670,7 @@ void Viewport::setTool(ToolKind tool)
         scaleTool_.setSelection(selectTool_.selection(), selectTool_.edgeSelection(),
                                 selectTool_.vertexSelection());
     highlightedFaces_.clear();
-    const bool arrow = tool_ == ToolKind::None || tool_ == ToolKind::Select;
-    setCursor(arrow ? Qt::ArrowCursor : Qt::CrossCursor);
+    applyToolCursor();
     rebuildModel();
     updateOverlay();
     emitToolStatus();
@@ -600,6 +694,40 @@ void Viewport::setXray(bool on)
     xray_ = on;
     meshRenderer_.setXray(on);
     update();
+}
+
+void Viewport::setReferenceLines(bool on)
+{
+    if (on == referenceLines_) return;
+
+    referenceLines_ = on;
+    updateOverlay();
+    update();
+}
+
+void Viewport::setCursorDot(bool on)
+{
+    if (on == cursorDot_) return;
+
+    cursorDot_ = on;
+    applyToolCursor();
+}
+
+void Viewport::applyToolCursor()
+{
+    const bool arrow = tool_ == ToolKind::None || tool_ == ToolKind::Select;
+    if (arrow) {
+        setCursor(QCursor(Qt::ArrowCursor));
+        return;
+    }
+
+    CursorBadge badge = CursorBadge::None;
+    if (tool_ == ToolKind::Eraser)
+        badge = CursorBadge::Eraser;
+    else if (tool_ == ToolKind::PushPull)
+        badge = CursorBadge::PushPull;
+
+    setCursor(makeCrosshairCursor(devicePixelRatioF(), cursorDot_, badge));
 }
 
 void Viewport::cancelTool()
@@ -852,6 +980,36 @@ void Viewport::updateOverlay()
         appendDisc(overlayFill, point, size, normal, color);
         appendCircle(overlay, point, size, normal, color);
     };
+    // Dashes are generated in world space at a constant screen size, so a dotted
+    // reference line stays dotted at every zoom level.
+    const auto appendDashedLine = [this, &overlay](const wb::Vec3& from, const wb::Vec3& to,
+                                                   const glm::vec3& color) {
+        const wb::Vec3 delta = to - from;
+        double length = glm::length(delta);
+        if (length <= 1e-12) return;
+
+        const wb::Vec3 direction = delta / length;
+        const wb::Vec3 middle = 0.5 * (from + to);
+        const double pixel = camera_.worldPerPixelAt(middle);
+
+        // The reference spans the model, but only about a viewport of it can be
+        // seen. Clipping keeps the dash count bounded when a large model is
+        // viewed from close up, where a model-wide dotted line would otherwise
+        // become hundreds of thousands of segments.
+        const double limit = pixel * 1600.0;
+        wb::Vec3 start = from;
+        if (length > limit * 2.0) {
+            start = middle - direction * limit;
+            length = limit * 2.0;
+        }
+
+        const double dash = std::max(pixel * 6.0, 1e-12);
+        const double step = dash * 1.8;
+        for (double offset = 0.0; offset < length; offset += step) {
+            const double tail = std::min(offset + dash, length);
+            appendLine(overlay, start + direction * offset, start + direction * tail, color);
+        }
+    };
 
     const wb::SelectTool& selection = selectTool_;
     for (int edge : selection.edgeSelection()) appendEdge(document_.mesh(), edge, selectedColor);
@@ -956,10 +1114,31 @@ void Viewport::updateOverlay()
         const std::vector<wb::Vec3>& preview = activePreview();
 
         glm::vec3 color(kInk[0], kInk[1], kInk[2]);
-        if (snap.valid && snap.kind == wb::SnapKind::Axis) color = axisColor(snap.axis);
+        if (tool_ == ToolKind::Line && preview.size() >= 2) {
+            // A line that follows a world axis takes that axis's colour, whether
+            // it got there by inference or by the Shift lock.
+            const int axis = wb::worldAxisOfDirection(preview[preview.size() - 1] -
+                                                      preview[preview.size() - 2]);
+            if (axis >= 0)
+                color = axisColor(wb::Vec3(axis == 0 ? 1.0 : 0.0, axis == 1 ? 1.0 : 0.0,
+                                           axis == 2 ? 1.0 : 0.0));
+        } else if (snap.valid && snap.kind == wb::SnapKind::Axis) {
+            color = axisColor(snap.axis);
+        }
 
         for (std::size_t i = 0; i + 1 < preview.size(); i += 2)
             appendLine(overlay, preview[i], preview[i + 1], color);
+
+        // Dotted alignment lines through the anchor and the point under the
+        // cursor: a midpoint's perpendicular runs through the opposite midpoint,
+        // and two of them cross at the middle of the face. Optional, and always
+        // a muted violet so they cannot be mistaken for axis inference.
+        if (referenceLines_ && tool_ == ToolKind::Line) {
+            const std::vector<wb::Vec3>& references = lineTool_.referenceLines();
+            const glm::vec3 referenceColor(0.58f, 0.32f, 0.74f);
+            for (std::size_t i = 0; i + 1 < references.size(); i += 2)
+                appendDashedLine(references[i], references[i + 1], referenceColor);
+        }
 
         if (snap.valid) {
             // Edge-related snaps use a filled camera-facing circle: green
@@ -1275,7 +1454,8 @@ bool Viewport::submitMeasurement(const QString& text, QString* error)
     } else {
         if (values.size() != 1)
             return fail(tr("Push/Pull takes a single distance — negative pushes in."));
-        if (!pushPullTool_.hasFace()) return fail(tr("Click a face first."));
+        if (!pushPullTool_.hasFace() && !pushPullTool_.hasLastDistance())
+            return fail(tr("Click a face first."));
         changed = pushPullTool_.applyDistance(values.front());
     }
 
@@ -1342,6 +1522,8 @@ void Viewport::mousePressEvent(QMouseEvent* event)
         const wb::InferQuery query = inferQueryAt(event->position());
         if (tool_ == ToolKind::PushPull)
             pushPullTool_.setCreateNew(event->modifiers().testFlag(Qt::ControlModifier));
+        if (tool_ == ToolKind::Line)
+            lineTool_.setDirectionLock(event->modifiers().testFlag(Qt::ShiftModifier));
         bool changed = false;
         switch (tool_) {
             case ToolKind::Select: break;  // handled on release, to allow a box drag
@@ -1447,6 +1629,9 @@ void Viewport::mouseMoveEvent(QMouseEvent* event)
     // has no Qt, so the modifier state is handed over here.
     if (tool_ == ToolKind::PushPull)
         pushPullTool_.setCreateNew(event->modifiers().testFlag(Qt::ControlModifier));
+    // Shift holds the line on the direction it was already following.
+    if (tool_ == ToolKind::Line)
+        lineTool_.setDirectionLock(event->modifiers().testFlag(Qt::ShiftModifier));
 
     hoverTool(event->position());
     QOpenGLWidget::mouseMoveEvent(event);
@@ -1818,6 +2003,15 @@ void Viewport::wheelEvent(QWheelEvent* event)
 
 void Viewport::keyPressEvent(QKeyEvent* event)
 {
+    // Shift locks the line's current direction. Modifier keys arrive here too,
+    // so the preview can change without any mouse movement.
+    if (tool_ == ToolKind::Line && event->key() == Qt::Key_Shift) {
+        lineTool_.setDirectionLock(true);
+        refreshHoverAtCursor();
+        event->accept();
+        return;
+    }
+
     if (event->key() == Qt::Key_Escape && tool_ != ToolKind::None) {
         cancelTool();
         event->accept();
@@ -1851,4 +2045,16 @@ void Viewport::keyPressEvent(QKeyEvent* event)
     }
 
     QOpenGLWidget::keyPressEvent(event);
+}
+
+void Viewport::keyReleaseEvent(QKeyEvent* event)
+{
+    if (tool_ == ToolKind::Line && event->key() == Qt::Key_Shift) {
+        lineTool_.setDirectionLock(false);
+        refreshHoverAtCursor();
+        event->accept();
+        return;
+    }
+
+    QOpenGLWidget::keyReleaseEvent(event);
 }

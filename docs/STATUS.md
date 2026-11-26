@@ -2,9 +2,202 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
-Last updated: 2026-11-26 (session 48: typed corrections for the last shape)
+Last updated: 2026-11-26 (session 54: height snapping, cursor polish, hole-aware fillets and merge)
 Current milestone: **M1–M6 — done**, edge fillets and multi-loop holes implemented
 Next milestone: hole-aware fillets and coplanar merge
+
+## Session 54 — height snapping, cursor polish, hole-aware fillets and merge
+
+### Push/pull matches a neighbouring height
+
+- `PushPullTool::snapToParallelPlane` runs after the free cursor measurement. It compares the drag
+  offset with the plane distance of every parallel face and, within 6 screen pixels of one, snaps
+  the offset onto that plane and marks the face as `targetFace_`, so the same tint as "push/pull to
+  here" shows what it matched. The threshold uses the projected normal length, the same scale
+  `measure()` uses, so it feels the same at every zoom. The face's own plane and non-parallel faces
+  are skipped; pointing at a face still takes precedence.
+- Prompt now says "aligned with a face" because the target can come from either snap.
+
+### Cursor polish
+
+- The drawing crosshair is smaller (26 px logical, 5 px open centre) and gained an optional centre
+  dot (`Viewport::setCursorDot`, **Settings -> Cursor Dot**, off by default). The dot is 2 px, far
+  smaller than the 7-8 px snap markers, so it does not hide them.
+- The Eraser and Push/Pull tools get a small badge in the crosshair's lower-right quadrant (a
+  tilted eraser block and a vertical double arrow). The hotspot stays clear for all tools.
+
+### Hole-aware kernel work
+
+- `Mesh::filletEdge` no longer refuses faces with openings. It rewrites each adjacent face's outer
+  boundary and `rebuildFromLoops` carries the faces' other loops through by stable face id, so an
+  opening survives. A directed-edge pre-check runs before any vertex is added: an edge that lies on
+  an opening boundary is refused transactionally rather than half-applied.
+- `Mesh::mergeCoplanarFaces` no longer refuses holed faces. `boundaryLoopOf` became
+  `boundaryCyclesOf`, which returns every boundary cycle of a coplanar group (outer boundary plus
+  openings) and refuses a group that pinches at a vertex. The largest-area cycle becomes the merged
+  face's outer loop and the others become its holes; a filled opening's fill face is part of the
+  group, so its edges are interior and the opening correctly disappears.
+
+### Verification
+
+```
+cmake --build build            -> succeeds, no compiler warnings
+ctest --output-on-failure      -> 6/6 passed
+```
+
+New `kernel_test::testFilletingAHoledFace` (a hollow 2x2x1 box filleted on a cap edge keeps its
+1x1 opening, keeps the cap id, stays valid, and loses only the rounded corner of its 3 m3 volume)
+and `testMergingCoplanarFacesWithHoles` (a plain and a holed half become one 7.75 m2 face with one
+opening; a ring plus its fill merge into a solid 8 m2 face). New
+`tools_test::pushPullSnapsToAParallelPlane` drives the cursor to 0.19 m and checks the offset snaps
+to 0.20 m with a target face, and stays free at 0.60 m. The cursor changes are Qt GUI code, built
+but not seen on a display (none here).
+
+## Session 53 — open-centre drawing cursor
+
+Requested: the system crosshair hid the coloured point markers under it, so replace it for the
+drawing tools.
+
+- `makeCrosshairCursor` in `Viewport.cpp` draws a 30 px crosshair whose arms stop 6 px from the
+  hotspot, leaving a transparent centre about 12 px across so the endpoint/midpoint/anchor markers
+  show through. A 3 px white halo under a 1.2 px dark ink line keeps it readable on the pale grid
+  and on dark geometry.
+- The bitmap is built in device pixels with the painter scaled by `devicePixelRatioF()`, and the
+  hotspot is the bitmap centre, so it stays centred on every display scale.
+- `Viewport::setTool` uses it for every tool except Select and None, which keep the arrow. This
+  covers line, rectangle, circle, polygon, arc, tape measure, push/pull, offset, fillet, move,
+  rotate, scale, text and eraser.
+
+### Verification
+
+```
+cmake --build build            -> succeeds, no compiler warnings
+ctest --output-on-failure      -> 6/6 passed
+```
+
+The cursor is a Qt GUI resource and needs a display; it was compiled but not seen here (none). If
+its arms still compete with the markers, the two constants to tune are `kGap` and `kSize` in
+`makeCrosshairCursor`.
+
+## Session 52 — reference lines are opt-in and stay local
+
+Session 51's dotted reference lines interfered with ordinary drawing, so they are now off by
+default and quieter when enabled.
+
+- **Settings -> Reference Lines** (checkable, off at startup, like X-Ray not persisted) calls the new
+  `Viewport::setReferenceLines`; `updateOverlay` only draws them when it is on. The tool still
+  computes `referenceLines()` either way, so the geometry layer is unchanged.
+- **Dropped their axis colouring.** They are always muted violet now, so a red or green dotted
+  line can no longer be mistaken for axis inference. The drawing line keeps its axis colour.
+- **Local instead of model-wide.** `referencesFor` sizes each reference to its own face: the
+  farthest face vertex from the inferred point, or 1.5 edge lengths for a loose edge. The model
+  bounding diagonal is no longer used, so a reference no longer paints across the whole scene.
+
+### Verification
+
+```
+cmake --build build            -> succeeds, no compiler warnings
+ctest --output-on-failure      -> 6/6 passed
+```
+
+The existing `lineReferenceLinesShowThePerpendicular` test still passes with the local span (the
+reference from a 4 m square's midpoint reaches the opposite midpoint at 4 m with a 4.47 m radius).
+The menu item itself was compiled but not clicked on a display (none here).
+
+## Session 51 — line reference lines and axis-coloured previews
+
+Two requests about reading a line while drawing it.
+
+- **Dotted reference lines.** `LineTool::referencesFor` turns a midpoint or on-edge inference into
+  a line through that point, perpendicular to its edge in the edge's face plane (the ground plane
+  for loose edges). The span is the model's bounding diagonal, so the perpendicular from an edge
+  midpoint reaches the opposite midpoint and the middle of the face; `updateReferences` draws it for
+  the anchor and for the point under the cursor, and two of them cross where alignments meet. The
+  anchor's reference is stored as finished geometry when the anchor is placed, not as a half-edge
+  index, because committing a line can renumber the mesh. `referenceLines()` is the new accessor.
+- **Axis colours.** New `wb::worldAxisOfDirection` (in `infer`, UI-free and unit-tested) classifies
+  a direction as X, Y, Z or none. `Viewport` colours the line preview by the direction it actually
+  follows, so a Shift-locked or typed line keeps its axis colour without relying on the snap kind;
+  the old kind-based rule still applies to the other tools. Reference lines use the same colours,
+  violet when not on an axis. Dashes are generated in world space at a constant ~6 px so the line
+  stays dotted at every zoom, clipped to about a viewport either side of the inferred point so a
+  model-wide reference at close zoom cannot produce hundreds of thousands of segments. The overlay
+  is refreshed on camera changes as before.
+
+### Verification
+
+```
+cmake --build build            -> succeeds, no compiler warnings
+ctest --output-on-failure      -> 6/6 passed
+```
+
+New `tools_test::lineReferenceLinesShowThePerpendicular`: the axis classifier returns 0/1/2/-1 for
+X, Y, Z and a diagonal; a line anchored on the bottom-edge midpoint of a square has a reference
+perpendicular to that edge, collinear with the anchor and the opposite midpoint and long enough to
+reach it; snapping the cursor to the opposite midpoint adds a second reference. The dashed overlay
+and the axis colours are in `Viewport` and were built but not seen on a display (none here).
+
+Known limitation found while testing: `infer` skips an edge when either of its endpoints projects
+behind the camera, so a midpoint on a partly off-screen edge gets no reference line. That is
+pre-existing inference behaviour, not changed here.
+
+## Session 50 — Shift locks the line's direction
+
+Requested: while drawing a line, holding Shift should hold the current direction until it is
+released.
+
+- `LineTool::setDirectionLock(bool)` records the request and captures the direction **at key-down**
+  from the preview currently on screen, so the movement that presses Shift cannot re-aim it. If
+  there is no anchor or the preview has no length yet, `hover` retries the capture once there is.
+- While locked, `hover` projects the cursor's inferred point onto the locked ray: the direction
+  stays fixed and the cursor only decides how far along the line the endpoint sits. The snap kind is
+  cleared so a stale "On Axis" label does not contradict the lock, and the prompt appends "direction
+  locked, release Shift to change it". Typed lengths use the locked direction through the new
+  `currentDirection()` helper, even if the cursor is still on the anchor.
+- `Viewport` hands the Shift state to the tool on mouse press and move, and now also implements
+  `keyPressEvent`/`keyReleaseEvent` for `Qt::Key_Shift` so the preview changes the moment the key is
+  pressed or released, without waiting for mouse movement. Releasing Shift, clicking the next anchor,
+  Esc, or switching tools all free the direction.
+
+### Verification
+
+```
+cmake --build build            -> succeeds, no compiler warnings
+ctest --output-on-failure      -> 6/6 passed
+```
+
+New `tools_test::lineShiftLocksDirection`: a line aimed along +X locks, an off-axis cursor still
+previews on the X axis at the cursor's distance, the click commits a segment whose far end stays on
+the axis, and releasing Shift lets the next preview leave the old axis. The Qt key handlers were
+built but not exercised on a display (none here).
+
+## Session 49 — Ctrl latches for the pull, and typed push/pull corrections
+
+Two push/pull behaviours reported as unnatural.
+
+- **Ctrl no longer has to be held for the whole drag.** `PushPullTool::setCreateNew` latches the
+  new-volume mode when a face is picked: `Viewport` hands it the modifier state on press and move,
+  but once `activeFace_ >= 0` a `false` no longer turns it off. Pressing Ctrl mid-pull still turns
+  it on, and `activate()` clears it after the pull, so the mode does not leak into the next one.
+- **A finished push/pull can be retyped.** `applyDistance` with no selected face falls through to
+  `resizeLast`, which mirrors the rectangle/circle correction: undo the pull's own step and redo it
+  with the typed distance on the same face and with the same `asNew` flag, keeping one undo step.
+  A revision guard refuses the resize after any unrelated edit, and a refused re-extrude redoes the
+  original pull. `hasLastDistance()` gates the Viewport error path, and `previewDistance` shows the
+  moved boundary from the stored pre-pull outline while the distance is typed. The prompt reports
+  the pull's distance while the window is open.
+
+### Verification
+
+```
+cmake --build build            -> succeeds, no compiler warnings
+ctest --output-on-failure      -> 6/6 passed
+```
+
+New `tools_test::ctrlLatchesAndTypedPullsRetarget`: Ctrl held at the face pick still builds the
+11-face new volume after `setCreateNew(false)` is called mid-pull, and the next pull starts plain;
+a 4x3 plate is pulled 2 m, previewed and retyped to 3 m and 1 m (cap height and face count checked
+each time), and one undo removes the whole extrusion.
 
 ## Session 48 — typed dimensions resize the shape just drawn
 

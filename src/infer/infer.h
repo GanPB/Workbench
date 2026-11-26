@@ -38,6 +38,11 @@ struct SnapHit {
 /// Human-readable name, used in the status bar.
 const char* snapLabel(SnapKind kind);
 
+/// Index of the world axis a direction follows (0 = X, 1 = Y, 2 = Z), or -1
+/// when the direction is not aligned with one. The direction need not be unit
+/// length. Used to colour inference and reference lines by the axis they hold.
+int worldAxisOfDirection(const Vec3& direction);
+
 struct InferQuery {
     const Mesh* mesh = nullptr;
     /// Edges drawn outside any face. Without these, closing a triangle would not

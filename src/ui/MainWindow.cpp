@@ -471,6 +471,27 @@ void MainWindow::createMenus()
         statusBar()->showMessage(on ? tr("X-ray on") : tr("X-ray off"), 2000);
     });
 
+    referenceLinesAct_ = settingsMenu->addAction(tr("&Reference Lines"));
+    referenceLinesAct_->setCheckable(true);
+    referenceLinesAct_->setChecked(false);
+    referenceLinesAct_->setStatusTip(
+        tr("Show dotted alignment lines while the line tool draws a segment."));
+    connect(referenceLinesAct_, &QAction::toggled, this, [this](bool on) {
+        viewport_->setReferenceLines(on);
+        statusBar()->showMessage(on ? tr("Reference lines on") : tr("Reference lines off"),
+                                 2000);
+    });
+
+    cursorDotAct_ = settingsMenu->addAction(tr("Cursor &Dot"));
+    cursorDotAct_->setCheckable(true);
+    cursorDotAct_->setChecked(false);
+    cursorDotAct_->setStatusTip(
+        tr("Put a small dot at the drawing cursor's hotspot for precise aiming."));
+    connect(cursorDotAct_, &QAction::toggled, this, [this](bool on) {
+        viewport_->setCursorDot(on);
+        statusBar()->showMessage(on ? tr("Cursor dot on") : tr("Cursor dot off"), 2000);
+    });
+
     QMenu* helpMenu = menuBar()->addMenu(tr("&Help"));
     helpMenu->addAction(aboutAct_);
 }

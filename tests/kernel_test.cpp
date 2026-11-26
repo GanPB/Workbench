@@ -965,6 +965,105 @@ void testSplittingAndErasingHoleBoundaries()
     checkValid(dissolve, "after dissolving an opening");
 }
 
+/// A face with an opening can be filleted on its outer boundary; the opening
+/// survives the rebuild.
+void testFilletingAHoledFace()
+{
+    wb::Mesh mesh;
+    check(mesh.addFaceWelded({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(2.0, 0.0, 0.0),
+                              wb::Vec3(2.0, 2.0, 0.0), wb::Vec3(0.0, 2.0, 0.0)},
+                             {{wb::Vec3(0.5, 0.5, 0.0), wb::Vec3(1.5, 0.5, 0.0),
+                               wb::Vec3(1.5, 1.5, 0.0), wb::Vec3(0.5, 1.5, 0.0)}}) >= 0,
+          "the ring sheet with an opening is built");
+    check(mesh.faceHasHoles(0), "the sheet is a ring");
+
+    const int cap = mesh.extrudeFace(0, 1.0);
+    check(cap >= 0, "the ring extrudes into a hollow box");
+    checkValid(mesh, "after extruding a ring");
+    const double before = volumeOf(wb::triangulate(mesh));
+    check(near(before, 3.0, 1e-6), "a 2x2x1 box with a 1x1 shaft is 3 m3, got " +
+                                        std::to_string(before));
+    check(mesh.faceHasHoles(cap), "the cap keeps the opening");
+
+    // A top edge between the holed cap and an outer wall.
+    const std::vector<int> capLoop = mesh.faceLoop(cap);
+    int halfEdge = -1;
+    for (int h = 0; h < mesh.halfEdgeCount() && halfEdge < 0; ++h) {
+        const wb::HalfEdge& edge = mesh.halfEdges()[h];
+        if (edge.face != cap || edge.twin < 0 || edge.next < 0) continue;
+        const int a = edge.origin;
+        const int b = mesh.halfEdges()[edge.next].origin;
+        for (std::size_t i = 0; i < capLoop.size(); ++i) {
+            if (capLoop[i] == a && capLoop[(i + 1) % capLoop.size()] == b) {
+                halfEdge = h;
+                break;
+            }
+        }
+    }
+    check(halfEdge >= 0, "found an edge on the cap's outer boundary");
+
+    const int capId = mesh.faces()[cap].id;
+    check(mesh.filletEdge(halfEdge, 0.1, 4) >= 0,
+          "a face with an opening can be filleted on its outer boundary");
+    checkValid(mesh, "after filleting a holed face");
+
+    int capAfter = -1;
+    for (int face = 0; face < mesh.faceCount(); ++face)
+        if (mesh.faces()[face].id == capId) capAfter = face;
+    check(capAfter >= 0, "the cap face survived the fillet");
+    if (capAfter >= 0) {
+        check(mesh.faceHasHoles(capAfter), "the cap keeps its opening after the fillet");
+        check(mesh.faceLoops(capAfter).size() == 2, "the cap still has two loops");
+    }
+
+    const double after = volumeOf(wb::triangulate(mesh));
+    check(after < before && after > before - 0.1,
+          "the fillet only rounds the corner, volume " + std::to_string(after));
+}
+
+/// Merging coplanar neighbours must carry their openings into the one face.
+void testMergingCoplanarFacesWithHoles()
+{
+    wb::Mesh mesh;
+    check(mesh.addFaceWelded({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(2.0, 0.0, 0.0),
+                              wb::Vec3(2.0, 2.0, 0.0), wb::Vec3(0.0, 2.0, 0.0)}) >= 0,
+          "the plain half is built");
+    check(mesh.addFaceWelded({wb::Vec3(2.0, 0.0, 0.0), wb::Vec3(4.0, 0.0, 0.0),
+                              wb::Vec3(4.0, 2.0, 0.0), wb::Vec3(2.0, 2.0, 0.0)},
+                             {{wb::Vec3(2.75, 0.75, 0.0), wb::Vec3(3.25, 0.75, 0.0),
+                               wb::Vec3(3.25, 1.25, 0.0), wb::Vec3(2.75, 1.25, 0.0)}}) >= 0,
+          "the holed half is built on the shared edge");
+    check(mesh.faceCount() == 2, "two halves exist");
+    check(mesh.faceHasHoles(1), "the right half has an opening");
+
+    check(mesh.mergeCoplanarFaces() == 1, "the two halves merge into one face");
+    check(mesh.faceCount() == 1, "one face remains, got " + topology(mesh));
+    check(mesh.faceHasHoles(0), "the merged face keeps the opening");
+    check(mesh.faceLoops(0).size() == 2, "one outer boundary and one opening, got " +
+                                             std::to_string(mesh.faceLoops(0).size()));
+    check(near(areaOf(wb::triangulate(mesh)), 8.0 - 0.25, 1e-9),
+          "the merged face covers 8 - 0.25 m2, got " +
+              std::to_string(areaOf(wb::triangulate(mesh))));
+    checkValid(mesh, "after merging faces with an opening");
+
+    // An opening that is filled by a third coplanar face disappears with it:
+    // the fill and the ring become one solid area.
+    wb::Mesh filled;
+    check(filled.addFaceWelded({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(4.0, 0.0, 0.0),
+                                wb::Vec3(4.0, 2.0, 0.0), wb::Vec3(0.0, 2.0, 0.0)}) >= 0,
+          "the sheet is built for the filled case");
+    const int fill = filled.splitFaceByInnerLoop(
+        0, {wb::Vec3(1.0, 0.5, 0.0), wb::Vec3(2.0, 0.5, 0.0), wb::Vec3(2.0, 1.5, 0.0),
+            wb::Vec3(1.0, 1.5, 0.0)});
+    check(fill >= 0, "the opening and its fill are built");
+    check(filled.mergeCoplanarFaces() >= 1, "the ring and the fill merge");
+    check(filled.faceCount() == 1 && !filled.faceHasHoles(0),
+          "the filled opening is gone after the merge, got " + topology(filled));
+    check(near(areaOf(wb::triangulate(filled)), 8.0, 1e-9),
+          "the merged sheet is whole again");
+    checkValid(filled, "after merging a filled opening");
+}
+
 }  // namespace
 
 int main()
@@ -991,6 +1090,8 @@ int main()
     testOffsetAndPushOnAHoledFace();
     testPolygonCrossingAFaceBoundary();
     testSplittingAndErasingHoleBoundaries();
+    testFilletingAHoledFace();
+    testMergingCoplanarFacesWithHoles();
 
     if (g_failures == 0) {
         std::printf("kernel_test: PASS\n");

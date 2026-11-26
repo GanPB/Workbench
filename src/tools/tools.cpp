@@ -124,6 +124,10 @@ void collectSelection(const Document& document, const std::vector<int>& faces,
 constexpr double kRadiansToDegrees = 57.2957795130823208768;
 constexpr double kDegreesToRadians = 0.01745329251994329577;
 
+/// How close, in screen pixels, a push/pull has to come to a parallel face
+/// before it snaps onto that face's plane.
+constexpr double kPushPullSnapPixels = 6.0;
+
 std::string degreesText(double radians)
 {
     return formatNumber(radians * kRadiansToDegrees, Unit::Meter) + "°";
@@ -139,10 +143,46 @@ void LineTool::activate()
 {
     hasAnchor_ = false;
     snap_ = SnapHit{};
+    anchorReferences_.clear();
+    lockValid_ = false;
+    reference_.clear();
     preview_.clear();
 }
 
 void LineTool::cancel() { activate(); }
+
+void LineTool::setDirectionLock(bool locked)
+{
+    if (locked == lockRequested_) return;
+    lockRequested_ = locked;
+    lockValid_ = false;
+    // Capture what is on screen at the moment Shift goes down, not whatever the
+    // next mouse move happens to infer. A pending capture is retried by hover()
+    // in case there was no direction yet.
+    if (locked) captureLockedDirection();
+}
+
+void LineTool::captureLockedDirection()
+{
+    if (!hasAnchor_ || !snap_.valid) return;
+
+    const Vec3 direction = snap_.point - anchor_;
+    const double magnitude = glm::length(direction);
+    if (magnitude <= kGeometryEpsilon) return;
+
+    lockDirection_ = direction / magnitude;
+    lockValid_ = true;
+}
+
+Vec3 LineTool::currentDirection() const
+{
+    if (directionLocked()) return lockDirection_;
+
+    Vec3 direction = snap_.valid ? snap_.point - anchor_ : Vec3(0.0);
+    const double magnitude = glm::length(direction);
+    if (magnitude <= kGeometryEpsilon) return Vec3(1.0, 0.0, 0.0);
+    return direction / magnitude;
+}
 
 void LineTool::hover(const InferQuery& query)
 {
@@ -151,6 +191,22 @@ void LineTool::hover(const InferQuery& query)
     local.allowOppositeEdge = hasAnchor_;
     local.allowDirections = hasAnchor_;
     snap_ = infer(local);
+
+    if (hasAnchor_ && lockRequested_) {
+        if (!lockValid_) captureLockedDirection();
+        if (lockValid_) {
+            // Stay on the locked ray; the cursor only decides how far along it
+            // the endpoint sits.
+            const double along = glm::dot(snap_.point - anchor_, lockDirection_);
+            snap_.point = anchor_ + lockDirection_ * along;
+            snap_.valid = true;
+            snap_.kind = SnapKind::None;
+        }
+    } else if (!hasAnchor_) {
+        lockValid_ = false;
+    }
+
+    updateReferences();
 
     preview_.clear();
     if (hasAnchor_ && snap_.valid) {
@@ -166,6 +222,7 @@ bool LineTool::click(const InferQuery& query)
 
     if (!hasAnchor_) {
         anchor_ = snap_.point;
+        anchorReferences_ = referencesFor(snap_);
         hasAnchor_ = true;
         hover(query);
         return false;
@@ -174,9 +231,13 @@ bool LineTool::click(const InferQuery& query)
     if (glm::distance(anchor_, snap_.point) <= kWeldTolerance) return false;
 
     const Vec3 target = snap_.point;
+    // Resolve the new anchor's references before addEdge, while the half-edge
+    // indices in the hit are still valid.
+    anchorReferences_ = referencesFor(snap_);
     const bool changed = document_.addEdge(anchor_, target);
     anchor_ = target;
     hasAnchor_ = true;
+    updateReferences();
     preview_.clear();
     return changed;
 }
@@ -184,18 +245,17 @@ bool LineTool::click(const InferQuery& query)
 bool LineTool::applyLength(double length)
 {
     if (!hasAnchor_ || !snap_.valid || !(length > 0.0)) return false;
+    if (!directionLocked() && glm::length(snap_.point - anchor_) <= kGeometryEpsilon) return false;
 
-    Vec3 direction = snap_.point - anchor_;
-    const double magnitude = glm::length(direction);
-    if (magnitude <= kGeometryEpsilon) return false;
-    direction /= magnitude;
-
+    const Vec3 direction = currentDirection();
     const Vec3 target = anchor_ + direction * length;
+    anchorReferences_.clear();
     const bool changed = document_.addEdge(anchor_, target);
     anchor_ = target;
     snap_.point = target;
     snap_.valid = true;
     snap_.kind = SnapKind::None;
+    updateReferences();
     preview_.clear();
     return changed;
 }
@@ -204,20 +264,87 @@ bool LineTool::previewLength(double length)
 {
     if (!hasAnchor_ || !(length > 0.0)) return false;
 
-    // Keep the direction the cursor established, or fall back to +X when the
-    // mouse has not moved since the anchor was placed.
-    Vec3 direction = snap_.valid ? snap_.point - anchor_ : Vec3(0.0);
-    const double magnitude = glm::length(direction);
-    if (magnitude <= kGeometryEpsilon)
-        direction = Vec3(1.0, 0.0, 0.0);
-    else
-        direction /= magnitude;
-
+    // Keep the locked direction, else the one the cursor established, else fall
+    // back to +X when the mouse has not moved since the anchor was placed.
+    const Vec3 direction = currentDirection();
     snap_.point = anchor_ + direction * length;
     snap_.valid = true;
     snap_.kind = SnapKind::None;
     preview_ = {anchor_, snap_.point};
     return true;
+}
+
+void LineTool::updateReferences()
+{
+    reference_ = anchorReferences_;
+    if (!hasAnchor_ || !snap_.valid) return;
+
+    // Two alignment lines crossing is how the middle of a face becomes visible.
+    if (glm::distance(snap_.point, anchor_) <= kWeldTolerance) return;
+    const std::vector<Vec3> cursor = referencesFor(snap_);
+    reference_.insert(reference_.end(), cursor.begin(), cursor.end());
+}
+
+std::vector<Vec3> LineTool::referencesFor(const SnapHit& hit) const
+{
+    std::vector<Vec3> lines;
+    if (hit.kind != SnapKind::Midpoint && hit.kind != SnapKind::OnEdge) return lines;
+
+    Vec3 a(0.0);
+    Vec3 b(0.0);
+    Vec3 planeNormal(0.0, 0.0, 1.0);
+    int edgeFace = -1;
+
+    const Mesh& mesh = document_.mesh();
+    if (hit.edge >= 0 && hit.edge < mesh.halfEdgeCount()) {
+        const HalfEdge& edge = mesh.halfEdges()[hit.edge];
+        if (edge.origin < 0 || edge.next < 0) return lines;
+        const int destination = mesh.halfEdges()[edge.next].origin;
+        if (destination < 0) return lines;
+        a = mesh.vertices()[edge.origin].position;
+        b = mesh.vertices()[destination].position;
+        edgeFace = edge.face;
+        if (edgeFace >= 0) {
+            const Vec3 faceNormal = mesh.faceNormal(edgeFace);
+            if (glm::length(faceNormal) > kGeometryEpsilon) planeNormal = glm::normalize(faceNormal);
+        }
+    } else if (hit.segment >= 0 &&
+               hit.segment < static_cast<int>(document_.looseEdges().size())) {
+        const Segment& segment = document_.looseEdges()[hit.segment];
+        a = segment.a;
+        b = segment.b;
+    } else {
+        return lines;
+    }
+
+    Vec3 along = b - a;
+    const double length = glm::length(along);
+    if (length <= kGeometryEpsilon) return lines;
+    along /= length;
+
+    // The perpendicular in the edge's own face, not in some arbitrary plane.
+    Vec3 perpendicular = glm::cross(planeNormal, along);
+    if (glm::length(perpendicular) <= kGeometryEpsilon)
+        perpendicular = glm::cross(Vec3(0.0, 0.0, 1.0), along);
+    if (glm::length(perpendicular) <= kGeometryEpsilon) return lines;
+    perpendicular = glm::normalize(perpendicular);
+
+    // Keep the reference local to the edge's face: enough to cross it, not the
+    // whole model. A loose edge gets one and a half times its own length.
+    double span = length * 1.5;
+    if (edgeFace >= 0) {
+        double radius = 0.0;
+        for (const std::vector<int>& loop : mesh.faceLoops(edgeFace)) {
+            for (int vertex : loop)
+                radius = std::max(radius,
+                                  glm::distance(mesh.vertices()[vertex].position, hit.point));
+        }
+        if (radius > 0.0) span = radius;
+    }
+
+    lines.push_back(hit.point - perpendicular * span);
+    lines.push_back(hit.point + perpendicular * span);
+    return lines;
 }
 
 std::string LineTool::prompt(Unit unit) const
@@ -231,6 +358,7 @@ std::string LineTool::prompt(Unit unit) const
             text = "Line: " + formatLength(length, unit) +
                    " - click the end point, or type a length";
     }
+    if (directionLocked()) text += " (direction locked, release Shift to change it)";
     return text;
 }
 
@@ -1296,6 +1424,34 @@ std::string ArcTool::prompt(Unit unit) const
 // Push/pull
 // ---------------------------------------------------------------------------
 
+namespace {
+
+/// Wireframe of a push/pull: the moved boundary and its corner trails. Shared
+/// by the live drag and by a typed correction after the pull was committed.
+std::vector<Vec3> pushPullLines(const std::vector<Vec3>& boundary, const Vec3& normal,
+                                double offset)
+{
+    std::vector<Vec3> lines;
+    if (boundary.size() < 3) return lines;
+
+    const Vec3 shift = normal * offset;
+    const std::size_t count = boundary.size();
+    for (std::size_t i = 0; i < count; ++i) {
+        lines.push_back(boundary[i] + shift);
+        lines.push_back(boundary[(i + 1) % count] + shift);
+    }
+
+    if (std::abs(offset) > kGeometryEpsilon) {
+        for (const Vec3& corner : boundary) {
+            lines.push_back(corner);
+            lines.push_back(corner + shift);
+        }
+    }
+    return lines;
+}
+
+}  // namespace
+
 void PushPullTool::activate()
 {
     hoveredFace_ = -1;
@@ -1307,10 +1463,21 @@ void PushPullTool::activate()
     hasScreen_ = false;
     lastScreen_ = {0.0, 0.0};
     anchorScreen_ = {0.0, 0.0};
+    hasLast_ = false;
+    lastFace_ = -1;
+    lastBoundary_.clear();
     preview_.clear();
 }
 
 void PushPullTool::cancel() { activate(); }
+
+void PushPullTool::setCreateNew(bool createNew)
+{
+    // Ctrl is a mode for the pull, not for the key: latch it when the face is
+    // picked so releasing Ctrl during the drag does not change the result.
+    // Pressing Ctrl mid-pull still turns the mode on.
+    if (createNew || activeFace_ < 0) createNew_ = createNew;
+}
 
 void PushPullTool::hover(const InferQuery& query)
 {
@@ -1338,8 +1505,54 @@ void PushPullTool::hover(const InferQuery& query)
     } else {
         targetFace_ = -1;
         measure(query);
+        snapToParallelPlane(query);
     }
     updatePreview();
+}
+
+void PushPullTool::snapToParallelPlane(const InferQuery& query)
+{
+    if (!query.mesh || !query.camera) return;
+
+    // The snap works in screen space: a few pixels of motion along the normal,
+    // the same scale measure() uses, so it feels the same at every zoom level.
+    const double probe = std::max(query.camera->worldPerPixelAt(origin_) * 16.0, 1e-7);
+    glm::dvec2 centre;
+    glm::dvec2 lifted;
+    if (!query.camera->project(origin_, centre) ||
+        !query.camera->project(origin_ + normal_ * probe, lifted)) {
+        return;
+    }
+    const double pixelsPerMetre = glm::length(lifted - centre) / probe;
+    if (!(pixelsPerMetre > 1e-9)) return;
+    const double tolerance = kPushPullSnapPixels / pixelsPerMetre;
+
+    const Mesh& mesh = *query.mesh;
+    double bestDifference = tolerance;
+    double snapped = offset_;
+    int bestFace = -1;
+
+    for (int face = 0; face < mesh.faceCount(); ++face) {
+        if (face == activeFace_) continue;
+        // Only planes parallel to the face being moved can be matched.
+        if (std::abs(glm::dot(mesh.faceNormal(face), normal_)) < 1.0 - 1e-6) continue;
+
+        const std::vector<int> loop = mesh.faceLoop(face);
+        if (loop.empty()) continue;
+        const Vec3 point = mesh.vertices()[loop.front()].position;
+        const double along = glm::dot(point - origin_, normal_);
+        if (std::abs(along) <= kWeldTolerance) continue;  // this face's own plane
+
+        const double difference = std::abs(along - offset_);
+        if (difference >= bestDifference) continue;
+        bestDifference = difference;
+        snapped = along;
+        bestFace = face;
+    }
+
+    if (bestFace < 0) return;
+    offset_ = snapped;
+    targetFace_ = bestFace;
 }
 
 bool PushPullTool::measureToFace(const InferQuery& query, double* distance)
@@ -1423,22 +1636,11 @@ void PushPullTool::measure(const InferQuery& query)
 
 void PushPullTool::updatePreview()
 {
-    preview_.clear();
-    if (activeFace_ < 0 || boundary_.size() < 3) return;
-
-    const Vec3 shift = normal_ * offset_;
-    const std::size_t count = boundary_.size();
-    for (std::size_t i = 0; i < count; ++i) {
-        preview_.push_back(boundary_[i] + shift);
-        preview_.push_back(boundary_[(i + 1) % count] + shift);
+    if (activeFace_ < 0 || boundary_.size() < 3) {
+        preview_.clear();
+        return;
     }
-
-    if (std::abs(offset_) > kGeometryEpsilon) {
-        for (const Vec3& corner : boundary_) {
-            preview_.push_back(corner);
-            preview_.push_back(corner + shift);
-        }
-    }
+    preview_ = pushPullLines(boundary_, normal_, offset_);
 }
 
 bool PushPullTool::click(const InferQuery& query)
@@ -1451,38 +1653,78 @@ bool PushPullTool::click(const InferQuery& query)
         return false;
     }
 
-    if (std::abs(offset_) <= kWeldTolerance) return false;
-
-    const bool changed = document_.extrudeFace(activeFace_, offset_, createNew_) >= 0;
-    activate();
-    return changed;
+    return applyDistance(offset_);
 }
 
 bool PushPullTool::applyDistance(double distance)
 {
-    if (activeFace_ < 0 || std::abs(distance) <= kWeldTolerance) return false;
+    if (std::abs(distance) <= kWeldTolerance) return false;
+    if (activeFace_ < 0) return resizeLast(distance);
 
-    const bool changed = document_.extrudeFace(activeFace_, distance, createNew_) >= 0;
+    const int face = activeFace_;
+    const bool asNew = createNew_;
+    const std::vector<Vec3> boundary = boundary_;
+    const Vec3 normal = normal_;
+
+    const bool changed = document_.extrudeFace(face, distance, asNew) >= 0;
     activate();
+    if (changed) {
+        hasLast_ = true;
+        lastFace_ = face;
+        lastDistance_ = distance;
+        lastAsNew_ = asNew;
+        lastBoundary_ = boundary;
+        lastNormal_ = normal;
+        lastRevision_ = document_.revision();
+    }
     return changed;
+}
+
+bool PushPullTool::resizeLast(double distance)
+{
+    if (!hasLast_ || activeFace_ >= 0) return false;
+    // The pull's own step must still be the last edit, or undoing it would throw
+    // away something else.
+    if (document_.revision() != lastRevision_) return false;
+
+    if (!document_.undo()) return false;
+    if (document_.extrudeFace(lastFace_, distance, lastAsNew_) < 0) {
+        document_.redo();  // put the pull we replaced back
+        return false;
+    }
+    lastDistance_ = distance;
+    lastRevision_ = document_.revision();
+    preview_.clear();
+    return true;
 }
 
 bool PushPullTool::previewDistance(double distance)
 {
-    if (activeFace_ < 0 || std::abs(distance) <= kWeldTolerance) return false;
+    if (std::abs(distance) <= kWeldTolerance) return false;
 
-    offset_ = distance;
-    updatePreview();
+    if (activeFace_ >= 0) {
+        offset_ = distance;
+        updatePreview();
+        return true;
+    }
+
+    if (!hasLast_ || lastBoundary_.size() < 3) return false;
+    preview_ = pushPullLines(lastBoundary_, lastNormal_, distance);
     return true;
 }
 
 std::string PushPullTool::prompt(Unit unit) const
 {
-    if (activeFace_ < 0) return "Push/Pull: click a face to move it (Ctrl: stand a new volume on it)";
+    if (activeFace_ < 0) {
+        if (hasLast_)
+            return "Push/Pull " + formatLength(lastDistance_, unit) +
+                   " - type a new distance to adjust the last pull";
+        return "Push/Pull: click a face to move it (Ctrl: stand a new volume on it)";
+    }
 
     const std::string action = createNew_ ? "a new volume" : "the face";
     return "Push/Pull " + formatLength(offset_, unit) + " - " + action +
-           (targetFace_ >= 0 ? ", onto the face under the cursor, or type a distance"
+           (targetFace_ >= 0 ? ", aligned with a face, or type a distance"
                              : ", click to finish, or type a distance");
 }
 

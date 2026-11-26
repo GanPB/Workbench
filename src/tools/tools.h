@@ -37,16 +37,47 @@ public:
     /// preview follows what is being typed.
     bool previewLength(double length);
 
+    /// Shift: hold the direction the line is already following. The direction is
+    /// captured when the key goes down and the endpoint stays on that ray until
+    /// it is released, so a straight run can be drawn without fighting inference.
+    void setDirectionLock(bool locked);
+    bool directionLocked() const { return lockRequested_ && lockValid_; }
+
     const SnapHit& snap() const { return snap_; }
     const std::vector<Vec3>& previewLines() const { return preview_; }
+    /// Reconstruction lines through inferred points: the extension of the edge
+    /// a midpoint or on-edge point sits on, perpendicular to it in the face's
+    /// plane. Pairs of endpoints, drawn dashed by the viewport; they reveal the
+    /// opposite midpoint and where two alignments cross.
+    const std::vector<Vec3>& referenceLines() const { return reference_; }
     /// Status text, with the live length in `unit` while a segment is pending.
     std::string prompt(Unit unit) const;
 
 private:
+    /// Direction the preview currently points, preferring the locked one.
+    Vec3 currentDirection() const;
+    /// Captures the preview's direction for a Shift lock. No-op until the anchor
+    /// and a non-zero preview exist.
+    void captureLockedDirection();
+    /// Rebuilds the dotted reference lines from the anchor and the snap point.
+    void updateReferences();
+    /// The perpendicular references implied by one inferred point, as point
+    /// pairs, long enough to cross the edge's face. Empty unless the point sits
+    /// on an edge.
+    std::vector<Vec3> referencesFor(const SnapHit& hit) const;
+
     Document& document_;
     SnapHit snap_;
+    /// References for the anchor, computed when the anchor was placed. Stored as
+    /// geometry rather than a half-edge index because committing a line can
+    /// renumber the mesh.
+    std::vector<Vec3> anchorReferences_;
     Vec3 anchor_{0.0};
     bool hasAnchor_ = false;
+    std::vector<Vec3> reference_;
+    bool lockRequested_ = false;
+    bool lockValid_ = false;
+    Vec3 lockDirection_{0.0};
     std::vector<Vec3> preview_;
 };
 
@@ -638,15 +669,21 @@ public:
     int hoveredFace() const { return hoveredFace_; }
 
     /// Ctrl held: build a new volume standing on the face instead of moving the
-    /// face and dragging its neighbours along.
-    void setCreateNew(bool createNew) { createNew_ = createNew; }
+    /// face and dragging its neighbours along. The choice latches when a face is
+    /// selected, so the key can be released during the drag; pressing Ctrl again
+    /// mid-pull still turns it on.
+    void setCreateNew(bool createNew);
     bool createNew() const { return createNew_; }
 
     void hover(const InferQuery& query);
     bool click(const InferQuery& query);
+    /// Commits the pending push/pull, or rebuilds the one just finished at
+    /// `distance` when no face is selected.
     bool applyDistance(double distance);
     /// Moves the preview by `distance` without committing the push/pull.
     bool previewDistance(double distance);
+    /// True while the last committed push/pull can still be retyped.
+    bool hasLastDistance() const { return hasLast_ && activeFace_ < 0; }
 
     double offset() const { return offset_; }
     /// Face whose plane the push/pull is currently snapping to, or -1.
@@ -660,7 +697,12 @@ private:
     /// If the cursor is over another face, returns the distance that brings the
     /// moving face onto that face's plane.
     bool measureToFace(const InferQuery& query, double* distance);
+    /// Snaps the free cursor offset onto the plane of a parallel face when the
+    /// drag comes within a few pixels of it, so an extrusion can be matched to
+    /// the height of a neighbouring one without pointing at it.
+    void snapToParallelPlane(const InferQuery& query);
     void updatePreview();
+    bool resizeLast(double distance);
 
     Document& document_;
     int hoveredFace_ = -1;
@@ -676,6 +718,16 @@ private:
     /// Cursor position at the click that selected the face. Measurement is a
     /// drag from here, not from the (possibly off-screen) face centre.
     glm::dvec2 anchorScreen_{0.0};
+    /// The just-finished push/pull, kept until the next click or tool change, so
+    /// typed distances can retarget it. Undoing its own step and re-extruding
+    /// the same face keeps the result one undo step.
+    bool hasLast_ = false;
+    int lastFace_ = -1;
+    double lastDistance_ = 0.0;
+    bool lastAsNew_ = false;
+    std::vector<Vec3> lastBoundary_;
+    Vec3 lastNormal_{0.0, 0.0, 1.0};
+    std::uint64_t lastRevision_ = 0;
     std::vector<Vec3> preview_;
 };
 

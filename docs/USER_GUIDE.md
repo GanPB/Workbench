@@ -79,26 +79,38 @@ Most tools use the same interaction pattern: click points, watch the preview, ty
 if needed, then click or press Enter to commit. Tool shortcuts are scoped to the viewport, so
 letters typed into the Measurements box do not change tools.
 
+Drawing tools use a small crosshair cursor with an open centre: the arms stop short of the hotspot
+so the snap or anchor marker under the cursor stays visible while you aim. The Eraser and Push/Pull
+tools carry a small badge in the cursor's lower-right corner so they are recognisable at a glance;
+Select and no-tool mode keep the ordinary arrow. **Settings -> Cursor Dot** adds a tiny dot at the
+hotspot for very precise aiming — it is smaller than a snap marker, so the marker still shows.
+
 A rectangle or circle that was just drawn can still be corrected: type new dimensions and the shape
-is resized in place. Moving the mouse keeps that window open; clicking to start the next shape,
-pressing Esc, or switching tools ends it, so the next typed size starts a new shape as usual.
+is resized in place. The same goes for a finished push/pull: type a distance and the extrusion or
+new volume is rebuilt at that depth. Moving the mouse keeps that window open; clicking to start the
+next shape, pressing Esc, or switching tools ends it, so the next typed size starts a new shape as
+usual.
 
 Pushing a face whose neighbours can follow — the top of a box, where the walls simply get taller —
 moves the face and stretches them. When a neighbour cannot follow without being bent, for example
 one half of a top that has been divided by a line, the push stands a **new volume** on the face
-instead: four side walls and a cap, leaving the existing geometry flat and untouched. Hold **Ctrl**
-to ask for that new volume even when the neighbours could have followed. Pushing a face through the
-far side of a solid is still refused.
+instead: four side walls and a cap, leaving the existing geometry flat and untouched. Press **Ctrl**
+to ask for that new volume even when the neighbours could have followed. The choice latches when the
+face is picked, so Ctrl can be released during the drag and the pull still builds the new volume;
+Ctrl does not carry over to the next pull. Pushing a face through the far side of a solid is still
+refused.
 
 A face with openings is a ring, and every boundary gets its own wall: pulling it up builds a hollow
 ring-shaped solid whose cap has the same opening. A ring that is already stitched to neighbouring
 faces gets a detached ring volume instead, so the neighbours are not folded into the opening.
 
-While a push/pull is in progress, pointing at another face snaps the distance to that face's plane
-("push/pull to here"). The target face is tinted while it is the snap. Moving back off the face, or
-typing a distance, restores the free cursor measurement. A solid cannot be collapsed onto its own
-opposite wall this way: the degenerate side faces are refused. The same guard stops a push from
-turning a solid inside out: pushing a box top past its bottom is refused and the box is unchanged.
+While a push/pull is in progress, the drag snaps onto the plane of any parallel face when it comes
+within a few pixels of it, and that face is tinted. This is how one half of a split face is pulled
+to exactly the height of the half beside it. Pointing at a face also snaps to its plane ("push/pull
+to here"). Moving away, or typing a distance, restores the free cursor measurement. A solid cannot
+be collapsed onto its own opposite wall this way: the degenerate side faces are refused. The same
+guard stops a push from turning a solid inside out: pushing a box top past its bottom is refused and
+the box is unchanged.
 
 ### Eraser
 
@@ -106,6 +118,12 @@ Click a face to remove it, or a text label to remove the annotation. Hover an ed
 under the cursor is highlighted, and clicking it removes the edge. Two coplanar faces that share that edge heal back into one face, so
 the line that split a face can be erased again. A hard edge, such as the corner of a box, takes its
 two faces with it; a border edge takes the single face behind it. Every erase is one undo step.
+
+### Fillets on faces with openings
+
+Edges between a face with an opening and a neighbouring face can be filleted as usual, provided the
+chosen edge is on the face's outer boundary. The opening is preserved through the rounding. An edge
+that is itself part of an opening's boundary is still refused.
 
 ## Selection and Move
 
@@ -253,6 +271,30 @@ they do not unexpectedly magnetize interior points to a boundary.
 The Line tool also infers directions parallel and perpendicular to existing edges once it has an
 anchor. Perpendicular is measured in the ground plane. These snaps are magenta and rank below
 endpoint, midpoint, and on-edge snaps, but above the world axes.
+
+### Locking the line direction
+
+Hold **Shift** while drawing to hold the direction the line is already following. The direction is
+captured when Shift goes down, and the endpoint then slides along that straight path however the
+cursor moves; the status line says the direction is locked. Release Shift to steer freely again.
+This is the way to make a deliberately straight run: point the preview the way you want it, press
+Shift, and draw without fighting inference.
+
+### Reference lines
+
+Dotted alignment lines can be switched on in **Settings -> Reference Lines**. They are off by
+default because they are a reading aid and can pull attention away from the drawing. While a line
+is being drawn, an inferred midpoint or point on an edge gets a dotted line through it, perpendicular
+to that edge in the face's plane. The line is long enough to cross its face, so the one from an edge
+midpoint passes through the opposite midpoint and the middle of the face; when both the anchor and
+the point under the cursor contribute one, their crossing shows where the alignments meet. Reference
+lines are always muted violet and are guides only: nothing is created by them.
+
+### Axis colours
+
+A line that follows a world axis is drawn in that axis's colour — red for X, green for Y, blue for
+Z — whether the axis came from inference, a Shift lock, or a typed length. Any other direction
+stays in the normal ink colour.
 
 ## Measurements and units
 

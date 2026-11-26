@@ -1446,6 +1446,201 @@ void ctrlPushBuildsANewVolume()
     check(plain.mesh().faceCount() == 6, "and it only stretches the walls");
 }
 
+void ctrlLatchesAndTypedPullsRetarget()
+{
+    // Ctrl can be released once the face is picked: the mode belongs to the
+    // pull, not to the key being held during the whole drag.
+    wb::Document document;
+    Camera camera = testCamera();
+    document.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(2.0, 0.0, 0.0),
+                      wb::Vec3(2.0, 2.0, 0.0), wb::Vec3(0.0, 2.0, 0.0)});
+    const int top = document.extrudeFace(0, 1.0);
+    check(top >= 0 && document.mesh().faceCount() == 6, "the box is built");
+
+    wb::PushPullTool tool(document);
+    tool.activate();
+    const wb::Vec3 centre = document.mesh().faceCenter(top);
+
+    tool.setCreateNew(true);
+    check(!tool.click(queryAt(camera, document, centre)), "the top is selected with Ctrl down");
+    check(tool.createNew(), "Ctrl is on when the face is selected");
+    tool.setCreateNew(false);
+    check(tool.createNew(), "releasing Ctrl keeps the new-volume mode for this pull");
+    check(tool.applyDistance(1.0), "the latched pull still builds a new volume");
+    check(document.mesh().faceCount() == 11, "four walls and a cap were added, got " +
+                                                std::to_string(document.mesh().faceCount()));
+    checkValid(document, "after a latched Ctrl push");
+
+    // The latch does not leak into the next pull.
+    const wb::Vec3 capCentre(1.0, 1.0, 2.0);
+    check(!tool.click(queryAt(camera, document, capCentre)), "the new cap is selected");
+    check(!tool.createNew(), "the next pull is back to the plain mode");
+
+    // A finished push/pull can be retyped, like a freshly drawn shape.
+    wb::Document plate;
+    plate.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(4.0, 0.0, 0.0),
+                   wb::Vec3(4.0, 3.0, 0.0), wb::Vec3(0.0, 3.0, 0.0)});
+
+    wb::PushPullTool pull(plate);
+    pull.activate();
+    check(!pull.click(queryAt(camera, plate, wb::Vec3(2.0, 1.5, 0.0))),
+          "the plate face is selected");
+    check(pull.applyDistance(2.0), "a typed distance extrudes the face");
+    check(pull.hasLastDistance(), "the committed pull can be retyped");
+    check(pull.previewDistance(3.0), "a retype previews the taller pull");
+    check(pull.previewLines().size() >= 8, "the retype preview has lines");
+
+    check(pull.applyDistance(3.0), "a typed distance adjusts the pull just finished");
+    check(plate.mesh().faceCount() == 6, "the retyped pull is still a closed box, got " +
+                                             std::to_string(plate.mesh().faceCount()));
+    double highest = -1e9;
+    for (int face = 0; face < plate.mesh().faceCount(); ++face)
+        highest = std::max(highest, plate.mesh().faceCenter(face).z);
+    check(near(highest, 3.0), "the cap ended up 3 m up, at " + std::to_string(highest));
+    checkValid(plate, "after a retyped pull");
+
+    check(pull.applyDistance(1.0), "a second retype adjusts it again");
+    highest = -1e9;
+    for (int face = 0; face < plate.mesh().faceCount(); ++face)
+        highest = std::max(highest, plate.mesh().faceCenter(face).z);
+    check(near(highest, 1.0), "the cap is back at 1 m, at " + std::to_string(highest));
+
+    check(plate.undo(), "the retyped pull is one undo step");
+    check(plate.mesh().faceCount() == 1, "undo removes the whole extrusion, got " +
+                                             std::to_string(plate.mesh().faceCount()));
+}
+
+void lineShiftLocksDirection()
+{
+    wb::Document document;
+    Camera camera = testCamera();
+
+    wb::LineTool tool(document);
+    tool.activate();
+    check(!tool.click(queryAt(camera, document, wb::Vec3(0.0, 0.0, 0.0))),
+          "the first click places the anchor");
+
+    // Start along the X axis, then press Shift and move off it.
+    tool.hover(queryAt(camera, document, wb::Vec3(2.0, 0.0, 0.0)));
+    check(near(tool.snap().point.y, 0.0, 1e-6) && near(tool.snap().point.z, 0.0, 1e-6),
+          "the free preview follows the X axis");
+
+    tool.setDirectionLock(true);
+    check(tool.directionLocked(), "Shift locks the direction being drawn");
+    tool.hover(queryAt(camera, document, wb::Vec3(2.0, 1.0, 0.0)));
+    check(near(tool.snap().point.y, 0.0, 1e-6) && near(tool.snap().point.z, 0.0, 1e-6),
+          "the locked preview stays on the X axis");
+    check(near(tool.snap().point.x, 2.0, 0.05),
+          "the locked endpoint follows the cursor's distance, got " +
+              std::to_string(tool.snap().point.x));
+
+    // The click commits on the locked line even though the cursor is off it.
+    check(tool.click(queryAt(camera, document, wb::Vec3(2.0, 1.0, 0.0))),
+          "clicking commits the locked segment");
+    check(document.looseEdges().size() == 1, "one loose segment exists");
+    if (!document.looseEdges().empty()) {
+        const wb::Segment& segment = document.looseEdges().front();
+        check(near(segment.b.y, 0.0, 1e-6) && near(segment.b.z, 0.0, 1e-6),
+              "the committed end point is on the locked axis");
+    }
+
+    // Releasing Shift frees the direction again from the new anchor.
+    tool.setDirectionLock(false);
+    check(!tool.directionLocked(), "releasing Shift frees the direction");
+    tool.hover(queryAt(camera, document, wb::Vec3(2.0, 1.0, 0.0)));
+    check(glm::distance(tool.snap().point, wb::Vec3(2.0, 0.0, 0.0)) > 0.1,
+          "the free preview leaves the old axis");
+}
+
+void lineReferenceLinesShowThePerpendicular()
+{
+    check(wb::worldAxisOfDirection(wb::Vec3(3.0, 0.0, 0.0)) == 0, "+X is axis 0");
+    check(wb::worldAxisOfDirection(wb::Vec3(0.0, -2.0, 0.0)) == 1, "Y is axis 1");
+    check(wb::worldAxisOfDirection(wb::Vec3(0.0, 0.0, 0.5)) == 2, "Z is axis 2");
+    check(wb::worldAxisOfDirection(wb::Vec3(1.0, 1.0, 0.0)) == -1, "a diagonal follows no axis");
+
+    // A square, as in the report: a line started at the midpoint of the bottom
+    // edge gets a dotted perpendicular that reaches the opposite one.
+    wb::Document document;
+    Camera camera = testCamera();
+    document.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(4.0, 0.0, 0.0),
+                      wb::Vec3(4.0, 4.0, 0.0), wb::Vec3(0.0, 4.0, 0.0)});
+
+    wb::LineTool tool(document);
+    tool.activate();
+    check(!tool.click(queryAt(camera, document, wb::Vec3(2.0, 0.0, 0.0))),
+          "the anchor is placed on the edge midpoint");
+    check(tool.snap().kind == wb::SnapKind::Midpoint, "the anchor snapped to a midpoint");
+
+    tool.hover(queryAt(camera, document, wb::Vec3(2.0, 2.0, 0.0)));
+    const std::vector<wb::Vec3>& references = tool.referenceLines();
+    check(references.size() >= 2, "a reference line accompanies the anchor, got " +
+                                      std::to_string(references.size()));
+    if (references.size() >= 2) {
+        const wb::Vec3 direction = glm::normalize(references[1] - references[0]);
+        check(near(std::abs(direction.y), 1.0, 1e-6),
+              "the reference is perpendicular to the edge");
+        const wb::Vec3 anchor(2.0, 0.0, 0.0);
+        const wb::Vec3 opposite(2.0, 4.0, 0.0);
+        check(near(glm::length(glm::cross(anchor - references[0], direction)), 0.0, 1e-6),
+              "the anchor sits on its reference line");
+        check(near(glm::length(glm::cross(opposite - references[0], direction)), 0.0, 1e-6),
+              "the line runs through the opposite midpoint");
+        check(glm::dot(opposite - references[0], direction) <= glm::length(references[1] -
+                                                                          references[0]),
+              "the dotted line is long enough to reach it");
+    }
+
+    // Snapping the cursor to the opposite midpoint adds its own reference, so
+    // the two alignments cross where they meet.
+    tool.hover(queryAt(camera, document, wb::Vec3(2.0, 4.0, 0.0)));
+    check(tool.snap().kind == wb::SnapKind::Midpoint, "the opposite midpoint snaps");
+    check(tool.referenceLines().size() == 4, "the cursor midpoint adds a second reference, got " +
+                                                 std::to_string(tool.referenceLines().size()));
+}
+
+void pushPullSnapsToAParallelPlane()
+{
+    wb::Document document;
+    Camera camera = testCamera();
+    document.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(2.0, 0.0, 0.0),
+                      wb::Vec3(2.0, 2.0, 0.0), wb::Vec3(0.0, 2.0, 0.0)});
+    // A second horizontal face 200 mm up and off to the side: its plane is the
+    // height a neighbouring extrusion would have. It is far enough away that the
+    // cursor cannot be pointing at it.
+    document.addFace({wb::Vec3(10.0, 0.0, 0.2), wb::Vec3(11.0, 0.0, 0.2),
+                      wb::Vec3(11.0, 1.0, 0.2), wb::Vec3(10.0, 1.0, 0.2)});
+
+    wb::PushPullTool tool(document);
+    tool.activate();
+    const wb::Vec3 target(1.0, 1.0, 0.0);
+    const wb::InferQuery click = queryAt(camera, document, target);
+    check(!tool.click(click), "the face is selected for pulling");
+
+    // One metre of the normal, in screen pixels, is the drag scale.
+    glm::dvec2 originScreen{};
+    glm::dvec2 liftedScreen{};
+    check(camera.project(target, originScreen), "the face centre projects");
+    check(camera.project(target + wb::Vec3(0.0, 0.0, 1.0), liftedScreen),
+          "one metre up projects");
+    const glm::dvec2 axis = liftedScreen - originScreen;
+
+    wb::InferQuery probe = click;
+    probe.screen = originScreen + axis * 0.19;
+    tool.hover(probe);
+    check(near(tool.offset(), 0.2, 1e-6),
+          "a pull within a few pixels of the plane snaps onto it, at " +
+              std::to_string(tool.offset()));
+    check(tool.targetFace() >= 0, "the matched face is highlighted");
+
+    // Away from any parallel plane the drag keeps the cursor's own distance.
+    probe.screen = originScreen + axis * 0.6;
+    tool.hover(probe);
+    check(std::abs(tool.offset() - 0.6) < 0.05,
+          "away from the plane the drag is free, at " + std::to_string(tool.offset()));
+    check(tool.targetFace() < 0, "no face is highlighted away from the plane");
+}
+
 void lineAlongAnEdgeChangesNothing()
 {
     wb::Document document;
@@ -2118,6 +2313,7 @@ int main()
     lineSplitsFace();
     triangleClosesIntoFace();
     pushPullExtrudesFace();
+    pushPullSnapsToAParallelPlane();
     pushPullWorksAtCloseZoom();
     circleAndPolygon();
     eraserRemovesGeometry();
@@ -2135,9 +2331,12 @@ int main()
     textToolPlacesALabel();
     circleSideCountCanBeSet();
     lineAlongAnEdgeChangesNothing();
+    lineShiftLocksDirection();
+    lineReferenceLinesShowThePerpendicular();
     lineSplitsTheTopOfABox();
     pushPullOnHalfADividedTop();
     ctrlPushBuildsANewVolume();
+    ctrlLatchesAndTypedPullsRetarget();
     eraserErasesMeshEdges();
     eraserRemovesTextLabels();
     guidesSnapPoints();

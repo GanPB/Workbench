@@ -463,7 +463,7 @@ void Mesh::bounds(Vec3& min, Vec3& max) const
 // Heal: merge coplanar neighbours
 // ---------------------------------------------------------------------------
 
-std::vector<int> Mesh::boundaryLoopOf(const std::vector<int>& members) const
+std::vector<std::vector<int>> Mesh::boundaryCyclesOf(const std::vector<int>& members) const
 {
     const std::unordered_set<int> group(members.begin(), members.end());
 
@@ -481,40 +481,48 @@ std::vector<int> Mesh::boundaryLoopOf(const std::vector<int>& members) const
 
     std::unordered_map<int, int> byOrigin;
     byOrigin.reserve(boundary.size());
-    for (int h : boundary) byOrigin[halfEdges_[h].origin] = h;
-
-    std::vector<int> loop;
-    loop.reserve(boundary.size());
-
-    int halfEdge = boundary.front();
-    for (std::size_t guard = 0; guard <= boundary.size(); ++guard) {
-        loop.push_back(halfEdges_[halfEdge].origin);
-
-        const int next = halfEdges_[halfEdge].next;
-        if (next < 0) return {};
-        const int destination = halfEdges_[next].origin;
-
-        const auto it = byOrigin.find(destination);
-        if (it == byOrigin.end()) return {};
-        halfEdge = it->second;
-
-        if (halfEdge == boundary.front()) break;
+    std::unordered_map<int, std::size_t> position;
+    position.reserve(boundary.size());
+    for (std::size_t i = 0; i < boundary.size(); ++i) {
+        // Two boundary edges leaving one vertex would pinch the region; a single
+        // face cannot represent that, so refuse instead of dropping an edge.
+        if (!byOrigin.emplace(halfEdges_[boundary[i]].origin, boundary[i]).second) return {};
+        position[boundary[i]] = i;
     }
 
-    // More than one boundary loop means the group has a hole; merging that is a
-    // later problem, so refuse rather than produce a bad face.
-    if (loop.size() != boundary.size()) return {};
-    return loop;
+    std::vector<char> used(boundary.size(), 0);
+    std::vector<std::vector<int>> cycles;
+    for (std::size_t start = 0; start < boundary.size(); ++start) {
+        if (used[start]) continue;
+
+        std::vector<int> cycle;
+        int halfEdge = boundary[start];
+        for (std::size_t guard = 0; guard <= boundary.size(); ++guard) {
+            const auto slot = position.find(halfEdge);
+            if (slot == position.end() || used[slot->second]) return {};
+            used[slot->second] = 1;
+            cycle.push_back(halfEdges_[halfEdge].origin);
+
+            const int next = halfEdges_[halfEdge].next;
+            if (next < 0) return {};
+            const int destination = halfEdges_[next].origin;
+            const auto step = byOrigin.find(destination);
+            if (step == byOrigin.end()) return {};
+            halfEdge = step->second;
+
+            if (halfEdge == boundary[start]) break;
+        }
+
+        if (cycle.size() < 3) return {};
+        cycles.push_back(std::move(cycle));
+    }
+    return cycles;
 }
 
 int Mesh::mergeCoplanarFaces()
 {
     const int total = faceCount();
     if (total < 2) return 0;
-    // Merging a region with an opening would have to reconstruct the hole
-    // loops from several boundary cycles; leave holed faces untouched.
-    for (int face = 0; face < total; ++face)
-        if (faceHasHoles(face)) return 0;
 
     std::vector<int> parent(total);
     std::iota(parent.begin(), parent.end(), 0);
@@ -543,25 +551,65 @@ int Mesh::mergeCoplanarFaces()
     for (int face = 0; face < total; ++face) groups[findRoot(face)].push_back(face);
     if (static_cast<int>(groups.size()) == total) return 0;
 
+    // Signed area of a boundary cycle in 3D, used to tell the outer boundary of
+    // a region from its openings. 
+    const auto cycleArea = [this](const std::vector<int>& cycle) {
+        Vec3 normal(0.0);
+        const int count = static_cast<int>(cycle.size());
+        for (int i = 0; i < count; ++i) {
+            const Vec3& current = vertices_[cycle[static_cast<std::size_t>(i)]].position;
+            const Vec3& next = vertices_[cycle[static_cast<std::size_t>((i + 1) % count)]].position;
+            normal.x += (current.y - next.y) * (current.z + next.z);
+            normal.y += (current.z - next.z) * (current.x + next.x);
+            normal.z += (current.x - next.x) * (current.y + next.y);
+        }
+        return glm::length(normal) * 0.5;
+    };
+
     std::vector<std::vector<int>> loops;
+    std::vector<std::vector<std::vector<int>>> holes;
     std::vector<int> faceIds;
     loops.reserve(groups.size());
+    holes.reserve(groups.size());
     faceIds.reserve(groups.size());
     for (const auto& entry : groups) {
         const std::vector<int>& members = entry.second;
+        std::vector<std::vector<int>> faceHoles;
         if (members.size() == 1) {
             loops.push_back(faceLoop(members.front()));
+            faceHoles = faceLoops(members.front());
+            if (!faceHoles.empty()) faceHoles.erase(faceHoles.begin());
         } else {
-            std::vector<int> loop = boundaryLoopOf(members);
-            if (loop.size() < 3) return 0;
-            loops.push_back(std::move(loop));
+            // A merged region can have openings, so every boundary cycle is
+            // collected: the largest one is the outside, the rest are holes.
+            std::vector<std::vector<int>> cycles = boundaryCyclesOf(members);
+            if (cycles.empty()) return 0;
+
+            std::size_t outer = 0;
+            double largest = -1.0;
+            for (std::size_t i = 0; i < cycles.size(); ++i) {
+                const double magnitude = std::abs(cycleArea(cycles[i]));
+                if (magnitude > largest) {
+                    largest = magnitude;
+                    outer = i;
+                }
+            }
+            if (!(largest > 0.0)) return 0;
+
+            for (std::size_t i = 0; i < cycles.size(); ++i) {
+                if (i == outer)
+                    loops.push_back(std::move(cycles[i]));
+                else
+                    faceHoles.push_back(std::move(cycles[i]));
+            }
         }
+        holes.push_back(std::move(faceHoles));
         // The merged region inherits the first member's identity.
         faceIds.push_back(faces_[members.front()].id);
     }
 
     // Rebuild into a scratch mesh so a failure cannot leave this one corrupt.
-    if (!rebuildFromLoops(loops, faceIds)) return 0;
+    if (!rebuildFromLoops(loops, faceIds, &holes)) return 0;
 
     return total - static_cast<int>(groups.size());
 }
@@ -1821,7 +1869,6 @@ int Mesh::filletEdge(int halfEdge, double radius, int segments)
     const int faceA = halfEdges_[hA].face;
     const int faceB = halfEdges_[hB].face;
     if (faceA < 0 || faceB < 0 || faceA == faceB) return -1;
-    if (faceHasHoles(faceA) || faceHasHoles(faceB)) return -1;
 
     const Vec3 normalA = faces_[faceA].normal;
     const Vec3 normalB = faces_[faceB].normal;
@@ -1874,6 +1921,20 @@ int Mesh::filletEdge(int halfEdge, double radius, int segments)
     }
 
     std::vector<std::vector<int>> loops = allLoops();
+
+    // The fillet rewrites the faces' outer boundaries, so the edge has to lie on
+    // one. An edge on an opening boundary is left for a later pass; refusing
+    // here, before any vertex is added, keeps the edit transactional. The faces'
+    // other openings are carried through the rebuild by stable face id.
+    const auto hasDirectedEdge = [](const std::vector<int>& loop, int from, int to) {
+        const int count = static_cast<int>(loop.size());
+        for (int i = 0; i < count; ++i) {
+            if (loop[i] == from && loop[(i + 1) % count] == to) return true;
+        }
+        return false;
+    };
+    if (!hasDirectedEdge(loops[faceA], a, b) || !hasDirectedEdge(loops[faceB], b, a))
+        return -1;
 
     // Check end cap faces at vertex b and vertex a.
     int endCapB = -1;

@@ -109,5 +109,7 @@ private:
     QAction* resetViewAct_ = nullptr;
     QAction* propertiesAct_ = nullptr;
     QAction* xrayAct_ = nullptr;
+    QAction* referenceLinesAct_ = nullptr;
+    QAction* cursorDotAct_ = nullptr;
     QAction* aboutAct_ = nullptr;
 };
