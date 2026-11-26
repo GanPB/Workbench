@@ -135,6 +135,10 @@ that is itself part of an opening's boundary is still refused.
 - Right-clicking a face, edge, vertex, or empty ground opens actions for the current context,
   including Properties, Delete, Move, Push/Pull where applicable, Clear Selection, Zoom Extents,
   and Reset View.
+- Right-clicking any member of the current selection keeps the whole selection, so Delete, Move,
+  Colour and the group actions apply to everything selected. The menu header reports how many
+  faces, edges or vertices are selected. Right-clicking unselected geometry replaces the selection
+  with it, as before.
 - Press Delete to remove the selected faces, edges or vertices as one undo step. Deleting a vertex
   takes the faces around it with it.
 - Select first, then press M to move the selection.
@@ -159,10 +163,12 @@ Groups are flat: the grouped faces are still part of the same mesh, so push/pull
 neighbouring faces across a group boundary. Membership is tracked by stable face id, so it survives
 undo, erasing one member, and saving/opening the document.
 
-Edit -> Groups & Components… lists every group and component with its face count, and lets you
-select its faces, rename it, or remove it. Renaming and membership changes are undoable. A
-component is currently a named selection/transform unit stored in the document; reusable copies
-and independent component definitions are not implemented yet.
+The Groups & Components panel lists every group and component with its face count, and lets you
+select its faces, rename it, or remove it. Open it from the icon rail on the right, from
+View -> Groups & Components, or from Edit -> Groups & Components; it stays open beside the
+Properties panel and each can be minimized back to its icon. Renaming and membership changes are
+undoable. A component is currently a named selection/transform unit stored in the document;
+reusable copies and independent component definitions are not implemented yet.
 
 The right-click menu offers Make Group and Make Component… when faces are selected. Making a
 component asks for its name.

@@ -1553,7 +1553,11 @@ void Viewport::mousePressEvent(QMouseEvent* event)
         return;
     }
 
-    if (event->button() == Qt::RightButton && tool_ != ToolKind::None) {
+    // Right-click abandons a drawing tool, but Select is the tool for building
+    // a selection: cancelling it here would clear the selection before the
+    // context menu can offer actions for it. The menu handles Select itself.
+    if (event->button() == Qt::RightButton && tool_ != ToolKind::None &&
+        tool_ != ToolKind::Select) {
         cancelTool();
         event->accept();
         return;
@@ -1830,10 +1834,19 @@ void Viewport::contextMenuEvent(QContextMenuEvent* event)
         menu.addSeparator();
     }
     if (hasTarget) {
-        const QString label = kind == wb::SelectionKind::Face
-                                  ? tr("Face")
-                                  : kind == wb::SelectionKind::Edge ? tr("Edge") : tr("Vertex");
-        QAction* target = menu.addAction(tr("%1 selected").arg(label));
+        const std::size_t count = kind == wb::SelectionKind::Face
+                                      ? current.faces.size()
+                                      : kind == wb::SelectionKind::Edge ? current.edges.size()
+                                                                        : current.vertices.size();
+        const QString label =
+            kind == wb::SelectionKind::Face
+                ? (count > 1 ? tr("%1 faces selected").arg(count) : tr("Face selected"))
+                : kind == wb::SelectionKind::Edge
+                      ? (count > 1 ? tr("%1 edges selected").arg(count)
+                                   : tr("Edge selected"))
+                      : (count > 1 ? tr("%1 vertices selected").arg(count)
+                                   : tr("Vertex selected"));
+        QAction* target = menu.addAction(label);
         target->setEnabled(false);
         menu.addSeparator();
     }

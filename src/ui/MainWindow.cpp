@@ -5,7 +5,6 @@
 #include <QCloseEvent>
 #include <QComboBox>
 #include <QDebug>
-#include <QDialog>
 #include <QEvent>
 #include <QFileDialog>
 #include <QFrame>
@@ -17,7 +16,6 @@
 #include <QKeySequence>
 #include <QLabel>
 #include <QLineEdit>
-#include <QListWidget>
 #include <QMenu>
 #include <QFont>
 #include <QIcon>
@@ -27,7 +25,6 @@
 #include <QPainterPath>
 #include <QPixmap>
 #include <QPolygonF>
-#include <QPushButton>
 #include <QStatusBar>
 #include <QTimer>
 #include <QToolButton>
@@ -37,10 +34,10 @@
 
 #include <algorithm>
 #include <cmath>
-#include <functional>
 
 #include "io/document_io.h"
 #include "render/Viewport.h"
+#include "ui/CollectionsPanel.h"
 #include "ui/PropertiesPanel.h"
 #include "units/units.h"
 
@@ -220,6 +217,37 @@ QIcon toolIcon(ToolKind kind)
     return QIcon(pixmap);
 }
 
+/// Icon for a side panel button: a list for properties, stacked cards for the
+/// groups and components.
+QIcon panelIcon(bool collections)
+{
+    constexpr int logical = 24;
+    QPixmap pixmap(logical * 2, logical * 2);
+    pixmap.setDevicePixelRatio(2.0);
+    pixmap.fill(Qt::transparent);
+
+    QPainter painter(&pixmap);
+    painter.setRenderHint(QPainter::Antialiasing, true);
+    const QColor ink(52, 58, 70);
+    painter.setPen(QPen(ink, 1.7, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+    painter.setBrush(Qt::NoBrush);
+
+    if (collections) {
+        // Two offset cards: a group of faces.
+        painter.drawRoundedRect(QRectF(4.0, 3.0, 12.0, 10.0), 2.0, 2.0);
+        painter.drawRoundedRect(QRectF(8.0, 11.0, 12.0, 10.0), 2.0, 2.0);
+    } else {
+        // A properties sheet with three lines of readout.
+        painter.drawRoundedRect(QRectF(5.0, 3.0, 14.0, 18.0), 2.5, 2.5);
+        painter.drawLine(QPointF(9.0, 8.0), QPointF(15.0, 8.0));
+        painter.drawLine(QPointF(9.0, 12.0), QPointF(15.0, 12.0));
+        painter.drawLine(QPointF(9.0, 16.0), QPointF(13.0, 16.0));
+    }
+
+    painter.end();
+    return QIcon(pixmap);
+}
+
 /// The card the tools sit on. It paints its own rounded surface instead of
 /// relying on a style-sheet background, so the container is visible against the
 /// viewport's light grey whatever the platform style does with translucent
@@ -263,7 +291,8 @@ MainWindow::MainWindow(QWidget* parent)
     createMenus();
     createToolBar();
     createBottomBar();
-    layoutPropertiesPanel();
+    createSidePanels();
+    layoutSidePanels();
 
     modeLabel_ = new QLabel(this);
     statusBar()->addPermanentWidget(modeLabel_);
@@ -279,7 +308,9 @@ MainWindow::MainWindow(QWidget* parent)
     });
     connect(viewport_, &Viewport::makeGroupRequested, this, &MainWindow::makeGroup);
     connect(viewport_, &Viewport::makeComponentRequested, this, &MainWindow::makeComponent);
-    connect(viewport_, &Viewport::collectionsRequested, this, &MainWindow::showGroups);
+    connect(viewport_, &Viewport::collectionsRequested, this, [this] {
+        setCollectionsVisible(true);
+    });
     savedRevision_ = viewport_->document().revision();
     updateWindowTitle();
     refreshProperties();
@@ -359,6 +390,12 @@ void MainWindow::createActions()
     propertiesAct_->setChecked(true);
     propertiesAct_->setStatusTip(tr("Show the selected object's properties."));
     connect(propertiesAct_, &QAction::toggled, this, &MainWindow::setPropertiesVisible);
+
+    collectionsAct_ = new QAction(tr("G&roups & Components"), this);
+    collectionsAct_->setCheckable(true);
+    collectionsAct_->setChecked(false);
+    collectionsAct_->setStatusTip(tr("Show the document's groups and components."));
+    connect(collectionsAct_, &QAction::toggled, this, &MainWindow::setCollectionsVisible);
 
     aboutAct_ = new QAction(tr("&About Workbench"), this);
     connect(aboutAct_, &QAction::triggered, this, &MainWindow::about);
@@ -448,8 +485,7 @@ void MainWindow::createMenus()
     });
     viewport_->addAction(ungroupAct);
 
-    auto* groupsAct = editMenu->addAction(tr("Groups & Components…"));
-    connect(groupsAct, &QAction::triggered, this, &MainWindow::showGroups);
+    editMenu->addAction(collectionsAct_);
 
     QMenu* viewMenu = menuBar()->addMenu(tr("&View"));
     viewMenu->addAction(perspectiveAct_);
@@ -459,6 +495,7 @@ void MainWindow::createMenus()
     viewMenu->addAction(resetViewAct_);
     viewMenu->addSeparator();
     viewMenu->addAction(propertiesAct_);
+    viewMenu->addAction(collectionsAct_);
 
     QMenu* settingsMenu = menuBar()->addMenu(tr("&Settings"));
     xrayAct_ = settingsMenu->addAction(tr("&X-Ray"));
@@ -682,7 +719,7 @@ bool MainWindow::eventFilter(QObject* watched, QEvent* event)
 {
     if (watched == viewport_ && event->type() == QEvent::Resize) {
         layoutToolPalette();
-        layoutPropertiesPanel();
+        layoutSidePanels();
     }
     return QMainWindow::eventFilter(watched, event);
 }
@@ -766,39 +803,162 @@ void MainWindow::createBottomBar()
     setCentralWidget(container);
 }
 
+void MainWindow::createSidePanels()
+{
+    // The right rail mirrors the tool palette: two icons that open the side
+    // panels. Minimizing a panel closes it back to its icon; the rail itself
+    // stays put.
+    sidePalette_ = new ToolPalette(viewport_);
+    sidePalette_->setStyleSheet(QStringLiteral(
+        "QToolButton {"
+        "  border: none;"
+        "  border-radius: 9px;"
+        "  background: transparent;"
+        "}"
+        "QToolButton:hover { background: rgba(58, 96, 168, 32); }"
+        "QToolButton:checked { background: rgba(58, 96, 168, 64); }"));
+
+    auto* shadow = new QGraphicsDropShadowEffect(sidePalette_);
+    shadow->setBlurRadius(22);
+    shadow->setOffset(0, 5);
+    shadow->setColor(QColor(28, 38, 58, 80));
+    sidePalette_->setGraphicsEffect(shadow);
+
+    auto* rail = new QGridLayout(sidePalette_);
+    rail->setContentsMargins(8, 12, 8, 12);
+    rail->setHorizontalSpacing(0);
+    rail->setVerticalSpacing(4);
+
+    propertiesAct_->setIcon(panelIcon(false));
+    collectionsAct_->setIcon(panelIcon(true));
+
+    const auto addButton = [this, rail](QAction* action, const QString& tooltip) {
+        auto* button = new QToolButton(sidePalette_);
+        button->setDefaultAction(action);
+        button->setToolButtonStyle(Qt::ToolButtonIconOnly);
+        button->setIconSize(QSize(22, 22));
+        button->setFixedSize(34, 34);
+        button->setFocusPolicy(Qt::NoFocus);
+        button->setCursor(Qt::PointingHandCursor);
+        button->setToolTip(tooltip);
+        rail->addWidget(button, rail->count(), 0, Qt::AlignCenter);
+    };
+    addButton(propertiesAct_, tr("Properties"));
+    addButton(collectionsAct_, tr("Groups & Components"));
+
+    collectionsPanel_ = new CollectionsPanel(viewport_);
+    auto* panelShadow = new QGraphicsDropShadowEffect(collectionsPanel_);
+    panelShadow->setBlurRadius(22);
+    panelShadow->setOffset(0, 5);
+    panelShadow->setColor(QColor(28, 38, 58, 80));
+    collectionsPanel_->setGraphicsEffect(panelShadow);
+    collectionsPanel_->setVisible(false);
+
+    connect(collectionsPanel_, &CollectionsPanel::collapseRequested, this, [this] {
+        setCollectionsVisible(false);
+    });
+    connect(collectionsPanel_, &CollectionsPanel::documentEdited, this, [this] {
+        viewport_->refreshView();
+        refreshProperties();
+        refreshStatus();
+        updateWindowTitle();
+    });
+    connect(collectionsPanel_, &CollectionsPanel::facesSelected, this,
+            [this](const std::vector<int>& faces) { viewport_->selectFaces(faces); });
+}
+
 void MainWindow::setPropertiesVisible(bool visible)
 {
     if (!propertiesPanel_) return;
     propertiesPanel_->setVisible(visible);
     if (visible) {
-        layoutPropertiesPanel();
+        layoutSidePanels();
         refreshProperties();
+    } else {
+        layoutSidePanels();
     }
 
     if (propertiesAct_ && propertiesAct_->isChecked() != visible)
         propertiesAct_->setChecked(visible);
 }
 
-void MainWindow::layoutPropertiesPanel()
+void MainWindow::setCollectionsVisible(bool visible)
 {
-    if (!propertiesPanel_ || !viewport_ || viewport_->width() <= 0 || viewport_->height() <= 0)
-        return;
+    if (!collectionsPanel_) return;
+    collectionsPanel_->setVisible(visible);
+    if (visible) refreshCollections();
+    layoutSidePanels();
+
+    if (collectionsAct_ && collectionsAct_->isChecked() != visible)
+        collectionsAct_->setChecked(visible);
+}
+
+void MainWindow::layoutSidePanels()
+{
+    if (!viewport_ || viewport_->width() <= 0 || viewport_->height() <= 0) return;
 
     constexpr int kEdge = 22;
+    constexpr int kGap = 12;
     constexpr int kWidth = 286;
-    const int width = std::min(kWidth, std::max(235, viewport_->width() - 2 * kEdge));
-    const int maxHeight = std::max(170, viewport_->height() - 2 * kEdge);
-    const int height = std::min(std::max(propertiesPanel_->sizeHint().height(), 190), maxHeight);
-    const int x = std::max(kEdge, viewport_->width() - width - kEdge);
-    const int y = std::max(kEdge, (viewport_->height() - height) / 2);
-    propertiesPanel_->setGeometry(x, y, width, height);
-    propertiesPanel_->raise();
+
+    // The rail hugs the right edge, vertically centred like the tool palette.
+    int railWidth = 0;
+    if (sidePalette_) {
+        const QSize hint = sidePalette_->sizeHint();
+        const int y = std::max(kEdge, (viewport_->height() - hint.height()) / 2);
+        sidePalette_->setGeometry(viewport_->width() - kEdge - hint.width(), y, hint.width(),
+                                  hint.height());
+        railWidth = hint.width() + kGap;
+    }
+
+    const int width = std::min(kWidth, std::max(235, viewport_->width() - 2 * kEdge - railWidth));
+    const int x = std::max(kEdge, viewport_->width() - kEdge - railWidth - width);
+    const int available = std::max(160, viewport_->height() - 2 * kEdge);
+
+    const bool showProperties = propertiesPanel_ && propertiesPanel_->isVisible();
+    const bool showCollections = collectionsPanel_ && collectionsPanel_->isVisible();
+    const int gap = showProperties && showCollections ? kGap : 0;
+
+    int propertiesHeight =
+        showProperties ? std::clamp(propertiesPanel_->sizeHint().height(), 190, available) : 0;
+    int collectionsHeight =
+        showCollections ? std::clamp(collectionsPanel_->sizeHint().height(), 220, available) : 0;
+
+    // Two open panels share the height instead of overlapping.
+    if (propertiesHeight + collectionsHeight + gap > available && propertiesHeight > 0 &&
+        collectionsHeight > 0) {
+        const double scale = static_cast<double>(available - gap) /
+                             static_cast<double>(propertiesHeight + collectionsHeight);
+        propertiesHeight = std::max(120, static_cast<int>(propertiesHeight * scale));
+        collectionsHeight = std::max(120, static_cast<int>(collectionsHeight * scale));
+    }
+
+    int y = std::max(kEdge, (viewport_->height() - (propertiesHeight + collectionsHeight + gap)) / 2);
+    if (showProperties) {
+        propertiesPanel_->setGeometry(x, y, width, propertiesHeight);
+        propertiesPanel_->raise();
+        y += propertiesHeight + gap;
+    }
+    if (showCollections) {
+        collectionsPanel_->setGeometry(x, y, width, collectionsHeight);
+        collectionsPanel_->raise();
+    }
+
+    // Keep the rail clickable: a panel never covers it.
+    if (sidePalette_) sidePalette_->raise();
 }
 
 void MainWindow::refreshProperties()
 {
     if (propertiesPanel_ && viewport_)
         propertiesPanel_->setDocument(viewport_->document(), viewport_->unit());
+    if (collectionsPanel_ && collectionsPanel_->isVisible()) collectionsPanel_->refresh();
+}
+
+void MainWindow::refreshCollections()
+{
+    if (collectionsPanel_ && viewport_)
+        collectionsPanel_->setDocument(&viewport_->document());
 }
 
 void MainWindow::makeGroup()
@@ -842,125 +1002,6 @@ void MainWindow::makeComponent()
     refreshStatus();
     updateWindowTitle();
     statusBar()->showMessage(tr("Component created."), 3000);
-}
-
-void MainWindow::showGroups()
-{
-    wb::Document& document = viewport_->document();
-
-    QDialog dialog(this);
-    dialog.setWindowTitle(tr("Groups & Components"));
-    dialog.resize(380, 280);
-
-    auto* layout = new QVBoxLayout(&dialog);
-    auto* list = new QListWidget(&dialog);
-    layout->addWidget(list, 1);
-
-    auto* buttons = new QHBoxLayout();
-    auto* selectButton = new QPushButton(tr("Select"), &dialog);
-    auto* renameButton = new QPushButton(tr("Rename…"), &dialog);
-    auto* ungroupButton = new QPushButton(tr("Remove"), &dialog);
-    buttons->addWidget(selectButton);
-    buttons->addWidget(renameButton);
-    buttons->addWidget(ungroupButton);
-    buttons->addStretch(1);
-    layout->addLayout(buttons);
-
-    const auto selectedCollection = [list, &document]() {
-        std::pair<bool, int> result{false, -1};
-        QListWidgetItem* item = list->currentItem();
-        if (!item) return result;
-        result.first = item->data(Qt::UserRole + 1).toBool();
-        result.second = item->data(Qt::UserRole).toInt();
-        return result;
-    };
-
-    const std::function<void()> refresh = [list, &document] {
-        list->clear();
-        for (const wb::Group& group : document.groups()) {
-            auto* item = new QListWidgetItem(
-                tr("Group · %1 — %n face(s)", nullptr, static_cast<int>(group.faceIds.size()))
-                    .arg(QString::fromStdString(group.name)),
-                list);
-            item->setData(Qt::UserRole, group.id);
-            item->setData(Qt::UserRole + 1, false);
-        }
-        for (const wb::Component& component : document.components()) {
-            auto* item = new QListWidgetItem(
-                tr("Component · %1 — %n face(s)", nullptr,
-                   static_cast<int>(component.faceIds.size()))
-                    .arg(QString::fromStdString(component.name)),
-                list);
-            item->setData(Qt::UserRole, component.id);
-            item->setData(Qt::UserRole + 1, true);
-        }
-        if (list->count() > 0) list->setCurrentRow(0);
-    };
-
-    connect(selectButton, &QPushButton::clicked, this, [this, &selectedCollection, &document] {
-        const auto selected = selectedCollection();
-        if (selected.second < 0) return;
-        std::vector<int> faces;
-        const auto addFaces = [&faces, &document](const std::vector<int>& ids) {
-            for (int faceId : ids) {
-                const int face = document.mesh().faceIndexById(faceId);
-                if (face >= 0) faces.push_back(face);
-            }
-        };
-        if (selected.first) {
-            for (const wb::Component& component : document.components()) {
-                if (component.id == selected.second) addFaces(component.faceIds);
-            }
-        } else {
-            for (const wb::Group& group : document.groups()) {
-                if (group.id == selected.second) addFaces(group.faceIds);
-            }
-        }
-        viewport_->selectFaces(faces);
-    });
-
-    connect(renameButton, &QPushButton::clicked, this,
-            [this, &selectedCollection, &refresh, &document] {
-        const auto selected = selectedCollection();
-        if (selected.second < 0) return;
-        QString oldName;
-        if (selected.first) {
-            for (const wb::Component& component : document.components())
-                if (component.id == selected.second) oldName = QString::fromStdString(component.name);
-        } else {
-            for (const wb::Group& group : document.groups())
-                if (group.id == selected.second) oldName = QString::fromStdString(group.name);
-        }
-        bool accepted = false;
-        const QString name = QInputDialog::getText(
-            this, selected.first ? tr("Rename Component") : tr("Rename Group"), tr("Name:"),
-            QLineEdit::Normal, oldName, &accepted);
-        if (!accepted || name.trimmed().isEmpty()) return;
-        if (selected.first)
-            document.renameComponent(selected.second, name.trimmed().toStdString());
-        else
-            document.renameGroup(selected.second, name.trimmed().toStdString());
-        refresh();
-        refreshStatus();
-        updateWindowTitle();
-    });
-
-    connect(ungroupButton, &QPushButton::clicked, this,
-            [this, &selectedCollection, &refresh, &document] {
-        const auto selected = selectedCollection();
-        if (selected.second < 0) return;
-        if (selected.first)
-            document.removeComponent(selected.second);
-        else
-            document.removeGroup(selected.second);
-        refresh();
-        viewport_->refreshView();
-        refreshStatus();
-        updateWindowTitle();
-    });
-
-    refresh();
-    dialog.exec();
 }
 
 void MainWindow::newDocument()

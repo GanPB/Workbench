@@ -2,9 +2,65 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
-Last updated: 2026-11-26 (session 54: height snapping, cursor polish, hole-aware fillets and merge)
+Last updated: 2026-11-26 (session 56: floating Groups & Components panel)
 Current milestone: **M1–M6 — done**, edge fillets and multi-loop holes implemented
-Next milestone: hole-aware fillets and coplanar merge
+Next milestone: reusable component instances and independent component definitions
+
+## Session 56 — floating Groups & Components panel
+
+The modal `showGroups` dialog is replaced by a non-modal side panel that sits in the viewport next
+to the Properties panel.
+
+- New `CollectionsPanel` (`src/ui/CollectionsPanel.{h,cpp}`) lists every group and component with
+  its face count and offers Select, Rename… and Remove. It works against the shell's live
+  `Document`, emits `documentEdited` for renames/removals and `facesSelected` with mesh face
+  indices for Select. It is styled like the Properties panel and collapses through
+  `collapseRequested`.
+- `MainWindow` gained a right-hand icon rail (`sidePalette_`) with Properties and Groups &
+  Components buttons; the panels open and close from it. `layoutSidePanels` places the rail and
+  stacks the open panels, scaling them to share the viewport height so they never overlap.
+  `View -> Properties` and `View -> Groups & Components` are the checkable equivalents, and the
+  Edit menu now uses the same Groups & Components action instead of the old dialog entry.
+- `refreshProperties` also refreshes the collections list when it is open, so the panel follows
+  document and selection changes. Renaming or removing from the panel refreshes the viewport,
+  properties, status and title.
+- Removed the old `MainWindow::showGroups` body and its now-unused Qt includes; the previous
+  revision did not compile because the declaration had already been dropped.
+
+### Verification
+
+```
+cmake --build build            -> succeeds, no compiler warnings
+ctest --output-on-failure      -> 6/6 passed (render_smoke included)
+```
+
+The panel is Qt Widgets code, so it was compiled but not clicked on a display (none here). The
+document mutations it calls (rename/remove group and component, select by face id) are already
+covered by the existing IO/tools tests.
+
+## Session 55 — right-click keeps the multi-selection
+
+Reported: with several faces selected, right-clicking one of them collapsed the selection to that
+face, so the menu lost the actions for the rest.
+
+- Cause: `Viewport::mousePressEvent` treated any right press with a tool running as "cancel the
+tool", and `cancelTool()` clears the selection. With the Select tool active that wiped the
+selection before `contextMenuEvent` ran; the menu then selected the face under the pointer.
+- Fix: the right-press cancel now skips `ToolKind::Select`, whose job is building the selection and
+  which the context menu handles itself. Drawing tools still cancel (and clear) as before.
+- The menu header now reports the size of the selection ("6 faces selected") instead of "Face
+  selected", so it is obvious the whole selection is in play.
+
+### Verification
+
+```
+cmake --build build            -> succeeds, no compiler warnings
+ctest --output-on-failure      -> 6/6 passed
+```
+
+This is Qt event handling, so it is compiled but not exercised on a display (none here). The
+selection-preserving branch itself (`contains(current.faces, faceHit)`) was already in place and is
+unchanged; the fix is that it is now reached with the selection intact.
 
 ## Session 54 — height snapping, cursor polish, hole-aware fillets and merge
 

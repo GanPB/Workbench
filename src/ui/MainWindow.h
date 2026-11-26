@@ -17,6 +17,7 @@ class QLabel;
 class QLineEdit;
 class QToolButton;
 class PropertiesPanel;
+class CollectionsPanel;
 
 enum class ToolKind;
 
@@ -39,7 +40,6 @@ private slots:
     void openDocument();
     bool saveDocument();
     bool saveDocumentAs();
-    void showGroups();
     void makeGroup();
     void makeComponent();
     void resetView();
@@ -57,12 +57,15 @@ private:
     void createActions();
     void createMenus();
     void createToolBar();
+    void createSidePanels();
     void layoutToolPalette();
-    void layoutPropertiesPanel();
+    void layoutSidePanels();
     void createBottomBar();
     void setProjection(bool orthographic);
     void activateTool(ToolKind tool);
     void setPropertiesVisible(bool visible);
+    void setCollectionsVisible(bool visible);
+    void refreshCollections();
     void updateMeasurementPreview();
 
     /// True when the model has changed since it was last saved (or created).
@@ -74,6 +77,9 @@ private:
 
     Viewport* viewport_ = nullptr;
     PropertiesPanel* propertiesPanel_ = nullptr;
+    CollectionsPanel* collectionsPanel_ = nullptr;
+    /// The icon rail on the right that reopens the side panels.
+    QFrame* sidePalette_ = nullptr;
     /// The floating tool palette, a child of the viewport so it overlays the
     /// scene instead of taking a column of its own.
     QFrame* toolPalette_ = nullptr;
@@ -108,6 +114,7 @@ private:
     QAction* zoomExtentsAct_ = nullptr;
     QAction* resetViewAct_ = nullptr;
     QAction* propertiesAct_ = nullptr;
+    QAction* collectionsAct_ = nullptr;
     QAction* xrayAct_ = nullptr;
     QAction* referenceLinesAct_ = nullptr;
     QAction* cursorDotAct_ = nullptr;
