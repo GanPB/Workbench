@@ -183,6 +183,50 @@ bool oppositeBoundaryHit(const Mesh& mesh, const Camera& camera, const InferQuer
             faceHalfEdge = next;
         }
 
+        // The far boundary may belong to a coplanar neighbour: a face that was
+        // split by earlier edges has its opposite side across a seam. Gather the
+        // coplanar faces connected to this one, so drawing across a split face
+        // works exactly as it does on the single face the pieces came from.
+        std::vector<int> regionFaces{face};
+        for (std::size_t current = 0; current < regionFaces.size(); ++current) {
+            const int regionStart = mesh.faces()[regionFaces[current]].halfEdge;
+            int halfEdge = regionStart;
+            for (std::size_t guard = 0; guard <= mesh.halfEdges().size(); ++guard) {
+                if (halfEdge < 0 || halfEdge >= static_cast<int>(mesh.halfEdges().size()))
+                    break;
+                const int twin = mesh.halfEdges()[halfEdge].twin;
+                if (twin >= 0 && twin < static_cast<int>(mesh.halfEdges().size())) {
+                    const int neighbour = mesh.halfEdges()[twin].face;
+                    if (neighbour >= 0 && neighbour != regionFaces[current] &&
+                        std::find(regionFaces.begin(), regionFaces.end(), neighbour) ==
+                            regionFaces.end() &&
+                        // Sharing an edge with a coplanar face puts the
+                        // neighbour in this face's plane, so the normal is the
+                        // only test needed.
+                        std::abs(glm::dot(mesh.faceNormal(neighbour), normal)) > 1.0 - 1e-6) {
+                        regionFaces.push_back(neighbour);
+                    }
+                }
+                const int next = mesh.halfEdges()[halfEdge].next;
+                if (next < 0 || next == regionStart) break;
+                halfEdge = next;
+            }
+        }
+
+        std::vector<int> regionEdges;
+        for (int regionFace : regionFaces) {
+            const int regionStart = mesh.faces()[regionFace].halfEdge;
+            int halfEdge = regionStart;
+            for (std::size_t guard = 0; guard <= mesh.halfEdges().size(); ++guard) {
+                if (halfEdge < 0 || halfEdge >= static_cast<int>(mesh.halfEdges().size()))
+                    break;
+                regionEdges.push_back(halfEdge);
+                const int next = mesh.halfEdges()[halfEdge].next;
+                if (next < 0 || next == regionStart) break;
+                halfEdge = next;
+            }
+        }
+
         // When the cursor is close to the point where a perpendicular from the
         // anchor's edge meets the opposite boundary, prefer that exact point.
         // A generic on-edge snap otherwise wins first and produces a line that
@@ -212,7 +256,7 @@ bool oppositeBoundaryHit(const Mesh& mesh, const Camera& camera, const InferQuer
 
             for (const double sign : {-1.0, 1.0}) {
                 const glm::dvec2 direction = perpendicular * sign;
-                for (int targetHalfEdge : faceEdges) {
+                for (int targetHalfEdge : regionEdges) {
                     if (targetHalfEdge == sourceHalfEdge) continue;
                     const HalfEdge& target = mesh.halfEdges()[targetHalfEdge];
                     if (target.next < 0) continue;
@@ -296,15 +340,19 @@ bool oppositeBoundaryHit(const Mesh& mesh, const Camera& camera, const InferQuer
             }
         }
 
-        double nearestAlong = std::numeric_limits<double>::max();
+        // The endpoint is the boundary the cursor is pointing at, not the
+        // nearest one along the ray: with a seam in between, the nearest
+        // crossing is the seam the cursor has already moved past, and stopping
+        // there is what used to cut the line short.
+        double nearestOnScreen = std::numeric_limits<double>::max();
         int hitHalfEdge = -1;
         Vec3 hitPoint{0.0};
 
-        for (int halfEdge : faceEdges) {
+        for (int halfEdge : regionEdges) {
             const HalfEdge& edge = mesh.halfEdges()[halfEdge];
-            if (edge.next < 0) break;
+            if (edge.next < 0) continue;
             const int destination = mesh.halfEdges()[edge.next].origin;
-            if (destination < 0) break;
+            if (edge.origin < 0 || destination < 0) continue;
 
             const Vec3& a3 = mesh.vertices()[edge.origin].position;
             const Vec3& b3 = mesh.vertices()[destination].position;
@@ -312,25 +360,26 @@ bool oppositeBoundaryHit(const Mesh& mesh, const Camera& camera, const InferQuer
             const glm::dvec2 edgeVector = dropAxis(b3, projectionAxis) - a;
             const glm::dvec2 offset = a - anchor2;
             const double denominator = cross2(direction, edgeVector);
-            if (std::abs(denominator) > 1e-12) {
-                const double along = cross2(offset, edgeVector) / denominator;
-                const double edgeParameter = cross2(offset, direction) / denominator;
-                if (along > 1e-7 && edgeParameter >= -1e-7 && edgeParameter <= 1.0 + 1e-7 &&
-                    along < nearestAlong) {
-                    nearestAlong = along;
-                    hitHalfEdge = halfEdge;
-                    hitPoint = a3 + (b3 - a3) * edgeParameter;
-                }
-            }
+            if (std::abs(denominator) <= 1e-12) continue;
 
+            const double along = cross2(offset, edgeVector) / denominator;
+            const double edgeParameter = cross2(offset, direction) / denominator;
+            if (along <= 1e-7 || edgeParameter < -1e-7 || edgeParameter > 1.0 + 1e-7) continue;
+
+            const Vec3 candidate = a3 + (b3 - a3) * edgeParameter;
+            glm::dvec2 candidateScreen;
+            if (!camera.project(candidate, candidateScreen)) continue;
+            const double pixels = glm::distance(candidateScreen, query.screen);
+            if (pixels > kOppositeEdgeTolerancePixels || pixels >= nearestOnScreen) continue;
+
+            nearestOnScreen = pixels;
+            hitHalfEdge = halfEdge;
+            hitPoint = candidate;
         }
 
         if (hitHalfEdge < 0) continue;
 
-        glm::dvec2 hitScreen;
-        if (!camera.project(hitPoint, hitScreen)) continue;
-        distance = glm::distance(hitScreen, query.screen);
-        if (distance > kOppositeEdgeTolerancePixels) continue;
+        distance = nearestOnScreen;
 
         result = SnapHit{};
         result.valid = true;

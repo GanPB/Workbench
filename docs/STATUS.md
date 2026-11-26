@@ -2,9 +2,42 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
-Last updated: 2026-11-26 (session 63: edits inside a component join it)
+Last updated: 2026-11-26 (session 64: lines snap across seams)
 Current milestone: **M1–M6 — done**, edge fillets and multi-loop holes implemented
 Next milestone: reusable component instances and independent component definitions
+
+## Session 64 — a line reaches the far edge across seams
+
+Reported: drawing a line from one edge to another works on an unsplit face, but once edges in
+between have split it, the line no longer snaps to the far edge and does not end up straight.
+
+Diagnosis: `oppositeBoundaryHit` (the Line tool's cross-face extension) walked only the half-edges
+of the face the anchor sits on. With a seam between the anchor edge and the edge being aimed at,
+the only boundary it could see was the seam, and the ray fallback then chose the *nearest* crossing
+along the ray — the seam — and dropped the candidate once it was more than 28 px from the cursor.
+The result was an `On Face` hit at the cursor, so the line stopped in the middle of the plate and
+`Document::addEdge` had nothing to cut there.
+
+- The boundary set is now built from the coplanar faces connected to the anchor face (flood fill
+  through shared edges, comparing face normals), so a split face behaves like the single face its
+  pieces came from, whatever number of seams lies between.
+- The ray fallback now picks the crossing whose projected point is nearest the cursor rather than
+  the nearest one along the ray. The cursor names the boundary; with no seam the two rules agree.
+
+### Verification
+
+```
+cmake --build build        -> succeeds, no compiler warnings
+ctest --output-on-failure  -> 6/6 passed (render_smoke included)
+```
+
+New `tools_test::lineSpansSeamsToTheFarEdge`: a 4 x 2 plate split by one seam, a line anchored on
+the left edge and aimed just short of the right one snaps to x = 4 at the anchor's y, and
+drawing it cuts both halves (4 faces). The same plate with two seams does the same, and an unsplit
+plate produces the identical snap kind.
+
+The test failed before the change (end at x = 3.75, only 3 faces after the cut), which is the
+reported behaviour.
 
 ## Session 63 — geometry drawn in a component joins the component
 

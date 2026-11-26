@@ -2010,6 +2010,71 @@ void editingAComponentCapturesNewFaces()
     check(document.componentFaces(component).size() == 1, "the component keeps its other face");
 }
 
+/// A line drawn edge to edge still reaches the far edge when earlier edges have
+/// split the face between them.
+void lineSpansSeamsToTheFarEdge()
+{
+    wb::Document document;
+    Camera camera = testCamera();
+    document.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(4.0, 0.0, 0.0),
+                      wb::Vec3(4.0, 2.0, 0.0), wb::Vec3(0.0, 2.0, 0.0)});
+    document.addEdge(wb::Vec3(2.0, 0.0, 0.0), wb::Vec3(2.0, 2.0, 0.0));
+    check(document.mesh().faceCount() == 2, "the plate is split by a seam");
+
+    wb::LineTool line(document);
+    line.activate();
+
+    const wb::InferQuery anchor = queryAt(camera, document, wb::Vec3(0.0, 1.0, 0.0));
+    check(!line.click(anchor), "the anchor is placed on the left edge");
+    check(line.hasAnchor(), "the line has an anchor");
+
+    // The cursor stops short of the right edge, as it does when the line is
+    // aimed at an edge rather than clicked exactly on it.
+    const wb::InferQuery aim = queryAt(camera, document, wb::Vec3(3.75, 1.0, 0.0));
+    line.hover(aim);
+    check(near(line.snap().point.x, 4.0, 1e-6),
+          "the end reaches the far edge across the seam, got " +
+              std::to_string(line.snap().point.x));
+    check(near(line.snap().point.y, 1.0, 1e-6),
+          "the end stays on the anchor's line, got " + std::to_string(line.snap().point.y));
+
+    check(line.click(aim), "the line is drawn across the plate");
+    check(document.mesh().faceCount() == 4, "both halves are cut, got " +
+                                                std::to_string(document.mesh().faceCount()));
+
+    // Several seams in a row are no different: the whole split plate is one
+    // drawing surface.
+    wb::Document chained;
+    chained.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(4.0, 0.0, 0.0),
+                     wb::Vec3(4.0, 2.0, 0.0), wb::Vec3(0.0, 2.0, 0.0)});
+    chained.addEdge(wb::Vec3(1.3, 0.0, 0.0), wb::Vec3(1.3, 2.0, 0.0));
+    chained.addEdge(wb::Vec3(2.7, 0.0, 0.0), wb::Vec3(2.7, 2.0, 0.0));
+    check(chained.mesh().faceCount() == 3, "the plate has two seams");
+
+    wb::LineTool across(chained);
+    across.activate();
+    across.click(queryAt(camera, chained, wb::Vec3(0.0, 1.0, 0.0)));
+    across.hover(queryAt(camera, chained, wb::Vec3(3.75, 1.0, 0.0)));
+    check(near(across.snap().point.x, 4.0, 1e-6),
+          "the end crosses both seams to the far edge, got " +
+              std::to_string(across.snap().point.x));
+
+    // The same gesture across a face that has no seam behaves the same way, so
+    // splitting a face changes nothing about drawing over it.
+    wb::Document whole;
+    whole.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(4.0, 0.0, 0.0),
+                   wb::Vec3(4.0, 2.0, 0.0), wb::Vec3(0.0, 2.0, 0.0)});
+    wb::LineTool straight(whole);
+    straight.activate();
+    straight.click(queryAt(camera, whole, wb::Vec3(0.0, 1.0, 0.0)));
+    straight.hover(queryAt(camera, whole, wb::Vec3(3.75, 1.0, 0.0)));
+    check(near(straight.snap().point.x, 4.0, 1e-6),
+          "an unsplit face reaches its far edge, got " +
+              std::to_string(straight.snap().point.x));
+    check(straight.snap().kind == line.snap().kind,
+          "the split face snaps the same way as the whole one");
+}
+
 void guidesSnapPoints()
 {
     wb::Document document;
@@ -2646,6 +2711,7 @@ int main()
     groupingMovesFacesBetweenGroups();
     componentEditScopesSelection();
     editingAComponentCapturesNewFaces();
+    lineSpansSeamsToTheFarEdge();
     stableIdsKeepSelectionAndGroups();
     selectionSurvivesUndo();
     coplanarOverlapAndSpanningLine();

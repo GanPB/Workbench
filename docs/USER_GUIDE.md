@@ -300,6 +300,10 @@ boundary. As the cursor reaches that boundary, Workbench extends the axis direct
 reports `On Edge`. This works for off-centre lines as well as midpoint-to-midpoint lines; the cursor
 does not need to hit the exact middle.
 
+The extension reaches across seams: if earlier edges have split the face you started on, the line
+still extends to the boundary you are pointing at, not to the nearest seam it crosses. Adjacent
+coplanar faces count as one drawing surface here, however many seams they have between them.
+
 The extension is enabled for the Line tool only. Other tools retain ordinary cursor inference so
 they do not unexpectedly magnetize interior points to a boundary.
 
