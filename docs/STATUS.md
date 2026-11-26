@@ -2,9 +2,45 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
-Last updated: 2026-11-26 (session 64: lines snap across seams)
+Last updated: 2026-11-26 (session 65: hidden geometry is not pickable)
 Current milestone: **M1–M6 — done**, edge fillets and multi-loop holes implemented
 Next milestone: reusable component instances and independent component definitions
+
+## Session 65 — a face hides the geometry behind it
+
+Reported: clicking a component (a cube) selected an edge of its far side instead of the front face,
+because the edge that projects under the cursor was picked first even though a face covered it. The
+user's point: that is what X-ray is for, and X-ray is off.
+
+- New `wb::hiddenBehindFaces(mesh, camera, point)`: shoots the ray back through the point's own
+  pixel and reports whether any face is hit closer to the eye (with a depth-relative epsilon, so a
+  shared corner or boundary edge is not reported as hidden). `wb::closestPointOnHalfEdge` gives the
+  edge candidate's depth-test point.
+- `InferQuery::seeThrough` carries the x-ray state; the viewport sets it from `xray_` in
+  `inferQueryAt`, so no tool has to know about the renderer.
+- `SelectTool::hover` and `MoveTool`'s entity picker drop a vertex or edge hit when it is hidden and
+  fall through to the face. The eraser does the same for the mesh edges it would erase. The context
+  menu's own vertex/edge picks are filtered the same way, since they bypass the selection tool.
+- X-ray keeps the old behaviour everywhere, which is exactly what it is for.
+
+Inference for drawing tools is deliberately untouched: snapping a line to geometry behind a surface
+is useful (and the cross-face extension is defined in terms of faces), so only picking changed.
+
+### Verification
+
+```
+cmake --build build        -> succeeds, no compiler warnings
+ctest --output-on-failure  -> 6/6 passed (render_smoke included)
+```
+
+New `tools_test::hiddenGeometryIsNotPicked` builds a 2 x 2 x 1 box and hovers the projection of a
+back bottom edge and of a back bottom corner. Both are confirmed hidden by the body; the raw
+`pickEdge` is confirmed to return that hidden edge (the reported misfire); the selection tool
+reports `Face` and clicking selects a face with no edges in the selection. With `seeThrough` set the
+same two cursors report `Edge` and `Vertex` again.
+
+Not verified on screen: the hover highlight follows the corrected pick, but the interactive result
+was compiled only (no display available here).
 
 ## Session 64 — a line reaches the far edge across seams
 

@@ -67,6 +67,9 @@ struct InferQuery {
     /// Line drawing also infers directions parallel or perpendicular to existing
     /// edges. Other tools leave this off so they do not become magnetic.
     bool allowDirections = false;
+    /// X-ray drawing: the user is looking through the surfaces on purpose, so
+    /// picks may take geometry a face would otherwise hide.
+    bool seeThrough = false;
 };
 
 /// Finds the most specific piece of geometry under the cursor, falling back to
@@ -87,5 +90,15 @@ int pickVertex(const Mesh& mesh, const Camera& camera, const glm::dvec2& screen,
 /// -1. The returned index is one representative half-edge for that edge.
 int pickEdge(const Mesh& mesh, const Camera& camera, const glm::dvec2& screen,
              double tolerancePixels = 10.0);
+
+/// True when a face lies between the eye and `point`, so the point is hidden
+/// from this view. Picking uses it to ignore geometry behind surfaces; x-ray
+/// drawing turns it off, because then looking through them is the point.
+bool hiddenBehindFaces(const Mesh& mesh, const Camera& camera, const Vec3& point);
+
+/// Point on the edge `halfEdge` nearest to the cursor, by picking the nearest
+/// point of its projected segment. Used to depth-test an edge candidate.
+Vec3 closestPointOnHalfEdge(const Mesh& mesh, const Camera& camera, int halfEdge,
+                            const glm::dvec2& screen);
 
 }  // namespace wb

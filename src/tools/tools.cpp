@@ -659,18 +659,27 @@ void SelectTool::hover(const InferQuery& query)
     setHovered(SelectionKind::None, -1);
     if (!query.camera || !query.mesh) return;
 
+    // A face hides the geometry behind it: without this, a cube's back edges
+    // would be picked through its front face, because the highlight is drawn
+    // over the model. X-ray drawing sees through, so it is exempt.
+    const auto hidden = [&query](const Vec3& point) {
+        return !query.seeThrough && hiddenBehindFaces(*query.mesh, *query.camera, point);
+    };
+
     // Entities outside the component being edited are not hover targets: the
     // rest of the model is still drawn, but the pointer passes through it.
     const int vertex = pickVertex(*query.mesh, *query.camera, query.screen,
                                   query.tolerancePixels);
-    if (vertex >= 0 && vertexInScope(vertex)) {
+    if (vertex >= 0 && vertexInScope(vertex) &&
+        !hidden(query.mesh->vertices()[vertex].position)) {
         setHovered(SelectionKind::Vertex, vertex);
         return;
     }
 
     const int edge = pickEdge(*query.mesh, *query.camera, query.screen,
                               query.tolerancePixels);
-    if (edge >= 0 && edgeInScope(edge)) {
+    if (edge >= 0 && edgeInScope(edge) &&
+        !hidden(closestPointOnHalfEdge(*query.mesh, *query.camera, edge, query.screen))) {
         setHovered(SelectionKind::Edge, edge);
         return;
     }
@@ -914,13 +923,25 @@ void MoveTool::hover(const InferQuery& query)
     target_ = hit.point;
 
     if (!hasBase_) {
+        // Same rule as selection: what a face hides cannot be picked.
+        const auto hidden = [&query](const Vec3& point) {
+            return !query.seeThrough && hiddenBehindFaces(*query.mesh, *query.camera, point);
+        };
+
         hoveredFace_ = pickFace(*query.mesh, *query.camera, query.screen);
         hoveredVertex_ = pickVertex(*query.mesh, *query.camera, query.screen,
                                     query.tolerancePixels);
+        if (hoveredVertex_ >= 0 &&
+            hidden(query.mesh->vertices()[hoveredVertex_].position))
+            hoveredVertex_ = -1;
         hoveredEdge_ = hoveredVertex_ < 0
                            ? pickEdge(*query.mesh, *query.camera, query.screen,
                                       query.tolerancePixels)
                            : -1;
+        if (hoveredEdge_ >= 0 &&
+            hidden(closestPointOnHalfEdge(*query.mesh, *query.camera, hoveredEdge_,
+                                          query.screen)))
+            hoveredEdge_ = -1;
         hoveredKind_ = hoveredVertex_ >= 0
                            ? SelectionKind::Vertex
                            : hoveredEdge_ >= 0 ? SelectionKind::Edge
@@ -1047,6 +1068,12 @@ void EraserTool::findTarget(const InferQuery& query)
     // to remove the line that split a face would be to erase the whole face, so
     // the two halves could never heal back into one.
     hoveredMeshEdge_ = pickEdge(*query.mesh, *query.camera, query.screen, 6.0);
+    // What a face hides cannot be erased either; x-ray shows it on purpose.
+    if (hoveredMeshEdge_ >= 0 && !query.seeThrough &&
+        hiddenBehindFaces(*query.mesh, *query.camera,
+                          closestPointOnHalfEdge(*query.mesh, *query.camera, hoveredMeshEdge_,
+                                                 query.screen)))
+        hoveredMeshEdge_ = -1;
     if (hoveredMeshEdge_ >= 0) {
         const HalfEdge& edge = query.mesh->halfEdges()[hoveredMeshEdge_];
         if (edge.next >= 0) {

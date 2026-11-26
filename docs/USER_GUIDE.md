@@ -39,8 +39,10 @@ check uses a separate offscreen OpenGL harness; it does not launch the widget ap
 | Cancel the current tool action | Esc, or choose Cancel Current Tool from the context menu |
 
 X-ray draws faces as glass, so the edges and corners on the far side of a solid show through it,
-and the grid and axes stay visible behind the model. It changes only how the model is drawn:
-selection, snapping and push/pull still work on the real faces.
+and the grid and axes stay visible behind the model. While it is off, a face hides the geometry
+behind it for the pointer as well: clicking a cube's front selects the face, never an edge or
+corner of the back that happens to project under the cursor. Turning X-ray on lets the pointer reach
+what is drawn through the surfaces, so the far edges and corners become selectable and erasable.
 
 Zoom pivots on the geometry under the cursor. With the pointer over a face, that face grows in
 place and the camera stops before reaching it, so the view does not pass through the object being
@@ -128,6 +130,8 @@ that is itself part of an opening's boundary is still refused.
 ## Selection and Move
 
 - Click a face, edge, or vertex to replace the selection.
+- Only what you can see is pickable: a face in front of an edge or a corner hides it, so clicking a
+  solid's front face cannot take an edge of its back. Turn X-ray on to pick through surfaces.
 - Shift-click adds or removes an entity.
 - Dragging a selection box selects face centres inside the box.
 - The Properties panel on the right reports dimensions and other details for the selection. It

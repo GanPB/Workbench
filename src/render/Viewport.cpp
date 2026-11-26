@@ -951,6 +951,9 @@ wb::InferQuery Viewport::inferQueryAt(const QPointF& position) const
     const double sy = viewport.y / std::max(1.0, static_cast<double>(height()));
     query.screen = {position.x() * sx, position.y() * sy};
     query.lockedAxis = axisLock_;
+    // X-ray drawing shows the wireframe through the surfaces, so picks follow
+    // what is drawn. With it off, a face hides the geometry behind it.
+    query.seeThrough = xray_;
     return query;
 }
 
@@ -1942,10 +1945,20 @@ void Viewport::contextMenuEvent(QContextMenuEvent* event)
     // user right-clicks one of its corners or boundary edges.
     wb::SelectionKind kind = wb::SelectionKind::None;
     int index = -1;
-    const int vertexHit = wb::pickVertex(document_.mesh(), camera_, query.screen,
-                                         query.tolerancePixels);
-    const int edgeHit = wb::pickEdge(document_.mesh(), camera_, query.screen,
-                                     query.tolerancePixels);
+    // The picks below bypass the selection tool, so the same "a face hides what
+    // is behind it" rule is applied here.
+    const auto hidden = [this](const wb::Vec3& point) {
+        return !xray_ && wb::hiddenBehindFaces(document_.mesh(), camera_, point);
+    };
+    int vertexHit = wb::pickVertex(document_.mesh(), camera_, query.screen,
+                                   query.tolerancePixels);
+    if (vertexHit >= 0 && hidden(document_.mesh().vertices()[vertexHit].position))
+        vertexHit = -1;
+    int edgeHit = wb::pickEdge(document_.mesh(), camera_, query.screen,
+                               query.tolerancePixels);
+    if (edgeHit >= 0 && hidden(wb::closestPointOnHalfEdge(document_.mesh(), camera_, edgeHit,
+                                                         query.screen)))
+        edgeHit = -1;
     const int faceHit = wb::pickFace(document_.mesh(), camera_, query.screen);
     if (contains(current.vertices, vertexHit)) {
         kind = wb::SelectionKind::Vertex;

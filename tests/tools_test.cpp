@@ -1549,6 +1549,68 @@ void lineSplitsTheTopOfABox()
     checkValid(document, "after splitting the top of a box");
 }
 
+/// A face hides the geometry behind it: clicking a cube's front face must not
+/// take an edge or corner of its back because that is what projects there. X-ray
+/// looks through, so it turns the rule off.
+void hiddenGeometryIsNotPicked()
+{
+    wb::Document document;
+    Camera camera = testCamera();
+    document.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(2.0, 0.0, 0.0),
+                      wb::Vec3(2.0, 2.0, 0.0), wb::Vec3(0.0, 2.0, 0.0)});
+    document.extrudeFace(0, 1.0);
+    check(document.mesh().faceCount() == 6, "the box is built");
+
+    const wb::Vec3 hiddenEdgeMid =
+        0.5 * (wb::Vec3(0.0, 2.0, 0.0) + wb::Vec3(2.0, 2.0, 0.0));
+    const wb::Vec3 hiddenCorner(0.0, 2.0, 0.0);
+    check(wb::hiddenBehindFaces(document.mesh(), camera, hiddenEdgeMid),
+          "the box body hides its back bottom edge");
+    check(wb::hiddenBehindFaces(document.mesh(), camera, hiddenCorner),
+          "the box body hides its back bottom corner");
+
+    wb::SelectTool select(document);
+    select.activate();
+
+    // The edge that projects under the cursor is behind a face, so the face wins.
+    const wb::InferQuery onEdge = queryAt(camera, document, hiddenEdgeMid);
+    const int rawEdge = wb::pickEdge(document.mesh(), camera, onEdge.screen,
+                                     onEdge.tolerancePixels);
+    check(rawEdge >= 0 &&
+              wb::hiddenBehindFaces(document.mesh(), camera,
+                                    wb::closestPointOnHalfEdge(document.mesh(), camera, rawEdge,
+                                                               onEdge.screen)),
+          "a plain edge pick finds the hidden edge under the cursor");
+    select.hover(onEdge);
+    check(select.hoveredKind() == wb::SelectionKind::Face,
+          "a hidden edge is not picked through the face");
+    check(select.hoveredFace() >= 0, "the face in front of the edge is the target");
+    check(select.click(onEdge, false), "clicking selects the face");
+    check(select.selection().size() == 1 && select.edgeSelection().empty(),
+          "the selection is the face, not the edge behind it");
+
+    // Same for a corner: vertices rank above faces, but not through one.
+    const wb::InferQuery onCorner = queryAt(camera, document, hiddenCorner);
+    select.hover(onCorner);
+    check(select.hoveredKind() == wb::SelectionKind::Face,
+          "a hidden vertex is not picked through the face either");
+
+    // X-ray shows the wireframe, so there the edge is the thing under the cursor.
+    wb::SelectTool through(document);
+    through.activate();
+    wb::InferQuery xray = onEdge;
+    xray.seeThrough = true;
+    through.hover(xray);
+    check(through.hoveredKind() == wb::SelectionKind::Edge,
+          "x-ray picks the edge the face hides");
+
+    wb::InferQuery xrayCorner = onCorner;
+    xrayCorner.seeThrough = true;
+    through.hover(xrayCorner);
+    check(through.hoveredKind() == wb::SelectionKind::Vertex,
+          "x-ray picks the corner the face hides");
+}
+
 void pushPullOnHalfADividedTop()
 {
     wb::Document document;
@@ -2701,6 +2763,7 @@ int main()
     lineShiftLocksDirection();
     lineReferenceLinesShowThePerpendicular();
     lineSplitsTheTopOfABox();
+    hiddenGeometryIsNotPicked();
     pushPullOnHalfADividedTop();
     ctrlPushBuildsANewVolume();
     ctrlLatchesAndTypedPullsRetarget();

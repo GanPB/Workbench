@@ -830,6 +830,59 @@ int pickVertex(const Mesh& mesh, const Camera& camera, const glm::dvec2& screen,
     return picked;
 }
 
+bool hiddenBehindFaces(const Mesh& mesh, const Camera& camera, const Vec3& point)
+{
+    glm::dvec2 screen;
+    if (!camera.project(point, screen)) return false;
+
+    // Shoot the ray back through the point's own pixel, so the depth comparison
+    // is exact even when perspective makes the projection slightly lossy.
+    const Ray ray = camera.rayThrough(screen);
+    const double depth = glm::dot(point - ray.origin, ray.dir);
+    if (!(depth > 0.0)) return false;
+    const double epsilon = std::max(1e-6, depth * 1e-6);
+
+    for (int face = 0; face < mesh.faceCount(); ++face) {
+        const Vec3 normal = mesh.faceNormal(face);
+        const std::vector<int> loop = mesh.faceLoop(face);
+        if (loop.size() < 3) continue;
+
+        const double denom = glm::dot(ray.dir, normal);
+        if (std::abs(denom) < 1e-12) continue;
+
+        const Vec3 origin = mesh.vertices()[loop.front()].position;
+        const double t = glm::dot(origin - ray.origin, normal) / denom;
+        if (!(t > 0.0) || t > depth - epsilon) continue;
+
+        const Vec3 hit = ray.origin + ray.dir * t;
+        if (!insidePolygon(mesh, face, normal, hit)) continue;
+        return true;
+    }
+    return false;
+}
+
+Vec3 closestPointOnHalfEdge(const Mesh& mesh, const Camera& camera, int halfEdge,
+                            const glm::dvec2& screen)
+{
+    if (halfEdge < 0 || halfEdge >= mesh.halfEdgeCount()) return Vec3(0.0);
+    const HalfEdge& edge = mesh.halfEdges()[halfEdge];
+    if (edge.origin < 0 || edge.next < 0) return Vec3(0.0);
+    const int destination = mesh.halfEdges()[edge.next].origin;
+    if (destination < 0) return Vec3(0.0);
+
+    const Vec3& a = mesh.vertices()[edge.origin].position;
+    const Vec3& b = mesh.vertices()[destination].position;
+
+    glm::dvec2 screenA;
+    glm::dvec2 screenB;
+    if (!camera.project(a, screenA) || !camera.project(b, screenB)) return 0.5 * (a + b);
+
+    const glm::dvec2 ab = screenB - screenA;
+    const double lengthSquared = glm::dot(ab, ab);
+    const double t = lengthSquared > 1e-12 ? glm::dot(screen - screenA, ab) / lengthSquared : 0.0;
+    return a + (b - a) * std::clamp(t, 0.0, 1.0);
+}
+
 int pickEdge(const Mesh& mesh, const Camera& camera, const glm::dvec2& screen,
              double tolerancePixels)
 {
