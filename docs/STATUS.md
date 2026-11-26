@@ -2,9 +2,33 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
-Last updated: 2026-11-26 (session 56: floating Groups & Components panel)
+Last updated: 2026-11-26 (session 57: build dependencies and CI)
 Current milestone: **M1–M6 — done**, edge fillets and multi-loop holes implemented
 Next milestone: reusable component instances and independent component definitions
+
+## Session 57 — documented build dependencies and added CI
+
+Checked whether a fresh Linux machine can build the project. A `git archive` export to `/tmp`
+configured, built and passed all 6 tests with no files outside the repository, so the tree is
+self-contained; the only external inputs are the toolchain, Qt 6, OpenGL and GLM.
+
+- `README.md` now gives package-manager commands for Arch, Debian/Ubuntu and Fedora, and states the
+  C++20 compiler, Qt module, GLM and runtime GL requirements explicitly. The Debian/Ubuntu package
+  names (`qt6-base-dev`, `libglm-dev`, `libgl-dev`, `libgl1-mesa-dri`, `libegl1-mesa-dev`) were
+  checked against the noble package index.
+- The test section explains that `render_smoke` needs an offscreen GL context, that Mesa's llvmpipe
+  is enough, and that `LIBGL_ALWAYS_SOFTWARE=1` helps on GPU-less machines.
+- New `.github/workflows/ci.yml` installs those dependencies on `ubuntu-latest`, configures with
+  Ninja, builds, and runs `ctest` with software GL. It has not run yet (no remote/CI here).
+
+### Verification
+
+```
+git archive HEAD -> clean tree
+cmake -S ... -B build -G Ninja -> configures
+cmake --build build            -> succeeds, no compiler warnings
+ctest --output-on-failure      -> 6/6 passed
+```
 
 ## Session 56 — floating Groups & Components panel
 

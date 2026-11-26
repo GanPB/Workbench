@@ -29,11 +29,27 @@ project unit for input and readouts is millimetres.
 Requirements:
 
 - CMake 3.21 or newer
-- Ninja or another CMake-supported build tool
-- A C++20 compiler
+- A C++20 compiler (GCC 10+ or Clang 12+)
 - Qt 6.4 or newer with Widgets, OpenGL, and OpenGLWidgets
-- OpenGL 3.3-capable graphics support
 - GLM
+- OpenGL 3.3-capable graphics support at runtime; Mesa's software renderer is fine
+- Ninja is recommended, but any CMake-supported generator works
+
+Install the dependencies with your distribution's package manager:
+
+```bash
+# Arch Linux
+sudo pacman -S --needed base-devel cmake ninja qt6-base glm mesa
+
+# Debian / Ubuntu
+sudo apt update
+sudo apt install build-essential cmake ninja-build qt6-base-dev libglm-dev \
+    libgl-dev libgl1-mesa-dri libegl1-mesa-dev
+
+# Fedora
+sudo dnf install gcc-c++ cmake ninja-build qt6-qtbase-devel glm-devel \
+    mesa-libGL-devel mesa-dri-drivers
+```
 
 Configure, build, and launch from the repository root:
 
@@ -55,8 +71,9 @@ ctest --output-on-failure
 ```
 
 The suite covers camera mathematics, the geometry kernel, tools and inference, document IO, unit
-formatting, and an offscreen render smoke test. The render check needs a working offscreen GL
-context; on systems where Qt's offscreen platform cannot create one, that check reports an
+formatting, and an offscreen render smoke test. The render check needs a working offscreen OpenGL
+context; Mesa's llvmpipe is sufficient and `LIBGL_ALWAYS_SOFTWARE=1` helps on machines without a
+GPU. On systems where Qt's offscreen platform cannot create a GL context, that check reports an
 environment failure while the non-GL checks remain runnable.
 
 ## Documentation
