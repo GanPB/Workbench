@@ -2,9 +2,28 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
-Last updated: 2026-11-26 (session 57: build dependencies and CI)
+Last updated: 2026-11-26 (session 58: README rewrite)
 Current milestone: **M1–M6 — done**, edge fillets and multi-loop holes implemented
 Next milestone: reusable component instances and independent component definitions
+
+## Session 58 — concise README
+
+Rewrote `README.md` for the repository landing page: a one-line description, the draw/split/extrude/
+assemble loop, four feature bullets, requirements, and the install/build/test commands.
+
+- Every command now sits in its own `bash` fence so GitHub shows a copy button, and the blocks
+  contain only the command — the per-distro comments moved out to labels above the blocks, and the
+  Debian two-liner became one `&&` line.
+- The test command is now `ctest --test-dir build --output-on-failure`, so it no longer needs a
+  preceding `cd build`; verified from the repository root.
+- Dropped the Architecture section and the closing scope paragraph; the Project Guide and User
+  Guide links are unchanged.
+
+### Verification
+
+```
+ctest --test-dir build --output-on-failure -> 6/6 passed
+```
 
 ## Session 57 — documented build dependencies and added CI
 
