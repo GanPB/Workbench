@@ -139,6 +139,42 @@ private:
     std::vector<Vec3> preview_;
 };
 
+/// Three-point arc: click the start, click the end, then move the bulge and
+/// click. Curves are polylines in this modeler, so the arc is sampled into
+/// straight segments and drawn as one undoable chain.
+class ArcTool {
+public:
+    explicit ArcTool(Document& document) : document_(document) {}
+
+    void activate();
+    void cancel() { activate(); }
+
+    bool hasStart() const { return hasStart_; }
+    bool hasEnd() const { return hasEnd_; }
+    const Vec3& start() const { return start_; }
+    const Vec3& end() const { return end_; }
+
+    void hover(const InferQuery& query);
+    bool click(const InferQuery& query);
+
+    const SnapHit& snap() const { return snap_; }
+    const std::vector<Vec3>& previewLines() const { return preview_; }
+    std::string prompt(Unit unit) const;
+
+private:
+    void updatePreview();
+    bool commit(const Vec3& bulge);
+
+    Document& document_;
+    SnapHit snap_;
+    Vec3 start_{0.0};
+    Vec3 end_{0.0};
+    Vec3 cursor_{0.0};
+    bool hasStart_ = false;
+    bool hasEnd_ = false;
+    std::vector<Vec3> preview_;
+};
+
 enum class SelectionKind { None, Face, Edge, Vertex };
 
 /// Selection: click a face, edge, or vertex; drag a box to select faces;
@@ -286,6 +322,42 @@ private:
     std::vector<Vec3> preview_;
 };
 
+/// Fillet: click an edge, then move the mouse or type a radius to round the edge.
+class FilletTool {
+public:
+    explicit FilletTool(Document& document) : document_(document) {}
+
+    void activate();
+    void cancel() { activate(); }
+
+    bool hasEdge() const { return activeEdge_ >= 0; }
+    int hoveredEdge() const { return hoveredEdge_; }
+    int activeEdge() const { return activeEdge_; }
+    double radius() const { return radius_; }
+
+    void hover(const InferQuery& query);
+    bool click(const InferQuery& query);
+    bool applyRadius(double radius);
+    bool previewRadius(double radius);
+
+    const std::vector<Vec3>& previewLines() const { return preview_; }
+    std::string prompt(Unit unit) const;
+
+private:
+    void selectEdge(const InferQuery& query);
+    void measure(const InferQuery& query);
+    void updatePreview();
+
+    Document& document_;
+    int hoveredEdge_ = -1;
+    int activeEdge_ = -1;
+    Vec3 edgeStart_{0.0};
+    Vec3 edgeEnd_{0.0};
+    Vec3 TA_{0.0};
+    double radius_ = 0.0;
+    std::vector<Vec3> preview_;
+};
+
 /// Rotate: pivot point, then an angle around the vertical axis (typed in
 /// degrees), applied to the selected faces, edges, or vertices.
 class RotateTool {
@@ -360,6 +432,7 @@ public:
 
     bool hasPivot() const { return hasPivot_; }
     bool hasReference() const { return hasReference_; }
+    const std::vector<int>& movingVertices() const { return movingVertexIndices_; }
     const Vec3& pivot() const { return pivot_; }
     /// X multiplier; the mouse path scales uniformly, typed input can set all
     /// three axes.
@@ -377,6 +450,12 @@ public:
     /// Scales by separate X, Y and Z multipliers.
     bool applyFactors(const Vec3& factors);
     bool previewFactors(const Vec3& factors);
+
+    /// Handle drag: fix the pivot at the opposite side of the bounding box and
+    /// preview/commit a one-axis factor. The viewport draws the handles.
+    bool beginHandle(const Vec3& pivot);
+    bool previewHandleFactor(int axis, double factor);
+    bool commitHandle();
 
     const std::vector<Vec3>& previewLines() const { return preview_; }
     std::string prompt(Unit unit) const;

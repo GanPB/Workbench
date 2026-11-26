@@ -54,7 +54,18 @@ public:
     std::uint64_t revision() const { return revision_; }
 
     /// Adds a closed planar polygon as one face. Returns false when degenerate.
+    /// A polygon drawn entirely inside an existing coplanar face splits that
+    /// face into a ring around the new face instead of stacking two faces.
     bool addFace(const std::vector<Vec3>& polygon);
+
+    /// Adds a chain of edges as one undo step. Used by the arc tool, where a
+    /// curve is a polyline of straight segments.
+    bool addPolyline(const std::vector<Vec3>& points);
+
+    /// Flat per-face colour, as one undo step. The colour is stored on the
+    /// face's stable id.
+    bool setFaceColors(const std::vector<int>& faces, const Vec3& color);
+    bool clearFaceColors(const std::vector<int>& faces);
 
     /// Push/pull: extrudes `face` along its normal. Returns the new face index,
     /// or -1 when nothing changed. When the face is stitched to neighbours they
@@ -66,6 +77,10 @@ public:
     /// Offset: replaces `face` with an inner face and a ring of quads between
     /// the old and new boundary, as one undo step.
     int offsetFace(int face, double distance);
+
+    /// Rounds the edge at `halfEdge` by replacing it with a strip of `segments`
+    /// quad faces approximating a circular arc of `radius`, as one undo step.
+    int filletEdge(int halfEdge, double radius, int segments = 4);
 
     /// Move: translates the given faces by `delta` as one undo step. False when
     /// the kernel refuses it (a neighbour would be left non-planar).
@@ -113,6 +128,9 @@ public:
     /// Text: a screen-facing label anchored at a model point.
     bool addText(const Vec3& position, const std::string& text);
     bool eraseText(int index);
+    /// Rewrites a label's text or moves its anchor, as one undo step.
+    bool setText(int index, const std::string& text);
+    bool moveText(int index, const Vec3& position);
     const std::vector<TextLabel>& texts() const { return texts_; }
 
     /// Groups. `createGroup` takes face indices and records one undo step;
@@ -203,6 +221,7 @@ private:
 
     /// Cuts `face` with an edge between two points already on its boundary.
     bool cutFace(int face, const Vec3& a, const Vec3& b);
+    bool addEdgeInternal(const Vec3& a, const Vec3& b);
 
     /// Turns the loose edges into faces wherever they now form a closed loop.
     /// SketchUp's behaviour: three lines make a triangle, four make a square.

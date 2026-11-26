@@ -12,6 +12,7 @@ namespace wb {
 struct RenderMesh {
     std::vector<float> trianglePositions;  // 3 floats per vertex
     std::vector<float> triangleNormals;    // 3 floats per vertex, constant per face
+    std::vector<float> triangleColors;     // 4 floats per vertex: rgb + has-colour flag
     std::vector<int> triangleFaces;        // face index per triangle, for highlighting
     std::vector<float> linePositions;      // 3 floats per vertex, two vertices per edge
 

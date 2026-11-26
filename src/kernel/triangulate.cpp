@@ -113,6 +113,8 @@ RenderMesh triangulate(const Mesh& mesh)
         if (loop.size() < 3) continue;
 
         const Vec3 normal = mesh.faceNormal(face);
+        const bool hasColor = mesh.hasFaceColor(face);
+        const Vec3 color = hasColor ? mesh.faceColor(face) : Vec3(1.0);
 
         // Orthonormal basis in the face plane with u x v == normal, so a
         // counter-clockwise 2D polygon maps back to the outward winding.
@@ -138,6 +140,10 @@ RenderMesh triangulate(const Mesh& mesh)
                 out.triangleNormals.push_back(static_cast<float>(normal.x));
                 out.triangleNormals.push_back(static_cast<float>(normal.y));
                 out.triangleNormals.push_back(static_cast<float>(normal.z));
+                out.triangleColors.push_back(static_cast<float>(color.x));
+                out.triangleColors.push_back(static_cast<float>(color.y));
+                out.triangleColors.push_back(static_cast<float>(color.z));
+                out.triangleColors.push_back(hasColor ? 1.0f : 0.0f);
             }
         }
     }

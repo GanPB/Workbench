@@ -2,9 +2,62 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
-Last updated: 2026-11-25 (session 41: prevent zooming through close geometry)
-Current milestone: **M1–M6 — done**, every toolbar tool works, plus push/pull-to-here
-Next milestone: arcs/fillets and hole support; scale handles
+Last updated: 2026-11-25 (session 43: edge fillet operation and fillet tool)
+Current milestone: **M1–M6 — done**, edge fillets implemented
+Next milestone: true multi-loop holes
+
+## Session 43 — edge fillet operation and fillet tool
+
+Added edge filleting: rounding sharp edges between two faces with a faceted circular arc strip.
+
+The kernel's `Mesh::filletEdge(halfEdge, radius, segments)` computes the dihedral angle between the two
+faces meeting at the edge, verifies convexity and clearance against neighbouring edges, and replaces the
+original edge with a strip of `segments` planar quads (default 4). Both adjacent faces shrink to meet the
+tangent lines along the fillet, and any planar end-cap faces meeting the edge at its endpoints (e.g. the
+top and bottom caps of a box or prism) have their corners rounded by replacing the corner vertex with
+the arc profile. Non-manifold edges, border edges without twins, coplanar faces, concave corners, and
+over-large radii are refused without touching the mesh. Rebuild preserves face IDs and face colours.
+
+The document layer wraps this in `Document::filletEdge` with full undo/redo and entity reconciliation.
+
+The new `FilletTool` is available via toolbar icon or the **I** shortcut. Hover highlights the candidate
+manifold edge, the first click selects the edge, moving the cursor or typing a radius previews the wireframe
+fillet cage (tangent boundaries, arc profiles, and longitudinal ribs), and the second click or Enter commits
+the fillet. Typed numbers in the measurements box support standard units (e.g. `20mm`).
+
+Tests in `tests/kernel_test.cpp` verify that filleting a 1m cube edge produces 10 faces, preserves the
+Euler characteristic (V-E+F=2), calculates the expected reduced volume (~0.9914 m³), and refuses over-large
+radii and border edges. `tests/tools_test.cpp` verifies edge picking, wireframe preview, revision advancement,
+mesh validation, and undo/redo round-tripping. Build and all 5 headless unit test suites pass cleanly.
+
+## Session 42 — inner loops, spanning cuts, arcs, colours, label editing
+
+Drawing a closed shape entirely inside an existing coplanar face now splits that face into a ring
+around the new shape instead of stacking a second face on the same plane. The kernel's
+`splitFaceByInnerLoop` projects both loops into the face plane, validates strict containment, finds
+a pair of non-crossing bridges, and rebuilds the plane as two simple ring faces plus the inner face.
+A touching inner polygon is refused rather than producing a non-manifold result.
+
+The line tool now cuts every coplanar face a segment passes through, not just the first face that
+contains both endpoints. Each face is cut independently and the loop restarts after every success
+because cuts renumber faces.
+
+Arcs are now a toolbar tool (**A**): click the start, click the end, then move the bulge and click.
+The arc is sampled as a 24-segment-per-circle polyline and added as one undoable chain through
+`Document::addPolyline`, so it can cut faces just like a line.
+
+Faces can carry a flat colour, chosen from the right-click menu. Colour is stored on the face's
+stable id, survives topology rebuilds and undo, and round-trips through the file format (now version
+2, with `facecolor` lines). The solid shader reads a per-vertex colour attribute and falls back to
+the default grey when a face has none. Text labels can be edited or deleted from the right-click
+menu, and double-click editing is available through the same hit test.
+
+The scale tool now draws six axis handles on the selection's bounding box; dragging a handle scales
+along that axis with the opposite side fixed. The existing click-pivot/reference flow still works.
+
+Tests cover the inner-loop split, refusal of touching loops, spanning cuts across two coplanar
+faces, per-face colour undo and IO round-trip, arc sampling, label editing/moving, and face colour
+persistence. Build and all six tests pass.
 
 ## Session 41 — prevent zooming through close geometry
 

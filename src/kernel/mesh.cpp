@@ -13,6 +13,74 @@ double cross2(const glm::dvec2& a, const glm::dvec2& b)
     return a.x * b.y - a.y * b.x;
 }
 
+double polygonArea2(const std::vector<glm::dvec2>& polygon)
+{
+    double total = 0.0;
+    for (std::size_t i = 0; i < polygon.size(); ++i) {
+        const glm::dvec2& a = polygon[i];
+        const glm::dvec2& b = polygon[(i + 1) % polygon.size()];
+        total += a.x * b.y - b.x * a.y;
+    }
+    return 0.5 * total;
+}
+
+bool pointOnSegment2(const glm::dvec2& a, const glm::dvec2& b, const glm::dvec2& point,
+                     double tolerance)
+{
+    if (std::abs(cross2(b - a, point - a)) > tolerance) return false;
+    return point.x >= std::min(a.x, b.x) - tolerance &&
+           point.x <= std::max(a.x, b.x) + tolerance &&
+           point.y >= std::min(a.y, b.y) - tolerance &&
+           point.y <= std::max(a.y, b.y) + tolerance;
+}
+
+/// True when the closed segments share any point. Used to check that a bridge
+/// or a ring boundary does not fold through another edge.
+bool segmentsTouch2(const glm::dvec2& a, const glm::dvec2& b, const glm::dvec2& c,
+                    const glm::dvec2& d)
+{
+    const double o1 = cross2(b - a, c - a);
+    const double o2 = cross2(b - a, d - a);
+    const double o3 = cross2(d - c, a - c);
+    const double o4 = cross2(d - c, b - c);
+    if (((o1 > 1e-12 && o2 < -1e-12) || (o1 < -1e-12 && o2 > 1e-12)) &&
+        ((o3 > 1e-12 && o4 < -1e-12) || (o3 < -1e-12 && o4 > 1e-12)))
+        return true;
+    return pointOnSegment2(a, b, c, 1e-12) || pointOnSegment2(a, b, d, 1e-12) ||
+           pointOnSegment2(c, d, a, 1e-12) || pointOnSegment2(c, d, b, 1e-12);
+}
+
+bool pointInPolygon2(const std::vector<glm::dvec2>& polygon, const glm::dvec2& point)
+{
+    bool inside = false;
+    const std::size_t count = polygon.size();
+    for (std::size_t i = 0, j = count - 1; i < count; j = i++) {
+        const glm::dvec2& a = polygon[i];
+        const glm::dvec2& b = polygon[j];
+        if ((a.y > point.y) != (b.y > point.y)) {
+            const double x = a.x + (point.y - a.y) / (b.y - a.y) * (b.x - a.x);
+            if (point.x < x) inside = !inside;
+        }
+    }
+    return inside;
+}
+
+/// A polygon whose non-adjacent edges do not touch.
+bool simplePolygon2(const std::vector<glm::dvec2>& polygon)
+{
+    const std::size_t count = polygon.size();
+    if (count < 3) return false;
+    for (std::size_t i = 0; i < count; ++i) {
+        for (std::size_t j = i + 1; j < count; ++j) {
+            if (j == i + 1 || (i == 0 && j == count - 1)) continue;
+            if (segmentsTouch2(polygon[i], polygon[(i + 1) % count], polygon[j],
+                               polygon[(j + 1) % count]))
+                return false;
+        }
+    }
+    return true;
+}
+
 /// Newell's method: stable for non-convex and slightly non-planar loops, and it
 /// gives the right-hand-rule normal for a counter-clockwise loop.
 Vec3 loopNormal(const std::vector<Vertex>& vertices, const std::vector<int>& loop)
@@ -252,6 +320,31 @@ Vec3 Mesh::faceNormal(int face) const
 {
     if (face < 0 || face >= faceCount()) return Vec3(0.0, 0.0, 1.0);
     return faces_[face].normal;
+}
+
+void Mesh::setFaceColor(int face, const Vec3& color)
+{
+    if (face < 0 || face >= faceCount()) return;
+    faceColors_[faces_[face].id] = color;
+}
+
+void Mesh::clearFaceColor(int face)
+{
+    if (face < 0 || face >= faceCount()) return;
+    faceColors_.erase(faces_[face].id);
+}
+
+bool Mesh::hasFaceColor(int face) const
+{
+    if (face < 0 || face >= faceCount()) return false;
+    return faceColors_.find(faces_[face].id) != faceColors_.end();
+}
+
+Vec3 Mesh::faceColor(int face) const
+{
+    if (face < 0 || face >= faceCount()) return Vec3(0.0);
+    const auto it = faceColors_.find(faces_[face].id);
+    return it == faceColors_.end() ? Vec3(0.0) : it->second;
 }
 
 void Mesh::bounds(Vec3& min, Vec3& max) const
@@ -568,6 +661,171 @@ bool Mesh::splitFace(int face, int vertexA, int vertexB)
     return rebuildFromLoops(loops, faceIds);
 }
 
+int Mesh::splitFaceByInnerLoop(int face, const std::vector<Vec3>& innerLoop)
+{
+    if (face < 0 || face >= faceCount()) return -1;
+
+    const std::vector<int> outer = faceLoop(face);
+    if (outer.size() < 3 || innerLoop.size() < 3) return -1;
+
+    // Work in the face's own plane, the same 2D reduction the split and offset
+    // paths use.
+    const Vec3 normal = faces_[face].normal;
+    const Vec3 origin = vertices_[outer.front()].position;
+    const Vec3 helper = std::abs(normal.x) < 0.9 ? Vec3(1.0, 0.0, 0.0) : Vec3(0.0, 1.0, 0.0);
+    const Vec3 u = glm::normalize(glm::cross(helper, normal));
+    const Vec3 v = glm::cross(normal, u);
+    const auto project = [&](const Vec3& point) {
+        const Vec3 relative = point - origin;
+        return glm::dvec2(glm::dot(relative, u), glm::dot(relative, v));
+    };
+
+    std::vector<glm::dvec2> outer2;
+    outer2.reserve(outer.size());
+    for (int vertex : outer) outer2.push_back(project(vertices_[vertex].position));
+
+    // Drop duplicate corners (a welded loop can arrive with them) before
+    // matching the two boundaries.
+    std::vector<Vec3> cleaned;
+    cleaned.reserve(innerLoop.size());
+    for (const Vec3& point : innerLoop) {
+        if (cleaned.empty() || glm::distance(cleaned.back(), point) > kWeldTolerance)
+            cleaned.push_back(point);
+    }
+    while (cleaned.size() > 1 &&
+           glm::distance(cleaned.front(), cleaned.back()) <= kWeldTolerance)
+        cleaned.pop_back();
+    if (cleaned.size() < 3) return -1;
+
+    std::vector<glm::dvec2> inner2;
+    inner2.reserve(cleaned.size());
+    for (const Vec3& point : cleaned) {
+        if (std::abs(glm::dot(point - origin, normal)) > 1e-7) return -1;
+        inner2.push_back(project(point));
+    }
+    if (polygonArea2(inner2) < 0.0) {
+        std::reverse(cleaned.begin(), cleaned.end());
+        std::reverse(inner2.begin(), inner2.end());
+    }
+
+    // The inner boundary has to be strictly inside: touching the outer boundary
+    // would need a split at the touch point, not a ring.
+    for (std::size_t i = 0; i < inner2.size(); ++i) {
+        if (!pointInPolygon2(outer2, inner2[i])) return -1;
+        for (std::size_t j = 0; j < outer2.size(); ++j) {
+            if (pointOnSegment2(outer2[j], outer2[(j + 1) % outer2.size()], inner2[i], 1e-9))
+                return -1;
+        }
+    }
+    for (std::size_t i = 0; i < inner2.size(); ++i) {
+        for (std::size_t j = 0; j < outer2.size(); ++j) {
+            if (segmentsTouch2(inner2[i], inner2[(i + 1) % inner2.size()], outer2[j],
+                               outer2[(j + 1) % outer2.size()]))
+                return -1;
+        }
+    }
+
+    const int outerCount = static_cast<int>(outer2.size());
+    const int innerCount = static_cast<int>(inner2.size());
+
+    // A ring needs a bridge from the outer boundary to the inner one. Two
+    // bridges split it into two simple faces, which the kernel can store without
+    // holes. Try every pair of adjacent edges and take the first that produces
+    // two valid simple polygons.
+    const auto bridgeHitsLoop = [](const glm::dvec2& a, const glm::dvec2& b,
+                                   const std::vector<glm::dvec2>& loop, int endpoint) {
+        const int count = static_cast<int>(loop.size());
+        for (int k = 0; k < count; ++k) {
+            const int next = (k + 1) % count;
+            if (!segmentsTouch2(a, b, loop[k], loop[next])) continue;
+            if (k == endpoint || next == endpoint) continue;
+            return true;
+        }
+        return false;
+    };
+
+    int bridgeOuterA = -1;
+    int bridgeOuterB = -1;
+    int bridgeInnerA = -1;
+    int bridgeInnerB = -1;
+
+    for (int oa = 0; oa < outerCount && bridgeOuterA < 0; ++oa) {
+        const int ob = (oa + 1) % outerCount;
+        for (int ia = 0; ia < innerCount; ++ia) {
+            const int ib = (ia + 1) % innerCount;
+
+            // Bridges oa-ia and ob-ib.
+            if (segmentsTouch2(outer2[oa], inner2[ia], outer2[ob], inner2[ib])) continue;
+            if (bridgeHitsLoop(outer2[oa], inner2[ia], outer2, oa)) continue;
+            if (bridgeHitsLoop(outer2[oa], inner2[ia], inner2, ia)) continue;
+            if (bridgeHitsLoop(outer2[ob], inner2[ib], outer2, ob)) continue;
+            if (bridgeHitsLoop(outer2[ob], inner2[ib], inner2, ib)) continue;
+
+            const std::vector<glm::dvec2> quad = {outer2[oa], outer2[ob], inner2[ib],
+                                                   inner2[ia]};
+            if (polygonArea2(quad) <= kGeometryEpsilon || !simplePolygon2(quad)) continue;
+
+            std::vector<glm::dvec2> remainder;
+            for (int k = ob;; k = (k + 1) % outerCount) {
+                remainder.push_back(outer2[k]);
+                if (k == oa) break;
+            }
+            remainder.push_back(inner2[ia]);
+            for (int k = (ia - 1 + innerCount) % innerCount;; k = (k - 1 + innerCount) % innerCount) {
+                remainder.push_back(inner2[k]);
+                if (k == ib) break;
+            }
+            if (polygonArea2(remainder) <= kGeometryEpsilon || !simplePolygon2(remainder))
+                continue;
+
+            bridgeOuterA = oa;
+            bridgeOuterB = ob;
+            bridgeInnerA = ia;
+            bridgeInnerB = ib;
+            break;
+        }
+    }
+    if (bridgeOuterA < 0) return -1;
+
+    std::vector<int> inner;
+    inner.reserve(cleaned.size());
+    for (const Vec3& point : cleaned) {
+        const int vertex = addVertexWelded(point);
+        if (std::find(outer.begin(), outer.end(), vertex) != outer.end()) return -1;
+        inner.push_back(vertex);
+    }
+
+    std::vector<int> quad = {outer[bridgeOuterA], outer[bridgeOuterB], inner[bridgeInnerB],
+                             inner[bridgeInnerA]};
+
+    std::vector<int> remainder;
+    for (int k = bridgeOuterB;; k = (k + 1) % outerCount) {
+        remainder.push_back(outer[k]);
+        if (k == bridgeOuterA) break;
+    }
+    remainder.push_back(inner[bridgeInnerA]);
+    for (int k = (bridgeInnerA - 1 + innerCount) % innerCount;;
+         k = (k - 1 + innerCount) % innerCount) {
+        remainder.push_back(inner[k]);
+        if (k == bridgeInnerB) break;
+    }
+
+    std::vector<std::vector<int>> loops = allLoops();
+    std::vector<int> faceIds;
+    faceIds.reserve(faces_.size() + 2);
+    for (const Face& existing : faces_) faceIds.push_back(existing.id);
+
+    const int oldFaceCount = faceCount();
+    loops[face] = std::move(quad);  // the outer face keeps its identity
+    loops.push_back(std::move(remainder));
+    loops.push_back(std::move(inner));
+    faceIds.push_back(nextFaceId_++);
+    faceIds.push_back(nextFaceId_++);
+
+    if (!rebuildFromLoops(loops, faceIds)) return -1;
+    return oldFaceCount + 1;  // the inner polygon is the last face
+}
+
 bool Mesh::removeFace(int face)
 {
     if (face < 0 || face >= faceCount()) return false;
@@ -875,6 +1133,198 @@ int Mesh::offsetFace(int face, double distance)
 
     if (!rebuildFromLoops(loops, faceIds)) return -1;
     return face;
+}
+
+int Mesh::filletEdge(int halfEdge, double radius, int segments)
+{
+    if (halfEdge < 0 || halfEdge >= halfEdgeCount()) return -1;
+    if (radius <= kGeometryEpsilon || segments < 1) return -1;
+
+    const int hA = halfEdge;
+    const int hB = halfEdges_[hA].twin;
+    if (hB < 0) return -1;  // Border edge cannot be filleted
+
+    const int faceA = halfEdges_[hA].face;
+    const int faceB = halfEdges_[hB].face;
+    if (faceA < 0 || faceB < 0 || faceA == faceB) return -1;
+
+    const Vec3 normalA = faces_[faceA].normal;
+    const Vec3 normalB = faces_[faceB].normal;
+    const double normalDot = glm::dot(normalA, normalB);
+    if (normalDot > 1.0 - 1e-7 || normalDot < -1.0 + 1e-7) return -1;  // Coplanar or back-to-back
+
+    const int a = halfEdges_[hA].origin;
+    const int b = halfEdges_[hB].origin;
+    const Vec3 posA = vertices_[a].position;
+    const Vec3 posB = vertices_[b].position;
+    const Vec3 edgeVec = posB - posA;
+    const double edgeLength = glm::length(edgeVec);
+    if (edgeLength <= kGeometryEpsilon) return -1;
+    const Vec3 E = edgeVec / edgeLength;
+
+    // Check convexity: in Face A, the edge runs a -> b along +E.
+    // The inward vector on Face A is TA = normalA x E.
+    const Vec3 TA = glm::normalize(glm::cross(normalA, E));
+
+    const Vec3 crossN = glm::cross(normalA, normalB);
+    if (glm::dot(crossN, E) <= 1e-7) return -1;  // Not strictly convex
+
+    const double cosPhi = std::clamp(normalDot, -1.0, 1.0);
+    const double phi = std::acos(cosPhi);
+    const double alpha = M_PI - phi;
+    const double tanHalfAlpha = std::tan(alpha * 0.5);
+    if (tanHalfAlpha <= 1e-9) return -1;
+
+    const double d = radius / tanHalfAlpha;
+    if (d <= kGeometryEpsilon) return -1;
+
+    // In Face A: ... prevA -> a -> b -> nextB ...
+    const int prevA = halfEdges_[halfEdges_[hA].prev].origin;
+    const int hNextA = halfEdges_[hA].next;
+    const int nextB = halfEdges_[halfEdges_[hNextA].next].origin;
+
+    // In Face B: ... prevB -> b -> a -> nextA ...
+    const int prevB = halfEdges_[halfEdges_[hB].prev].origin;
+    const int hNextB = halfEdges_[hB].next;
+    const int nextA = halfEdges_[halfEdges_[hNextB].next].origin;
+
+    const double lenPrevA = glm::length(posA - vertices_[prevA].position);
+    const double lenNextB = glm::length(vertices_[nextB].position - posB);
+    const double lenPrevB = glm::length(posB - vertices_[prevB].position);
+    const double lenNextA = glm::length(vertices_[nextA].position - posA);
+
+    if (d >= lenPrevA - 1e-7 || d >= lenNextB - 1e-7 ||
+        d >= lenPrevB - 1e-7 || d >= lenNextA - 1e-7) {
+        return -1;  // Radius too large for adjacent edges
+    }
+
+    std::vector<std::vector<int>> loops = allLoops();
+
+    // Check end cap faces at vertex b and vertex a.
+    int endCapB = -1;
+    bool endCapBForward = false;
+    for (int f = 0; f < faceCount(); ++f) {
+        if (f == faceA || f == faceB) continue;
+        const std::vector<int>& loop = loops[f];
+        auto it = std::find(loop.begin(), loop.end(), b);
+        if (it != loop.end()) {
+            const int idx = static_cast<int>(it - loop.begin());
+            const int count = static_cast<int>(loop.size());
+            const int p = loop[(idx - 1 + count) % count];
+            const int s = loop[(idx + 1) % count];
+            if (p == nextB && s == prevB) {
+                if (endCapB >= 0) return -1;
+                endCapB = f;
+                endCapBForward = true;
+            } else if (p == prevB && s == nextB) {
+                if (endCapB >= 0) return -1;
+                endCapB = f;
+                endCapBForward = false;
+            } else {
+                return -1;  // Unsupported corner topology at b
+            }
+        }
+    }
+
+    int endCapA = -1;
+    bool endCapAForward = false;
+    for (int f = 0; f < faceCount(); ++f) {
+        if (f == faceA || f == faceB) continue;
+        const std::vector<int>& loop = loops[f];
+        auto it = std::find(loop.begin(), loop.end(), a);
+        if (it != loop.end()) {
+            const int idx = static_cast<int>(it - loop.begin());
+            const int count = static_cast<int>(loop.size());
+            const int p = loop[(idx - 1 + count) % count];
+            const int s = loop[(idx + 1) % count];
+            if (p == prevA && s == nextA) {
+                if (endCapA >= 0) return -1;
+                endCapA = f;
+                endCapAForward = true;
+            } else if (p == nextA && s == prevA) {
+                if (endCapA >= 0) return -1;
+                endCapA = f;
+                endCapAForward = false;
+            } else {
+                return -1;  // Unsupported corner topology at a
+            }
+        }
+    }
+
+    // Compute arc points at a and b.
+    const Vec3 PA0 = posA + d * TA;
+    const Vec3 C0 = PA0 - radius * normalA;
+    const Vec3 N_perp = glm::normalize(normalB - normalA * normalDot);
+
+    std::vector<int> v0(segments + 1);
+    std::vector<int> v1(segments + 1);
+
+    for (int k = 0; k <= segments; ++k) {
+        const double t = static_cast<double>(k) / segments;
+        const double theta = t * phi;
+        const Vec3 n_t = normalA * std::cos(theta) + N_perp * std::sin(theta);
+        const Vec3 ptA = C0 + radius * n_t;
+        const Vec3 ptB = ptA + edgeVec;
+        v0[k] = addVertexWelded(ptA);
+        v1[k] = addVertexWelded(ptB);
+    }
+
+    // Helper to replace a directed edge in a loop
+    auto replaceDirectedEdge = [](std::vector<int>& loop, int from, int to, int newFrom, int newTo) {
+        const int count = static_cast<int>(loop.size());
+        for (int i = 0; i < count; ++i) {
+            if (loop[i] == from && loop[(i + 1) % count] == to) {
+                loop[i] = newFrom;
+                loop[(i + 1) % count] = newTo;
+                return true;
+            }
+        }
+        return false;
+    };
+
+    // Helper to replace a single vertex with a sequence
+    auto replaceVertexWithSequence = [](std::vector<int>& loop, int vertex, const std::vector<int>& seq) {
+        auto it = std::find(loop.begin(), loop.end(), vertex);
+        if (it == loop.end()) return false;
+        const auto idx = it - loop.begin();
+        loop.erase(it);
+        loop.insert(loop.begin() + idx, seq.begin(), seq.end());
+        return true;
+    };
+
+    if (!replaceDirectedEdge(loops[faceA], a, b, v0[0], v1[0])) return -1;
+    if (!replaceDirectedEdge(loops[faceB], b, a, v1[segments], v0[segments])) return -1;
+
+    if (endCapB >= 0) {
+        std::vector<int> seq = v1;
+        if (!endCapBForward) std::reverse(seq.begin(), seq.end());
+        if (!replaceVertexWithSequence(loops[endCapB], b, seq)) return -1;
+    }
+
+    if (endCapA >= 0) {
+        std::vector<int> seq = v0;
+        if (!endCapAForward) std::reverse(seq.begin(), seq.end());
+        if (!replaceVertexWithSequence(loops[endCapA], a, seq)) return -1;
+    }
+
+    std::vector<int> faceIds;
+    faceIds.reserve(faces_.size() + static_cast<std::size_t>(segments));
+    for (const Face& existing : faces_) faceIds.push_back(existing.id);
+
+    const int firstFilletFace = faceCount();
+    for (int k = 0; k < segments; ++k) {
+        loops.push_back({v0[k], v0[k + 1], v1[k + 1], v1[k]});
+        faceIds.push_back(nextFaceId_++);
+    }
+
+    if (!rebuildFromLoops(loops, faceIds)) return -1;
+
+    if (hasFaceColor(faceA)) {
+        const Vec3 color = faceColor(faceA);
+        for (int f = firstFilletFace; f < faceCount(); ++f) setFaceColor(f, color);
+    }
+
+    return firstFilletFace;
 }
 
 int Mesh::extrudeFace(int face, double distance, bool asNew)
@@ -1288,6 +1738,7 @@ void Mesh::clear()
     faces_.clear();
     edgeSlots_.clear();
     spatialHash_.clear();
+    faceColors_.clear();
     nextVertexId_ = 0;
     nextEdgeId_ = 0;
     nextFaceId_ = 0;

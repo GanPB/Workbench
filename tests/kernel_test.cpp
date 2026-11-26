@@ -660,6 +660,95 @@ void testMovingFacesFreely()
     check(!box.moveFaces({top}, wb::Vec3(0.0, 0.0, 0.0)), "a zero move is refused");
 }
 
+void testSplittingAFaceWithAnInnerLoop()
+{
+    wb::Mesh mesh;
+    check(mesh.addFaceWelded({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(2.0, 0.0, 0.0),
+                              wb::Vec3(2.0, 2.0, 0.0), wb::Vec3(0.0, 2.0, 0.0)}) >= 0,
+          "the outer square is built");
+
+    const std::vector<wb::Vec3> inner = {wb::Vec3(0.5, 0.5, 0.0), wb::Vec3(1.5, 0.5, 0.0),
+                                         wb::Vec3(1.5, 1.5, 0.0), wb::Vec3(0.5, 1.5, 0.0)};
+    const int innerFace = mesh.splitFaceByInnerLoop(0, inner);
+    check(innerFace == 2, "the inner polygon is the last face, got " +
+                              std::to_string(innerFace));
+    check(mesh.faceCount() == 3, "the ring is two faces plus the inner one, got " +
+                                     topology(mesh));
+    check(near(areaOf(wb::triangulate(mesh)), 4.0, 1e-9),
+          "the three faces still cover the square once");
+    checkValid(mesh, "after splitting a face around an inner loop");
+
+    // A polygon touching the boundary is not strictly inside and must not split.
+    wb::Mesh touching;
+    check(touching.addFaceWelded({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(2.0, 0.0, 0.0),
+                                  wb::Vec3(2.0, 2.0, 0.0), wb::Vec3(0.0, 2.0, 0.0)}) >= 0,
+          "the touching-case square is built");
+    const int touched = touching.splitFaceByInnerLoop(
+        0, {wb::Vec3(0.0, 0.5, 0.0), wb::Vec3(0.5, 0.5, 0.0), wb::Vec3(0.5, 1.0, 0.0),
+            wb::Vec3(0.0, 1.0, 0.0)});
+    check(touched == -1, "a touching polygon is refused");
+    check(touching.faceCount() == 1, "a refused split changes nothing");
+
+    // Face colours are keyed by stable id, so they survive topology rebuilds.
+    mesh.setFaceColor(innerFace, wb::Vec3(0.2, 0.7, 0.3));
+    check(mesh.hasFaceColor(innerFace), "the inner face remembers its colour");
+    check(mesh.faceColor(innerFace) == wb::Vec3(0.2, 0.7, 0.3), "the colour round-trips");
+    mesh.clearFaceColor(innerFace);
+    check(!mesh.hasFaceColor(innerFace), "the colour can be cleared");
+}
+
+void testFilletingEdges()
+{
+    // A 1m cube filleted on one vertical edge.
+    wb::Mesh box = wb::makeBox(1.0);
+    checkValid(box, "before fillet");
+
+    // Find the edge between vertex at (1,0,0) and (1,0,1).
+    int edgeToFillet = -1;
+    for (int h = 0; h < box.halfEdgeCount(); ++h) {
+        const wb::HalfEdge& edge = box.halfEdges()[h];
+        if (edge.twin < 0) continue;
+        const wb::Vec3& p0 = box.vertices()[edge.origin].position;
+        const wb::Vec3& p1 = box.vertices()[box.halfEdges()[edge.twin].origin].position;
+        if ((near(p0.x, 1.0) && near(p0.y, 0.0) && near(p0.z, 0.0) &&
+             near(p1.x, 1.0) && near(p1.y, 0.0) && near(p1.z, 1.0)) ||
+            (near(p1.x, 1.0) && near(p1.y, 0.0) && near(p1.z, 0.0) &&
+             near(p0.x, 1.0) && near(p0.y, 0.0) && near(p0.z, 1.0))) {
+            edgeToFillet = h;
+            break;
+        }
+    }
+    check(edgeToFillet >= 0, "found vertical edge on box corner");
+
+    // Refuse an over-large radius.
+    check(box.filletEdge(edgeToFillet, 1.5, 4) == -1, "over-large radius is refused");
+    checkValid(box, "after refused fillet");
+    check(box.faceCount() == 6, "refused fillet leaves face count unchanged");
+
+    // Fillet with radius 0.2 and 4 segments.
+    const int filletFace = box.filletEdge(edgeToFillet, 0.2, 4);
+    check(filletFace >= 0, "fillet succeeded");
+    checkValid(box, "after fillet");
+
+    // 6 original faces + 4 fillet quads = 10 faces.
+    check(box.faceCount() == 10, "filleted box has 10 faces");
+    const int V = box.vertexCount();
+    const int E = box.edgeCount();
+    const int F = box.faceCount();
+    check(V - E + F == 2, "Euler characteristic is preserved (V-E+F=2)");
+
+    // Analytical volume for 1m cube with one corner filleted at R=0.2:
+    // V = 1.0 - (1 - pi/4) * R^2 = 1.0 - 0.2146 * 0.04 = 0.991416
+    const double vol = volumeOf(wb::triangulate(box));
+    check(vol < 1.0 && vol > 0.985, "filleted volume is slightly below 1.0 m3");
+
+    // Border edge cannot be filleted.
+    wb::Mesh sheet;
+    sheet.addFaceWelded({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(1.0, 0.0, 0.0),
+                         wb::Vec3(1.0, 1.0, 0.0), wb::Vec3(0.0, 1.0, 0.0)});
+    check(sheet.filletEdge(0, 0.1, 4) == -1, "border edge without twin is refused");
+}
+
 }  // namespace
 
 int main()
@@ -679,6 +768,8 @@ int main()
     testSplitSidePushDoesNotOverlapBottom();
     testPushOnDetachedFigureKeepsItsFloor();
     testMovingFacesFreely();
+    testSplittingAFaceWithAnInnerLoop();
+    testFilletingEdges();
 
     if (g_failures == 0) {
         std::printf("kernel_test: PASS\n");

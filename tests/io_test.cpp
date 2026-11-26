@@ -31,6 +31,7 @@ wb::Document makeDocument()
     document.addEdge(wb::Vec3(9.0, 0.0, 0.0), wb::Vec3(11.0, 0.0, 0.0));
     document.addGuide(wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(0.0, 0.0, 2.0));
     document.addText(wb::Vec3(1.0, 1.5, 0.0), "Front door");
+    document.setFaceColors({0}, wb::Vec3(0.2, 0.7, 0.3));
     document.createGroup({0}, "Walls 2");
     document.clearHistory();
     return document;
@@ -64,6 +65,14 @@ void roundTrip()
         }
         check(all, "the corners are at their original positions");
         check(near(loaded.mesh().faceNormal(0).z, 1.0, 1e-9), "the face still points up");
+    }
+
+    check(loaded.mesh().hasFaceColor(0), "the face colour comes back");
+    if (loaded.mesh().hasFaceColor(0)) {
+        check(near(loaded.mesh().faceColor(0).x, 0.2) &&
+                  near(loaded.mesh().faceColor(0).y, 0.7) &&
+                  near(loaded.mesh().faceColor(0).z, 0.3),
+              "the face colour round-trips");
     }
 
     check(loaded.looseEdges().size() == 1, "the loose edge comes back");

@@ -14,13 +14,16 @@ const char* kSolidVertexShader = R"(#version 330 core
 layout(location = 0) in vec3 aPos;
 layout(location = 1) in vec3 aNormal;
 layout(location = 2) in float aHighlight;
+layout(location = 3) in vec4 aColor;
 uniform mat4 uViewProj;
 out vec3 vNormal;
 out float vHighlight;
+out vec4 vColor;
 void main()
 {
     vNormal = aNormal;
     vHighlight = aHighlight;
+    vColor = aColor;
     gl_Position = uViewProj * vec4(aPos, 1.0);
 }
 )";
@@ -30,6 +33,7 @@ void main()
 const char* kSolidFragmentShader = R"(#version 330 core
 in vec3 vNormal;
 in float vHighlight;
+in vec4 vColor;
 out vec4 FragColor;
 
 uniform vec3 uBaseColor;
@@ -45,8 +49,10 @@ void main()
     float fill = max(dot(normal, normalize(vec3(-0.55, 0.65, 0.25))), 0.0);
     float shade = 0.60 + 0.30 * key + 0.10 * fill;
 
-    // Selection/hover cue: a blue tint that still reads as a shaded surface.
-    vec3 color = mix(uBaseColor * shade, vec3(0.42, 0.60, 0.92) * (0.65 + 0.35 * shade), clamp(vHighlight, 0.0, 1.0));
+    // A flat face colour replaces the default grey; the highlight tint still
+    // wins so selection stays legible on any colour.
+    vec3 base = vColor.a > 0.5 ? vColor.rgb : uBaseColor;
+    vec3 color = mix(base * shade, vec3(0.42, 0.60, 0.92) * (0.65 + 0.35 * shade), clamp(vHighlight, 0.0, 1.0));
     FragColor = vec4(color, uAlpha);
 }
 )";
@@ -126,13 +132,16 @@ bool MeshRenderer::initialize(QOpenGLFunctions_3_3_Core* gl)
     gl->glBindVertexArray(solidVao_);
     gl->glBindBuffer(GL_ARRAY_BUFFER, solidVbo_);
     gl->glEnableVertexAttribArray(0);
-    gl->glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 7 * sizeof(float), nullptr);
+    gl->glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 11 * sizeof(float), nullptr);
     gl->glEnableVertexAttribArray(1);
-    gl->glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, 7 * sizeof(float),
+    gl->glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, 11 * sizeof(float),
                               reinterpret_cast<const void*>(3 * sizeof(float)));
     gl->glEnableVertexAttribArray(2);
-    gl->glVertexAttribPointer(2, 1, GL_FLOAT, GL_FALSE, 7 * sizeof(float),
+    gl->glVertexAttribPointer(2, 1, GL_FLOAT, GL_FALSE, 11 * sizeof(float),
                               reinterpret_cast<const void*>(6 * sizeof(float)));
+    gl->glEnableVertexAttribArray(3);
+    gl->glVertexAttribPointer(3, 4, GL_FLOAT, GL_FALSE, 11 * sizeof(float),
+                              reinterpret_cast<const void*>(7 * sizeof(float)));
     gl->glBindVertexArray(0);
 
     gl->glGenVertexArrays(1, &edgeVao_);
@@ -174,7 +183,7 @@ void MeshRenderer::setMesh(QOpenGLFunctions_3_3_Core* gl, const wb::RenderMesh& 
 {
     // Interleave position, normal and highlight for the solid pass.
     std::vector<float> interleaved;
-    interleaved.reserve(mesh.trianglePositions.size() * 7 / 3);
+    interleaved.reserve(mesh.trianglePositions.size() * 11 / 3);
     const int vertices = static_cast<int>(mesh.trianglePositions.size() / 3);
     for (int i = 0; i < vertices; ++i) {
         const int triangle = i / 3;
@@ -190,6 +199,18 @@ void MeshRenderer::setMesh(QOpenGLFunctions_3_3_Core* gl, const wb::RenderMesh& 
         interleaved.push_back(mesh.triangleNormals[i * 3 + 1]);
         interleaved.push_back(mesh.triangleNormals[i * 3 + 2]);
         interleaved.push_back(highlighted ? 1.0f : 0.0f);
+        const bool hasColor = (i * 4 + 3) < static_cast<int>(mesh.triangleColors.size());
+        if (hasColor) {
+            interleaved.push_back(mesh.triangleColors[i * 4 + 0]);
+            interleaved.push_back(mesh.triangleColors[i * 4 + 1]);
+            interleaved.push_back(mesh.triangleColors[i * 4 + 2]);
+            interleaved.push_back(mesh.triangleColors[i * 4 + 3]);
+        } else {
+            interleaved.push_back(1.0f);
+            interleaved.push_back(1.0f);
+            interleaved.push_back(1.0f);
+            interleaved.push_back(0.0f);
+        }
     }
 
     solidVertexCount_ = vertices;

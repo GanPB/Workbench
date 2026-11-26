@@ -61,6 +61,7 @@ const ToolEntry kTools[] = {
     {"Line", "", true, ToolKind::Line},
     {"Rectangle", "", true, ToolKind::Rectangle},
     {"Circle", "", true, ToolKind::Circle},
+    {"Arc", "", true, ToolKind::Arc},
     {"Polygon", "", true, ToolKind::Polygon},
     {"Push/Pull", "", true, ToolKind::PushPull},
     {"Move", "", true, ToolKind::Move},
@@ -68,6 +69,7 @@ const ToolEntry kTools[] = {
     {"Scale", "", true, ToolKind::Scale},
     {"Tape Measure", "", true, ToolKind::TapeMeasure},
     {"Offset", "", true, ToolKind::Offset},
+    {"Fillet", "", true, ToolKind::Fillet},
     {"Text", "", true, ToolKind::Text},
 };
 
@@ -121,6 +123,16 @@ QIcon toolIcon(ToolKind kind)
         case ToolKind::Circle:
             painter.drawEllipse(QPointF(12, 12), 8, 8);
             break;
+        case ToolKind::Arc: {
+            QPainterPath arc;
+            arc.moveTo(4, 19);
+            arc.cubicTo(4, 6, 20, 6, 20, 19);
+            painter.drawPath(arc);
+            painter.setBrush(ink);
+            painter.drawEllipse(QPointF(4, 19), 1.6, 1.6);
+            painter.drawEllipse(QPointF(20, 19), 1.6, 1.6);
+            break;
+        }
         case ToolKind::Polygon: {
             QPolygonF polygon;
             for (int i = 0; i < 6; ++i) {
@@ -182,6 +194,15 @@ QIcon toolIcon(ToolKind kind)
             painter.drawRect(3, 3, 18, 18);
             painter.drawRect(7, 7, 10, 10);
             break;
+        case ToolKind::Fillet: {
+            QPainterPath path;
+            path.moveTo(4, 20);
+            path.lineTo(12, 20);
+            path.arcTo(QRectF(4, 4, 16, 16), 270, 90);
+            path.lineTo(20, 4);
+            painter.drawPath(path);
+            break;
+        }
         case ToolKind::Text: {
             QFont font = painter.font();
             font.setBold(true);
@@ -481,6 +502,7 @@ void MainWindow::createToolBar()
                                    : entry.kind == ToolKind::Rectangle ? "R"
                                    : entry.kind == ToolKind::Eraser   ? "E"
                                    : entry.kind == ToolKind::Circle   ? "C"
+                                   : entry.kind == ToolKind::Arc      ? "A"
                                    : entry.kind == ToolKind::Polygon  ? "G"
                                    : entry.kind == ToolKind::PushPull ? "P"
                                    : entry.kind == ToolKind::Move     ? "M"
@@ -488,6 +510,7 @@ void MainWindow::createToolBar()
                                    : entry.kind == ToolKind::Scale    ? "S"
                                    : entry.kind == ToolKind::TapeMeasure ? "T"
                                    : entry.kind == ToolKind::Offset      ? "F"
+                                   : entry.kind == ToolKind::Fillet      ? "I"
                                    : entry.kind == ToolKind::Text        ? "X"
                                                                          : "";
             action->setToolTip(*shortcut ? tr("%1 (%2)")
@@ -514,6 +537,8 @@ void MainWindow::createToolBar()
                 action->setShortcut(QKeySequence(Qt::Key_E));
             } else if (kind == ToolKind::Circle) {
                 action->setShortcut(QKeySequence(Qt::Key_C));
+            } else if (kind == ToolKind::Arc) {
+                action->setShortcut(QKeySequence(Qt::Key_A));
             } else if (kind == ToolKind::Polygon) {
                 action->setShortcut(QKeySequence(Qt::Key_G));
             } else if (kind == ToolKind::PushPull) {
@@ -529,6 +554,8 @@ void MainWindow::createToolBar()
                 action->setShortcut(QKeySequence(Qt::Key_T));
             } else if (kind == ToolKind::Offset) {
                 action->setShortcut(QKeySequence(Qt::Key_F));
+            } else if (kind == ToolKind::Fillet) {
+                action->setShortcut(QKeySequence(Qt::Key_I));
             } else if (kind == ToolKind::Text) {
                 action->setShortcut(QKeySequence(Qt::Key_X));
             }

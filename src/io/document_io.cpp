@@ -12,7 +12,7 @@
 namespace wb {
 namespace {
 
-constexpr int kFormatVersion = 1;
+constexpr int kFormatVersion = 2;
 
 std::string cleanText(const std::string& text)
 {
@@ -90,6 +90,13 @@ bool saveDocument(const Document& document, std::ostream& out, std::string* erro
         out << "\n";
     }
 
+    for (int face = 0; face < mesh.faceCount(); ++face) {
+        if (!mesh.hasFaceColor(face)) continue;
+        const Vec3& color = mesh.faceColor(face);
+        out << "facecolor " << face << ' ' << color.x << ' ' << color.y << ' ' << color.z
+            << "\n";
+    }
+
     for (const Segment& edge : document.looseEdges())
         out << "edge " << edge.a.x << ' ' << edge.a.y << ' ' << edge.a.z << ' ' << edge.b.x << ' '
             << edge.b.y << ' ' << edge.b.z << "\n";
@@ -153,7 +160,7 @@ bool loadDocument(Document& document, std::istream& in, std::string* error)
         std::string magic;
         if (!(line >> magic >> version) || magic != "workbench")
             return fail("Not a Workbench file.");
-        if (version != kFormatVersion)
+        if (version < 1 || version > kFormatVersion)
             return fail("Unsupported file version " + std::to_string(version) + ".");
     }
 
@@ -167,6 +174,7 @@ bool loadDocument(Document& document, std::istream& in, std::string* error)
         std::string name;
     };
     std::vector<PendingCollection> pendingCollections;
+    std::vector<std::pair<int, Vec3>> pendingFaceColors;
 
     std::string line;
     int lineNumber = 1;
@@ -203,6 +211,13 @@ bool loadDocument(Document& document, std::istream& in, std::string* error)
             text = trimLeft(text);
             if (text.empty()) return bad("a text label is empty.");
             if (!loaded.addText(position, text)) return bad("a text label is empty.");
+        } else if (kind == "facecolor") {
+            int ordinal = 0;
+            Vec3 color;
+            if (!(stream >> ordinal) || !parsePoint(stream, &color) || !atEnd(stream))
+                return bad("malformed face colour.");
+            if (ordinal < 0) return bad("a face colour refers to a missing face.");
+            pendingFaceColors.emplace_back(ordinal, color);
         } else if (kind == "group" || kind == "component") {
             std::string ordinals;
             if (!(stream >> ordinals))
@@ -239,6 +254,12 @@ bool loadDocument(Document& document, std::istream& in, std::string* error)
         } else {
             return bad("unknown entry \"" + kind + "\".");
         }
+    }
+
+    for (const auto& entry : pendingFaceColors) {
+        if (entry.first >= loaded.mesh().faceCount())
+            return fail("A face colour refers to a face that does not exist.");
+        loaded.setFaceColors({entry.first}, entry.second);
     }
 
     // Groups and components are attached after all faces exist, mapping file

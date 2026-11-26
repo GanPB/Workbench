@@ -28,8 +28,10 @@ enum class ToolKind {
     Rectangle,
     Circle,
     Polygon,
+    Arc,
     PushPull,
     Offset,
+    Fillet,
     TapeMeasure,
     Text
 };
@@ -175,6 +177,17 @@ private:
     bool zoomAnchorAt(const QPointF& position, glm::dvec3& anchor) const;
     /// Runs (or repeats) the selection box from the press point to `to`.
     void applyBoxSelect(const QPointF& to);
+    /// Index of the text label whose screen box contains `position`, or -1.
+    int textLabelAt(const QPointF& position) const;
+
+    struct ScaleHandle {
+        wb::Vec3 position{0.0};
+        wb::Vec3 pivot{0.0};
+        int axis = 0;
+    };
+    /// Six box-face handles for the current scale selection, one per axis end.
+    std::vector<ScaleHandle> buildScaleHandles() const;
+    int scaleHandleAt(const QPointF& position) const;
     /// Abandons every tool's in-progress action without touching the document.
     void resetToolActions();
     void emitToolStatus();
@@ -196,9 +209,11 @@ private:
     wb::RectangleTool rectangleTool_;
     wb::CircleTool circleTool_;
     wb::CircleTool polygonTool_;
+    wb::ArcTool arcTool_;
     wb::EraserTool eraserTool_;
     wb::PushPullTool pushPullTool_;
     wb::OffsetTool offsetTool_;
+    wb::FilletTool filletTool_;
     wb::Unit unit_ = wb::Unit::Millimeter;
     ToolKind tool_ = ToolKind::None;
     wb::SnapHit hoverSnap_;
@@ -223,4 +238,9 @@ private:
     bool boxAdditive_ = false;
     QPointF boxStart_;
     QPointF boxCurrent_;
+
+    bool draggingScaleHandle_ = false;
+    int scaleHandleAxis_ = 0;
+    wb::Vec3 scaleHandlePivot_{0.0};
+    wb::Vec3 scaleHandlePosition_{0.0};
 };

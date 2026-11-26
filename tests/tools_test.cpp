@@ -1662,6 +1662,129 @@ void selectionSurvivesUndo()
           "undo restores the selection with the geometry");
 }
 
+/// A shape drawn inside a coplanar face splits it instead of stacking a second
+/// face, and a line may cut several coplanar faces in one go.
+void coplanarOverlapAndSpanningLine()
+{
+    wb::Document document;
+    check(document.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(2.0, 0.0, 0.0),
+                            wb::Vec3(2.0, 2.0, 0.0), wb::Vec3(0.0, 2.0, 0.0)}),
+          "the outer square is drawn");
+    check(document.addFace({wb::Vec3(0.5, 0.5, 0.0), wb::Vec3(1.5, 0.5, 0.0),
+                            wb::Vec3(1.5, 1.5, 0.0), wb::Vec3(0.5, 1.5, 0.0)}),
+          "the inner square is drawn");
+    check(document.mesh().faceCount() == 3, "the inner square splits the outer face");
+    check(near(area(document), 4.0, 1e-9), "the plane is still covered once");
+    checkValid(document, "after splitting around an inner shape");
+
+    check(document.undo(), "the split is one undo step");
+    check(document.mesh().faceCount() == 1, "undo restores the single outer face");
+    check(document.redo(), "the split redoes");
+    check(document.mesh().faceCount() == 3, "redo restores the ring");
+
+    wb::Document spanned;
+    check(spanned.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(1.0, 0.0, 0.0),
+                           wb::Vec3(1.0, 1.0, 0.0), wb::Vec3(0.0, 1.0, 0.0)}),
+          "the left square is drawn");
+    check(spanned.addFace({wb::Vec3(1.0, 0.0, 0.0), wb::Vec3(2.0, 0.0, 0.0),
+                           wb::Vec3(2.0, 1.0, 0.0), wb::Vec3(1.0, 1.0, 0.0)}),
+          "the right square is drawn");
+    check(spanned.mesh().faceCount() == 2, "two coplanar faces are separate");
+
+    check(spanned.addEdge(wb::Vec3(0.5, 0.0, 0.0), wb::Vec3(1.5, 1.0, 0.0)),
+          "a line spanning both faces cuts them");
+    check(spanned.mesh().faceCount() == 4, "both faces are split, got " +
+                                               std::to_string(spanned.mesh().faceCount()));
+    check(near(area(spanned), 2.0, 1e-9), "the cut faces keep the same total area");
+    checkValid(spanned, "after cutting two coplanar faces");
+
+    const wb::Vec3 green(0.2, 0.7, 0.3);
+    check(spanned.setFaceColors({0}, green), "a face colour is applied");
+    check(spanned.mesh().hasFaceColor(0) && spanned.mesh().faceColor(0) == green,
+          "the face colour round-trips");
+    check(spanned.undo(), "the colour change is undoable");
+    check(!spanned.mesh().hasFaceColor(0), "undo clears the colour");
+}
+
+/// The arc tool samples a three-point arc into a polyline, and labels can be
+/// edited and moved as single undo steps.
+void arcAndEditableLabels()
+{
+    wb::Document document;
+    Camera camera = testCamera();
+    wb::ArcTool arc(document);
+    arc.activate();
+
+    check(!arc.click(queryAt(camera, document, wb::Vec3(-1.0, 0.0, 0.0))),
+          "the first arc click only sets the start");
+    check(arc.hasStart() && !arc.hasEnd(), "the start is remembered");
+    check(!arc.click(queryAt(camera, document, wb::Vec3(1.0, 0.0, 0.0))),
+          "the second arc click only sets the end");
+    check(arc.hasEnd(), "the end is remembered");
+    check(arc.click(queryAt(camera, document, wb::Vec3(0.0, 1.0, 0.0))),
+          "the third click commits the arc");
+    check(!document.looseEdges().empty(), "the arc leaves a sampled chain");
+    check(document.mesh().faceCount() == 0, "an open arc does not close a face");
+
+    bool onCircle = true;
+    for (const wb::Segment& edge : document.looseEdges()) {
+        const double radius = glm::length(glm::dvec2(edge.a.x, edge.a.y));
+        if (std::abs(radius - 1.0) > 1e-6) onCircle = false;
+    }
+    check(onCircle, "every sampled arc point is on the circle through the three clicks");
+
+    check(document.addText(wb::Vec3(0.0, 0.0, 0.0), "before"), "a label is placed");
+    check(document.setText(0, "after"), "the label text can be edited");
+    check(document.texts()[0].text == "after", "the edited text is stored");
+    check(document.moveText(0, wb::Vec3(1.0, 2.0, 0.0)), "the label can be moved");
+    check(near(document.texts()[0].position.x, 1.0), "the label anchor moved");
+    check(document.undo(), "the move is undone");
+    check(near(document.texts()[0].position.x, 0.0), "undo restores the anchor");
+    check(document.undo(), "the text edit is undone");
+    check(document.texts()[0].text == "before", "undo restores the text");
+}
+
+void filletToolRoundsAnEdge()
+{
+    Camera camera = testCamera();
+    camera.orbit(-0.4, 0.4);
+
+    wb::Document document;
+    document.addFace({{0.0, 0.0, 0.0}, {1.0, 0.0, 0.0}, {1.0, 1.0, 0.0}, {0.0, 1.0, 0.0}});
+    document.extrudeFace(0, 1.0);
+    check(document.mesh().faceCount() == 6, "1m box created with 6 faces");
+
+    wb::FilletTool tool(document);
+    tool.activate();
+    check(!tool.hasEdge(), "fillet tool starts idle");
+
+    const wb::Vec3 edgeMid(1.0, 0.0, 0.5);
+    wb::InferQuery query = queryAt(camera, document, edgeMid, 8.0);
+    tool.hover(query);
+    check(tool.hoveredEdge() >= 0, "the vertical corner edge is hovered");
+    check(tool.previewLines().size() == 2, "the hovered edge preview is shown");
+
+    check(!tool.click(query), "first click selects edge without modifying the model");
+    check(tool.hasEdge(), "edge is selected for filleting");
+
+    check(tool.previewRadius(0.2), "previewing a 0.2m radius succeeds");
+    check(tool.previewLines().size() > 4, "fillet preview lines are generated");
+
+    const std::uint64_t revBefore = document.revision();
+    check(tool.applyRadius(0.2), "applying 0.2m fillet succeeds");
+    check(document.revision() > revBefore, "document revision advanced after fillet");
+    check(document.mesh().faceCount() == 10, "filleted box has 10 faces");
+    checkValid(document, "filleted mesh validates");
+
+    check(document.undo(), "fillet can be undone");
+    check(document.mesh().faceCount() == 6, "undo restores 6-face box");
+    checkValid(document, "undone mesh validates");
+
+    check(document.redo(), "fillet can be redone");
+    check(document.mesh().faceCount() == 10, "redo restores 10-face filleted box");
+    checkValid(document, "redone mesh validates");
+}
+
 }  // namespace
 
 int main()
@@ -1700,6 +1823,9 @@ int main()
     groupingMovesFacesBetweenGroups();
     stableIdsKeepSelectionAndGroups();
     selectionSurvivesUndo();
+    coplanarOverlapAndSpanningLine();
+    arcAndEditableLabels();
+    filletToolRoundsAnEdge();
 
     if (g_failures == 0) {
         std::printf("tools_test: all checks passed\n");

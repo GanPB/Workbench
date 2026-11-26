@@ -1,8 +1,12 @@
 #include "Viewport.h"
 
+#include <QColorDialog>
 #include <QContextMenuEvent>
 #include <QDebug>
+#include <QInputDialog>
+#include <QLineEdit>
 #include <QKeyEvent>
+#include <QLineF>
 #include <QMenu>
 #include <QMouseEvent>
 #include <QOpenGLContext>
@@ -167,9 +171,11 @@ Viewport::Viewport(QWidget* parent)
       rectangleTool_(document_),
       circleTool_(document_, 24, "Circle"),
       polygonTool_(document_, 6, "Polygon"),
+      arcTool_(document_),
       eraserTool_(document_),
       pushPullTool_(document_),
-      offsetTool_(document_)
+      offsetTool_(document_),
+      filletTool_(document_)
 {
     // Repaint the whole widget every frame: no partial-update bookkeeping
     // while the renderer is still simple.
@@ -458,6 +464,7 @@ const wb::SnapHit& Viewport::activeSnap() const
     if (tool_ == ToolKind::Line) return lineTool_.snap();
     if (tool_ == ToolKind::Rectangle) return rectangleTool_.snap();
     if (tool_ == ToolKind::Circle) return circleTool_.snap();
+    if (tool_ == ToolKind::Arc) return arcTool_.snap();
     if (tool_ == ToolKind::Polygon) return polygonTool_.snap();
     if (tool_ == ToolKind::TapeMeasure) return tapeTool_.snap();
     if (tool_ == ToolKind::Text) return textTool_.snap();
@@ -470,10 +477,12 @@ const std::vector<wb::Vec3>& Viewport::activePreview() const
     if (tool_ == ToolKind::Line) return lineTool_.previewLines();
     if (tool_ == ToolKind::Rectangle) return rectangleTool_.previewLines();
     if (tool_ == ToolKind::Circle) return circleTool_.previewLines();
+    if (tool_ == ToolKind::Arc) return arcTool_.previewLines();
     if (tool_ == ToolKind::Polygon) return polygonTool_.previewLines();
     if (tool_ == ToolKind::PushPull) return pushPullTool_.previewLines();
     if (tool_ == ToolKind::Move) return moveTool_.previewLines();
     if (tool_ == ToolKind::Offset) return offsetTool_.previewLines();
+    if (tool_ == ToolKind::Fillet) return filletTool_.previewLines();
     if (tool_ == ToolKind::Rotate) return rotateTool_.previewLines();
     if (tool_ == ToolKind::Scale) return scaleTool_.previewLines();
     if (tool_ == ToolKind::TapeMeasure) return tapeTool_.previewLines();
@@ -497,9 +506,11 @@ void Viewport::resetToolActions()
     rectangleTool_.activate();
     circleTool_.activate();
     polygonTool_.activate();
+    arcTool_.activate();
     eraserTool_.activate();
     pushPullTool_.activate();
     offsetTool_.activate();
+    filletTool_.activate();
 }
 
 std::vector<int> Viewport::highlightFaces() const
@@ -681,10 +692,12 @@ void Viewport::hoverTool(const QPointF& position)
         case ToolKind::Line: lineTool_.hover(query); break;
         case ToolKind::Rectangle: rectangleTool_.hover(query); break;
         case ToolKind::Circle: circleTool_.hover(query); break;
+        case ToolKind::Arc: arcTool_.hover(query); break;
         case ToolKind::Polygon: polygonTool_.hover(query); break;
         case ToolKind::Eraser: eraserTool_.hover(query); break;
         case ToolKind::PushPull: pushPullTool_.hover(query); break;
         case ToolKind::Offset: offsetTool_.hover(query); break;
+        case ToolKind::Fillet: filletTool_.hover(query); break;
         case ToolKind::TapeMeasure: tapeTool_.hover(query); break;
         case ToolKind::Text: textTool_.hover(query); break;
         case ToolKind::None: break;
@@ -902,6 +915,21 @@ void Viewport::updateOverlay()
                                                                : polygonTool_.centre();
             appendAnchor(centre);
         }
+        if (tool_ == ToolKind::Arc && arcTool_.hasStart()) appendAnchor(arcTool_.start());
+        if (tool_ == ToolKind::Arc && arcTool_.hasEnd()) appendAnchor(arcTool_.end());
+
+        if (tool_ == ToolKind::Scale) {
+            const std::vector<ScaleHandle> handles = buildScaleHandles();
+            for (const ScaleHandle& handle : handles) {
+                const glm::vec3 color = handle.axis == 0   ? glm::vec3(0.82f, 0.22f, 0.22f)
+                                        : handle.axis == 1 ? glm::vec3(0.20f, 0.66f, 0.28f)
+                                                           : glm::vec3(0.24f, 0.38f, 0.86f);
+                appendPointMarker(handle.position,
+                                  kAnchorMarkerPixels * 1.4 *
+                                      camera_.worldPerPixelAt(handle.position),
+                                  viewNormal, color);
+            }
+        }
         if ((tool_ == ToolKind::Rotate && rotateTool_.hasPivot()) ||
             (tool_ == ToolKind::Scale && scaleTool_.hasPivot())) {
             const wb::Vec3 pivot = tool_ == ToolKind::Rotate ? rotateTool_.pivot()
@@ -993,8 +1021,10 @@ void Viewport::emitToolStatus()
         case ToolKind::Eraser: prompt = eraserTool_.prompt(unit_); break;
         case ToolKind::PushPull: prompt = pushPullTool_.prompt(unit_); break;
         case ToolKind::Offset: prompt = offsetTool_.prompt(unit_); break;
+        case ToolKind::Fillet: prompt = filletTool_.prompt(unit_); break;
         case ToolKind::TapeMeasure: prompt = tapeTool_.prompt(unit_); break;
         case ToolKind::Text: prompt = textTool_.prompt(); break;
+        case ToolKind::Arc: prompt = arcTool_.prompt(unit_); break;
         case ToolKind::None: break;
     }
     QString status = QString::fromStdString(prompt);
@@ -1071,6 +1101,9 @@ bool Viewport::previewMeasurement(const QString& text)
         case ToolKind::Offset:
             previewed = values.size() == 1 && offsetTool_.previewDistance(values.front());
             break;
+        case ToolKind::Fillet:
+            previewed = values.size() == 1 && filletTool_.previewRadius(values.front());
+            break;
         case ToolKind::Move:
             previewed = values.size() == 1 && moveTool_.previewDistance(values.front());
             break;
@@ -1088,6 +1121,7 @@ bool Viewport::previewMeasurement(const QString& text)
         }
         case ToolKind::TapeMeasure:
         case ToolKind::Text:
+        case ToolKind::Arc:
         case ToolKind::Select:
         case ToolKind::Eraser:
         case ToolKind::None:
@@ -1218,6 +1252,10 @@ bool Viewport::submitMeasurement(const QString& text, QString* error)
             return fail(tr("Offset takes a single distance - negative goes inward."));
         if (!offsetTool_.hasFace()) return fail(tr("Click a face first."));
         changed = offsetTool_.applyDistance(values.front());
+    } else if (tool_ == ToolKind::Fillet) {
+        if (values.size() != 1) return fail(tr("Fillet takes a single radius."));
+        if (!filletTool_.hasEdge()) return fail(tr("Click an edge first."));
+        changed = filletTool_.applyRadius(values.front());
     } else if (tool_ == ToolKind::Eraser || tool_ == ToolKind::Select) {
         return fail(tr("This tool takes no typed input."));
     } else {
@@ -1254,6 +1292,25 @@ void Viewport::mousePressEvent(QMouseEvent* event)
         return;
     }
 
+    // A scale handle drags directly, bypassing the click-pivot/reference flow.
+    if (event->button() == Qt::LeftButton && tool_ == ToolKind::Scale) {
+        const int handleIndex = scaleHandleAt(event->position());
+        if (handleIndex >= 0) {
+            const std::vector<ScaleHandle> handles = buildScaleHandles();
+            const ScaleHandle& handle = handles[handleIndex];
+            scaleHandleAxis_ = handle.axis;
+            scaleHandlePivot_ = handle.pivot;
+            scaleHandlePosition_ = handle.position;
+            draggingScaleHandle_ = scaleTool_.beginHandle(handle.pivot);
+            if (draggingScaleHandle_) {
+                updateOverlay();
+                update();
+                event->accept();
+                return;
+            }
+        }
+    }
+
     // Selection decides on release: a short press is a click, a drag is a box.
     if (event->button() == Qt::LeftButton && tool_ == ToolKind::Select) {
         setFocus();
@@ -1282,10 +1339,12 @@ void Viewport::mousePressEvent(QMouseEvent* event)
             case ToolKind::Line: changed = lineTool_.click(query); break;
             case ToolKind::Rectangle: changed = rectangleTool_.click(query); break;
             case ToolKind::Circle: changed = circleTool_.click(query); break;
+            case ToolKind::Arc: changed = arcTool_.click(query); break;
             case ToolKind::Polygon: changed = polygonTool_.click(query); break;
             case ToolKind::Eraser: changed = eraserTool_.click(query); break;
             case ToolKind::PushPull: changed = pushPullTool_.click(query); break;
             case ToolKind::Offset: changed = offsetTool_.click(query); break;
+            case ToolKind::Fillet: changed = filletTool_.click(query); break;
             case ToolKind::None: break;
         }
         if (changed) rebuildModel();
@@ -1333,6 +1392,30 @@ void Viewport::mouseMoveEvent(QMouseEvent* event)
         return;
     }
 
+    if (draggingScaleHandle_) {
+        const wb::InferQuery query = inferQueryAt(event->position());
+        const Ray ray = camera_.rayThrough(query.screen);
+        const wb::Vec3 axis = scaleHandlePosition_ - scaleHandlePivot_;
+        const double axisLength = glm::length(axis);
+        if (axisLength > 1e-12) {
+            const wb::Vec3 direction = axis / axisLength;
+            const wb::Vec3 offset = ray.origin - scaleHandlePivot_;
+            const wb::Vec3 cross = glm::cross(direction, ray.dir);
+            const double denominator = glm::dot(cross, cross);
+            double parameter = 0.0;
+            if (denominator > 1e-12) {
+                parameter = glm::dot(glm::cross(offset, ray.dir), cross) / denominator;
+            }
+            const double factor = std::max(parameter / axisLength, 0.01);
+            scaleTool_.previewHandleFactor(scaleHandleAxis_, factor);
+        }
+        updateOverlay();
+        emitToolStatus();
+        update();
+        event->accept();
+        return;
+    }
+
     if (selecting_ && tool_ == ToolKind::Select) {
         boxCurrent_ = event->position();
         if (!boxSelecting_ && (boxCurrent_ - boxStart_).manhattanLength() > 4)
@@ -1357,6 +1440,17 @@ void Viewport::mouseMoveEvent(QMouseEvent* event)
 
 void Viewport::mouseReleaseEvent(QMouseEvent* event)
 {
+    if (event->button() == Qt::LeftButton && draggingScaleHandle_) {
+        draggingScaleHandle_ = false;
+        if (scaleTool_.commitHandle()) rebuildModel();
+        updateHighlight();
+        updateOverlay();
+        emitToolStatus();
+        update();
+        event->accept();
+        return;
+    }
+
     if (event->button() == Qt::LeftButton && tool_ == ToolKind::Select && selecting_) {
         if (boxSelecting_) {
             applyBoxSelect(event->position());
@@ -1382,6 +1476,81 @@ void Viewport::mouseReleaseEvent(QMouseEvent* event)
         return;
     }
     QOpenGLWidget::mouseReleaseEvent(event);
+}
+
+int Viewport::textLabelAt(const QPointF& position) const
+{
+    if (document_.texts().empty()) return -1;
+    const glm::dvec2 viewport = camera_.viewportSize();
+    if (viewport.x <= 0.0 || viewport.y <= 0.0) return -1;
+    const double scaleX = width() / viewport.x;
+    const double scaleY = height() / viewport.y;
+    const QFontMetrics metrics{QFont()};
+
+    for (int index = 0; index < static_cast<int>(document_.texts().size()); ++index) {
+        const wb::TextLabel& label = document_.texts()[index];
+        glm::dvec2 projected;
+        if (!camera_.project(label.position, projected)) continue;
+        const QPointF point(projected.x * scaleX, projected.y * scaleY);
+        const QString text = QString::fromStdString(label.text);
+        const QRectF box = metrics.boundingRect(text)
+                               .translated(point.x() + 12.0, point.y() - 10.0)
+                               .adjusted(-6.0, -4.0, 6.0, 4.0);
+        if (box.contains(position)) return index;
+    }
+    return -1;
+}
+
+std::vector<Viewport::ScaleHandle> Viewport::buildScaleHandles() const
+{
+    std::vector<ScaleHandle> handles;
+    if (tool_ != ToolKind::Scale) return handles;
+
+    const std::vector<int>& moving = scaleTool_.movingVertices();
+    if (moving.empty()) return handles;
+
+    wb::Vec3 minimum(std::numeric_limits<double>::max());
+    wb::Vec3 maximum(-std::numeric_limits<double>::max());
+    for (int vertex : moving) {
+        if (vertex < 0 || vertex >= document_.mesh().vertexCount()) continue;
+        const wb::Vec3& position = document_.mesh().vertices()[vertex].position;
+        for (int axis = 0; axis < 3; ++axis) {
+            minimum[axis] = std::min(minimum[axis], position[axis]);
+            maximum[axis] = std::max(maximum[axis], position[axis]);
+        }
+    }
+
+    const wb::Vec3 centre = (minimum + maximum) * 0.5;
+    for (int axis = 0; axis < 3; ++axis) {
+        if (maximum[axis] - minimum[axis] <= 1e-9) continue;
+        for (int sign = -1; sign <= 1; sign += 2) {
+            ScaleHandle handle;
+            handle.axis = axis;
+            handle.position = centre;
+            handle.position[axis] = sign > 0 ? maximum[axis] : minimum[axis];
+            handle.pivot = centre;
+            handle.pivot[axis] = sign > 0 ? minimum[axis] : maximum[axis];
+            handles.push_back(handle);
+        }
+    }
+    return handles;
+}
+
+int Viewport::scaleHandleAt(const QPointF& position) const
+{
+    const std::vector<ScaleHandle> handles = buildScaleHandles();
+    const glm::dvec2 viewport = camera_.viewportSize();
+    if (viewport.x <= 0.0 || viewport.y <= 0.0) return -1;
+    const double scaleX = width() / viewport.x;
+    const double scaleY = height() / viewport.y;
+
+    for (int index = 0; index < static_cast<int>(handles.size()); ++index) {
+        glm::dvec2 projected;
+        if (!camera_.project(handles[index].position, projected)) continue;
+        const QPointF point(projected.x * scaleX, projected.y * scaleY);
+        if (QLineF(point, position).length() <= 10.0) return index;
+    }
+    return -1;
 }
 
 void Viewport::contextMenuEvent(QContextMenuEvent* event)
@@ -1439,7 +1608,31 @@ void Viewport::contextMenuEvent(QContextMenuEvent* event)
         }
     }
 
+    const int labelHit = textLabelAt(event->pos());
     QMenu menu(this);
+    if (labelHit >= 0) {
+        QAction* editLabel = menu.addAction(tr("Edit Label…"));
+        connect(editLabel, &QAction::triggered, this, [this, labelHit] {
+            bool accepted = false;
+            const QString previous =
+                QString::fromStdString(document_.texts()[labelHit].text);
+            const QString text = QInputDialog::getText(this, tr("Edit Label"), tr("Label:"),
+                                                       QLineEdit::Normal, previous, &accepted);
+            if (!accepted || text.trimmed().isEmpty()) return;
+            if (document_.setText(labelHit, text.trimmed().toStdString())) {
+                updateOverlay();
+                update();
+            }
+        });
+        QAction* deleteLabel = menu.addAction(tr("Delete Label"));
+        connect(deleteLabel, &QAction::triggered, this, [this, labelHit] {
+            if (document_.eraseText(labelHit)) {
+                updateOverlay();
+                update();
+            }
+        });
+        menu.addSeparator();
+    }
     if (hasTarget) {
         const QString label = kind == wb::SelectionKind::Face
                                   ? tr("Face")
@@ -1465,6 +1658,31 @@ void Viewport::contextMenuEvent(QContextMenuEvent* event)
             QAction* pushPullAction = menu.addAction(tr("Push/Pull"));
             connect(pushPullAction, &QAction::triggered, this,
                     [this] { setTool(ToolKind::PushPull); });
+
+            QAction* colorAction = menu.addAction(tr("Colour…"));
+            connect(colorAction, &QAction::triggered, this, [this] {
+                const std::vector<int> faces = document_.selection().faces;
+                if (faces.empty()) return;
+                const QColor initial(230, 232, 236);
+                const QColor chosen =
+                    QColorDialog::getColor(initial, this, tr("Face Colour"));
+                if (!chosen.isValid()) return;
+                const wb::Vec3 color(chosen.redF(), chosen.greenF(), chosen.blueF());
+                if (document_.setFaceColors(faces, color)) {
+                    rebuildModel();
+                    updateOverlay();
+                    update();
+                }
+            });
+
+            QAction* clearColorAction = menu.addAction(tr("Clear Colour"));
+            connect(clearColorAction, &QAction::triggered, this, [this] {
+                if (document_.clearFaceColors(document_.selection().faces)) {
+                    rebuildModel();
+                    updateOverlay();
+                    update();
+                }
+            });
         }
 
         QAction* clearAction = menu.addAction(tr("Clear Selection"));

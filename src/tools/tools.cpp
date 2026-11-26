@@ -954,6 +954,154 @@ std::string CircleTool::prompt(Unit unit) const
 }
 
 // ---------------------------------------------------------------------------
+// Arc
+// ---------------------------------------------------------------------------
+
+namespace {
+
+std::vector<Vec3> sampleArc(const Vec3& a, const Vec3& b, const Vec3& bulge)
+{
+    std::vector<Vec3> points;
+    const Vec3 normal = glm::cross(b - a, bulge - a);
+    const double normalLength = glm::length(normal);
+    if (normalLength <= kGeometryEpsilon) {
+        points = {a, b};
+        return points;
+    }
+
+    const Vec3 n = normal / normalLength;
+    const Vec3 u = glm::normalize(b - a);
+    const Vec3 v = glm::cross(n, u);
+    const auto flat = [&](const Vec3& p) {
+        const Vec3 relative = p - a;
+        return glm::dvec2(glm::dot(relative, u), glm::dot(relative, v));
+    };
+
+    const glm::dvec2 a2 = flat(a);
+    const glm::dvec2 b2 = flat(b);
+    const glm::dvec2 c2 = flat(bulge);
+    const double d = 2.0 * (a2.x * (b2.y - c2.y) + b2.x * (c2.y - a2.y) +
+                            c2.x * (a2.y - b2.y));
+    if (std::abs(d) <= kGeometryEpsilon) {
+        points = {a, b};
+        return points;
+    }
+
+    const double aSq = a2.x * a2.x + a2.y * a2.y;
+    const double bSq = b2.x * b2.x + b2.y * b2.y;
+    const double cSq = c2.x * c2.x + c2.y * c2.y;
+    const glm::dvec2 centre((aSq * (b2.y - c2.y) + bSq * (c2.y - a2.y) +
+                             cSq * (a2.y - b2.y)) / d,
+                            (aSq * (c2.x - b2.x) + bSq * (a2.x - c2.x) +
+                             cSq * (b2.x - a2.x)) / d);
+    const double radius = glm::length(a2 - centre);
+
+    const double angleA = std::atan2(a2.y - centre.y, a2.x - centre.x);
+    const double angleB = std::atan2(b2.y - centre.y, b2.x - centre.x);
+    const double angleC = std::atan2(c2.y - centre.y, c2.x - centre.x);
+    const auto wrap = [](double angle) {
+        while (angle < 0.0) angle += kTwoPi;
+        while (angle >= kTwoPi) angle -= kTwoPi;
+        return angle;
+    };
+
+    const double ccw = wrap(angleB - angleA);
+    const double bulgeOffset = wrap(angleC - angleA);
+    const double sweep = bulgeOffset <= ccw + 1e-9 ? ccw : ccw - kTwoPi;
+
+    const int segments = std::max(6, static_cast<int>(std::ceil(std::abs(sweep) / kTwoPi * 24.0)));
+    points.reserve(static_cast<std::size_t>(segments) + 1);
+    for (int i = 0; i <= segments; ++i) {
+        const double angle = angleA + sweep * static_cast<double>(i) / segments;
+        points.push_back(a + u * (centre.x + radius * std::cos(angle)) +
+                         v * (centre.y + radius * std::sin(angle)));
+    }
+    return points;
+}
+
+}  // namespace
+
+void ArcTool::activate()
+{
+    hasStart_ = false;
+    hasEnd_ = false;
+    snap_ = SnapHit{};
+    preview_.clear();
+}
+
+void ArcTool::hover(const InferQuery& query)
+{
+    if (!query.camera) {
+        snap_ = SnapHit{};
+        preview_.clear();
+        return;
+    }
+
+    snap_ = groundSnap(query, hasStart_ ? &start_ : nullptr);
+    if (snap_.valid) cursor_ = snap_.point;
+    updatePreview();
+}
+
+bool ArcTool::click(const InferQuery& query)
+{
+    hover(query);
+    if (!snap_.valid) return false;
+
+    if (!hasStart_) {
+        start_ = snap_.point;
+        hasStart_ = true;
+        updatePreview();
+        return false;
+    }
+    if (!hasEnd_) {
+        if (glm::distance(snap_.point, start_) <= kWeldTolerance) return false;
+        end_ = snap_.point;
+        hasEnd_ = true;
+        updatePreview();
+        return false;
+    }
+    return commit(snap_.point);
+}
+
+void ArcTool::updatePreview()
+{
+    preview_.clear();
+    if (!hasStart_) return;
+    if (!hasEnd_) {
+        if (snap_.valid && glm::distance(cursor_, start_) > kWeldTolerance)
+            preview_ = {start_, cursor_};
+        return;
+    }
+
+    const std::vector<Vec3> points = sampleArc(start_, end_, snap_.valid ? cursor_ : end_);
+    for (std::size_t i = 0; i + 1 < points.size(); ++i) {
+        preview_.push_back(points[i]);
+        preview_.push_back(points[i + 1]);
+    }
+}
+
+bool ArcTool::commit(const Vec3& bulge)
+{
+    if (!hasStart_ || !hasEnd_) return false;
+    std::vector<Vec3> points = sampleArc(start_, end_, bulge);
+    if (points.size() < 2) return false;
+
+    const bool changed = document_.addPolyline(points);
+    hasStart_ = false;
+    hasEnd_ = false;
+    preview_.clear();
+    return changed;
+}
+
+std::string ArcTool::prompt(Unit unit) const
+{
+    (void)unit;
+    if (!hasStart_) return "Arc: click the start";
+    if (!hasEnd_) return "Arc: click the end";
+    return "Arc: move the bulge and click";
+}
+
+// ---------------------------------------------------------------------------
 // Push/pull
 // ---------------------------------------------------------------------------
 
@@ -1268,6 +1416,211 @@ std::string OffsetTool::prompt(Unit unit) const
     if (activeFace_ < 0) return "Offset: click a face to offset";
     return "Offset: " + formatLength(distance_, unit) +
            " - click to finish, or type a distance (negative goes inward)";
+}
+
+// ---------------------------------------------------------------------------
+// Fillet
+// ---------------------------------------------------------------------------
+
+void FilletTool::activate()
+{
+    hoveredEdge_ = -1;
+    activeEdge_ = -1;
+    radius_ = 0.0;
+    preview_.clear();
+}
+
+void FilletTool::selectEdge(const InferQuery& query)
+{
+    if (!query.camera || !query.mesh) return;
+    const int picked = pickEdge(*query.mesh, *query.camera, query.screen, 8.0);
+    if (picked < 0) return;
+
+    const HalfEdge& edge = query.mesh->halfEdges()[picked];
+    if (edge.twin < 0) return;  // cannot fillet border edge
+
+    activeEdge_ = picked;
+    edgeStart_ = query.mesh->vertices()[edge.origin].position;
+    edgeEnd_ = query.mesh->vertices()[query.mesh->halfEdges()[edge.twin].origin].position;
+    const Vec3 normalA = query.mesh->faceNormal(edge.face);
+    const Vec3 edgeVec = edgeEnd_ - edgeStart_;
+    const double edgeLen = glm::length(edgeVec);
+    TA_ = edgeLen > kGeometryEpsilon ? glm::normalize(glm::cross(normalA, edgeVec / edgeLen))
+                                     : Vec3(0.0);
+    radius_ = 0.0;
+    updatePreview();
+}
+
+void FilletTool::hover(const InferQuery& query)
+{
+    if (activeEdge_ >= 0) {
+        measure(query);
+        updatePreview();
+        return;
+    }
+
+    hoveredEdge_ = -1;
+    preview_.clear();
+    if (!query.camera || !query.mesh) return;
+
+    hoveredEdge_ = pickEdge(*query.mesh, *query.camera, query.screen, 8.0);
+    if (hoveredEdge_ >= 0) {
+        const HalfEdge& edge = query.mesh->halfEdges()[hoveredEdge_];
+        if (edge.twin >= 0) {
+            const Vec3& p0 = query.mesh->vertices()[edge.origin].position;
+            const Vec3& p1 =
+                query.mesh->vertices()[query.mesh->halfEdges()[edge.twin].origin].position;
+            preview_.push_back(p0);
+            preview_.push_back(p1);
+        } else {
+            hoveredEdge_ = -1;
+        }
+    }
+}
+
+void FilletTool::measure(const InferQuery& query)
+{
+    if (activeEdge_ < 0 || !query.camera) return;
+
+    const Vec3 mid = (edgeStart_ + edgeEnd_) * 0.5;
+    glm::dvec2 centre;
+    glm::dvec2 lifted;
+    if (!query.camera->project(mid, centre) ||
+        !query.camera->project(mid + TA_, lifted)) {
+        return;
+    }
+
+    const glm::dvec2 axis = lifted - centre;
+    const double lengthSquared = glm::dot(axis, axis);
+    if (lengthSquared < 1e-12) return;
+    radius_ = std::max(0.0, glm::dot(query.screen - centre, axis) / lengthSquared);
+}
+
+void FilletTool::updatePreview()
+{
+    preview_.clear();
+    if (activeEdge_ < 0) return;
+
+    const Mesh& mesh = document_.mesh();
+    if (activeEdge_ >= mesh.halfEdgeCount()) return;
+
+    const HalfEdge& hA = mesh.halfEdges()[activeEdge_];
+    if (hA.twin < 0) return;
+
+    const int faceA = hA.face;
+    const int faceB = mesh.halfEdges()[hA.twin].face;
+    if (faceA < 0 || faceB < 0 || faceA == faceB) return;
+
+    const Vec3 normalA = mesh.faceNormal(faceA);
+    const Vec3 normalB = mesh.faceNormal(faceB);
+    const double normalDot = glm::dot(normalA, normalB);
+    if (normalDot > 1.0 - 1e-7 || normalDot < -1.0 + 1e-7) return;
+
+    const Vec3 edgeVec = edgeEnd_ - edgeStart_;
+    const double edgeLen = glm::length(edgeVec);
+    if (edgeLen <= kGeometryEpsilon) return;
+    const Vec3 E = edgeVec / edgeLen;
+
+    const Vec3 TA = glm::normalize(glm::cross(normalA, E));
+    const Vec3 crossN = glm::cross(normalA, normalB);
+    if (glm::dot(crossN, E) <= 1e-7) return;  // Convex only
+
+    if (radius_ <= kGeometryEpsilon) {
+        preview_.push_back(edgeStart_);
+        preview_.push_back(edgeEnd_);
+        return;
+    }
+
+    const double cosPhi = std::clamp(normalDot, -1.0, 1.0);
+    const double phi = std::acos(cosPhi);
+    const double alpha = M_PI - phi;
+    const double tanHalfAlpha = std::tan(alpha * 0.5);
+    if (tanHalfAlpha <= 1e-9) return;
+
+    const double d = radius_ / tanHalfAlpha;
+    if (d <= kGeometryEpsilon) return;
+
+    const Vec3 PA0 = edgeStart_ + d * TA;
+    const Vec3 C0 = PA0 - radius_ * normalA;
+    const Vec3 N_perp = glm::normalize(normalB - normalA * normalDot);
+
+    constexpr int segments = 4;
+    std::vector<Vec3> arcA;
+    std::vector<Vec3> arcB;
+    arcA.reserve(segments + 1);
+    arcB.reserve(segments + 1);
+
+    for (int k = 0; k <= segments; ++k) {
+        const double t = static_cast<double>(k) / segments;
+        const double theta = t * phi;
+        const Vec3 n_t = normalA * std::cos(theta) + N_perp * std::sin(theta);
+        const Vec3 ptA = C0 + radius_ * n_t;
+        const Vec3 ptB = ptA + edgeVec;
+        arcA.push_back(ptA);
+        arcB.push_back(ptB);
+    }
+
+    // Tangent lines on Face A and Face B
+    preview_.push_back(arcA.front());
+    preview_.push_back(arcB.front());
+    preview_.push_back(arcA.back());
+    preview_.push_back(arcB.back());
+
+    // Arc profile at both ends
+    for (int k = 0; k < segments; ++k) {
+        preview_.push_back(arcA[k]);
+        preview_.push_back(arcA[k + 1]);
+        preview_.push_back(arcB[k]);
+        preview_.push_back(arcB[k + 1]);
+    }
+
+    // Longitudinal fillet lines
+    for (int k = 1; k < segments; ++k) {
+        preview_.push_back(arcA[k]);
+        preview_.push_back(arcB[k]);
+    }
+}
+
+bool FilletTool::click(const InferQuery& query)
+{
+    if (activeEdge_ < 0) {
+        selectEdge(query);
+        return false;
+    }
+
+    measure(query);
+    if (radius_ <= kGeometryEpsilon) {
+        activate();
+        return false;
+    }
+
+    return applyRadius(radius_);
+}
+
+bool FilletTool::applyRadius(double radius)
+{
+    if (activeEdge_ < 0 || radius <= kGeometryEpsilon) {
+        activate();
+        return false;
+    }
+
+    const bool changed = document_.filletEdge(activeEdge_, radius, 4) >= 0;
+    activate();
+    return changed;
+}
+
+bool FilletTool::previewRadius(double radius)
+{
+    if (activeEdge_ < 0 || radius <= kGeometryEpsilon) return false;
+    radius_ = radius;
+    updatePreview();
+    return true;
+}
+
+std::string FilletTool::prompt(Unit unit) const
+{
+    if (activeEdge_ < 0) return "Fillet: click an edge to round";
+    return "Fillet: " + formatLength(radius_, unit) + " — click to commit, or type radius";
 }
 
 // ---------------------------------------------------------------------------
@@ -1592,6 +1945,32 @@ bool ScaleTool::previewFactors(const Vec3& factors)
     factors_ = factors;
     updatePreview();
     return true;
+}
+
+bool ScaleTool::beginHandle(const Vec3& pivot)
+{
+    if (movingVertexIndices_.empty()) return false;
+    pivot_ = pivot;
+    hasPivot_ = true;
+    hasReference_ = false;
+    referenceDistance_ = 0.0;
+    factors_ = Vec3(1.0, 1.0, 1.0);
+    updatePreview();
+    return true;
+}
+
+bool ScaleTool::previewHandleFactor(int axis, double factor)
+{
+    if (axis < 0 || axis > 2 || !hasPivot_) return false;
+    Vec3 factors(1.0);
+    factors[axis] = factor;
+    return previewFactors(factors);
+}
+
+bool ScaleTool::commitHandle()
+{
+    if (!hasPivot_) return false;
+    return applyFactors(factors_);
 }
 
 std::string ScaleTool::prompt(Unit) const

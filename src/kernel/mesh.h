@@ -65,6 +65,22 @@ public:
     /// heal step after an edit. Returns the number of merges performed.
     int mergeCoplanarFaces();
 
+    /// Splits `face` around a smaller polygon that lies entirely inside it, in
+    /// the same plane. The outer face becomes a ring of simple faces and the
+    /// inner polygon becomes a new face, so the plane stays covered exactly
+    /// once instead of holding two stacked coplanar faces. Returns the inner
+    /// face index, or -1 when no clean ring can be built.
+    int splitFaceByInnerLoop(int face, const std::vector<Vec3>& innerLoop);
+
+    /// Flat per-face colour. An unset face uses the renderer's default. The
+    /// colour is keyed by the face's stable id, so it survives splits and
+    /// rebuilds the same way a selection does.
+    void setFaceColor(int face, const Vec3& color);
+    void clearFaceColor(int face);
+    bool hasFaceColor(int face) const;
+    /// The face's colour, or black when it has none. Check `hasFaceColor`.
+    Vec3 faceColor(int face) const;
+
     /// Inserts a vertex on the edge starting at `halfEdge`, at the point on that
     /// segment closest to `position`. The vertex is inserted into both adjacent
     /// face loops, so no T-junction is left behind. Returns the vertex index
@@ -94,6 +110,15 @@ public:
     /// face's id. Returns the inner face index, or -1 when the offset is
     /// degenerate or self-intersecting.
     int offsetFace(int face, double distance);
+
+    /// Rounds the edge at `halfEdge` by replacing it with a strip of `segments`
+    /// quad faces approximating a circular arc of `radius`. Both adjacent faces
+    /// shrink to meet the fillet's tangent lines, and any end cap faces meeting
+    /// the edge at its endpoints have their corners rounded.
+    /// Refuses non-manifold edges, border edges (no twin), coplanar faces, concave
+    /// edges, or a radius too large for the adjacent faces.
+    /// Returns the face index of the first fillet face, or -1 on failure.
+    int filletEdge(int halfEdge, double radius, int segments = 4);
 
     /// The offset polygon for a planar closed loop, in its own plane. Empty when
     /// the loop is degenerate, the offset collapses, or the result would cross
@@ -251,6 +276,8 @@ private:
 
     std::map<std::pair<int, int>, std::array<int, 2>> edgeSlots_;
     std::unordered_map<CellKey, std::vector<int>, CellKeyHash> spatialHash_;
+    /// Keyed by stable face id so a colour follows its face through rebuilds.
+    std::unordered_map<int, Vec3> faceColors_;
 };
 
 }  // namespace wb

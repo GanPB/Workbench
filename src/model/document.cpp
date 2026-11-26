@@ -56,6 +56,155 @@ double distanceToSegment(const Vec3& a, const Vec3& b, const Vec3& point, Vec3* 
     return glm::distance(hit, point);
 }
 
+double cross2(const glm::dvec2& a, const glm::dvec2& b)
+{
+    return a.x * b.y - a.y * b.x;
+}
+
+bool pointOnSegment2(const glm::dvec2& a, const glm::dvec2& b, const glm::dvec2& point,
+                     double tolerance)
+{
+    if (std::abs(cross2(b - a, point - a)) > tolerance) return false;
+    return point.x >= std::min(a.x, b.x) - tolerance &&
+           point.x <= std::max(a.x, b.x) + tolerance &&
+           point.y >= std::min(a.y, b.y) - tolerance &&
+           point.y <= std::max(a.y, b.y) + tolerance;
+}
+
+bool segmentsTouch2(const glm::dvec2& a, const glm::dvec2& b, const glm::dvec2& c,
+                    const glm::dvec2& d)
+{
+    const double o1 = cross2(b - a, c - a);
+    const double o2 = cross2(b - a, d - a);
+    const double o3 = cross2(d - c, a - c);
+    const double o4 = cross2(d - c, b - c);
+    if (((o1 > 1e-12 && o2 < -1e-12) || (o1 < -1e-12 && o2 > 1e-12)) &&
+        ((o3 > 1e-12 && o4 < -1e-12) || (o3 < -1e-12 && o4 > 1e-12)))
+        return true;
+    return pointOnSegment2(a, b, c, 1e-12) || pointOnSegment2(a, b, d, 1e-12) ||
+           pointOnSegment2(c, d, a, 1e-12) || pointOnSegment2(c, d, b, 1e-12);
+}
+
+bool pointOnPolygonBoundary(const std::vector<glm::dvec2>& polygon, const glm::dvec2& point,
+                            double tolerance)
+{
+    for (std::size_t i = 0; i < polygon.size(); ++i) {
+        if (pointOnSegment2(polygon[i], polygon[(i + 1) % polygon.size()], point, tolerance))
+            return true;
+    }
+    return false;
+}
+
+/// Parameter ranges of segment a-b that lie strictly inside a face. Used to cut
+/// every face a drawn line crosses, not just the first one that contains both
+/// endpoints.
+std::vector<std::pair<double, double>> intervalsInsideFace(const Mesh& mesh, int face,
+                                                           const Vec3& a, const Vec3& b)
+{
+    std::vector<std::pair<double, double>> intervals;
+    const std::vector<int> loop = mesh.faceLoop(face);
+    if (loop.size() < 3) return intervals;
+
+    const Vec3 normal = mesh.faceNormal(face);
+    const Vec3 origin = mesh.vertices()[loop.front()].position;
+    if (std::abs(glm::dot(a - origin, normal)) > 1e-7 ||
+        std::abs(glm::dot(b - origin, normal)) > 1e-7)
+        return intervals;
+
+    const int axis = dominantAxis(normal);
+    const glm::dvec2 a2 = dropAxis(a, axis);
+    const glm::dvec2 b2 = dropAxis(b, axis);
+    const glm::dvec2 direction = b2 - a2;
+
+    std::vector<glm::dvec2> polygon;
+    polygon.reserve(loop.size());
+    for (int vertex : loop) polygon.push_back(dropAxis(mesh.vertices()[vertex].position, axis));
+
+    std::vector<double> parameters = {0.0, 1.0};
+    for (std::size_t i = 0; i < polygon.size(); ++i) {
+        const glm::dvec2& c = polygon[i];
+        const glm::dvec2& d = polygon[(i + 1) % polygon.size()];
+        const glm::dvec2 edge = d - c;
+        const double denominator = cross2(direction, edge);
+        if (std::abs(denominator) <= 1e-14) continue;
+        const glm::dvec2 offset = c - a2;
+        const double t = cross2(offset, edge) / denominator;
+        const double u = cross2(offset, direction) / denominator;
+        if (t < -1e-9 || t > 1.0 + 1e-9 || u < -1e-9 || u > 1.0 + 1e-9) continue;
+        parameters.push_back(std::clamp(t, 0.0, 1.0));
+    }
+
+    std::sort(parameters.begin(), parameters.end());
+    parameters.erase(std::unique(parameters.begin(), parameters.end(),
+                                 [](double left, double right) {
+                                     return std::abs(left - right) <= 1e-9;
+                                 }),
+                     parameters.end());
+
+    for (std::size_t i = 0; i + 1 < parameters.size(); ++i) {
+        const double t0 = parameters[i];
+        const double t1 = parameters[i + 1];
+        if (t1 - t0 <= 1e-9) continue;
+        const glm::dvec2 midpoint = a2 + direction * (0.5 * (t0 + t1));
+        if (!insidePolygon(polygon, midpoint)) continue;
+        if (pointOnPolygonBoundary(polygon, midpoint, 1e-9)) continue;
+        intervals.emplace_back(t0, t1);
+    }
+    return intervals;
+}
+
+/// Face that strictly contains `polygon` in its own plane, or -1. "Strictly"
+/// means no boundary contact: a polygon that touches an edge needs a split at
+/// the touch point, which is the line path's job.
+int containingFaceForPolygon(const Mesh& mesh, const std::vector<Vec3>& polygon)
+{
+    for (int face = 0; face < mesh.faceCount(); ++face) {
+        const std::vector<int> loop = mesh.faceLoop(face);
+        if (loop.size() < 3) continue;
+
+        const Vec3 normal = mesh.faceNormal(face);
+        const Vec3 origin = mesh.vertices()[loop.front()].position;
+        bool coplanar = true;
+        for (const Vec3& point : polygon) {
+            if (std::abs(glm::dot(point - origin, normal)) > 1e-7) {
+                coplanar = false;
+                break;
+            }
+        }
+        if (!coplanar) continue;
+
+        const int axis = dominantAxis(normal);
+        std::vector<glm::dvec2> outer;
+        outer.reserve(loop.size());
+        for (int vertex : loop) outer.push_back(dropAxis(mesh.vertices()[vertex].position, axis));
+        std::vector<glm::dvec2> inner;
+        inner.reserve(polygon.size());
+        for (const Vec3& point : polygon) inner.push_back(dropAxis(point, axis));
+
+        bool inside = true;
+        for (const glm::dvec2& point : inner) {
+            if (!insidePolygon(outer, point) || pointOnPolygonBoundary(outer, point, 1e-9)) {
+                inside = false;
+                break;
+            }
+        }
+        if (!inside) continue;
+
+        bool crosses = false;
+        for (std::size_t i = 0; i < inner.size() && !crosses; ++i) {
+            for (std::size_t j = 0; j < outer.size(); ++j) {
+                if (segmentsTouch2(inner[i], inner[(i + 1) % inner.size()], outer[j],
+                                   outer[(j + 1) % outer.size()])) {
+                    crosses = true;
+                    break;
+                }
+            }
+        }
+        if (!crosses) return face;
+    }
+    return -1;
+}
+
 }  // namespace
 
 Vec3 Document::snap(const Vec3& point) const
@@ -383,6 +532,19 @@ bool Document::addFace(const std::vector<Vec3>& polygon)
 
     const Snapshot before = snapshot();
     const SelectionIds selected = selectionIds();
+
+    // A shape drawn inside another coplanar face must not stack a second face
+    // on the same plane. Split the containing face into a ring around the new
+    // face instead; that keeps the plane covered exactly once and gives the
+    // inner shape real edges to select and push/pull.
+    const int container = containingFaceForPolygon(mesh_, cleaned);
+    if (container >= 0 && mesh_.splitFaceByInnerLoop(container, cleaned) >= 0) {
+        reconcileEntities(selected);
+        record(before);
+        touch();
+        return true;
+    }
+
     if (mesh_.addFaceWelded(cleaned) < 0) return false;
     reconcileEntities(selected);
     record(before);
@@ -414,6 +576,19 @@ int Document::offsetFace(int face, double distance)
     record(before);
     touch();
     return inner;
+}
+
+int Document::filletEdge(int halfEdge, double radius, int segments)
+{
+    const Snapshot before = snapshot();
+    const SelectionIds selected = selectionIds();
+    const int firstFace = mesh_.filletEdge(halfEdge, radius, segments);
+    if (firstFace < 0) return -1;
+
+    reconcileEntities(selected);
+    record(before);
+    touch();
+    return firstFace;
 }
 
 bool Document::moveFaces(const std::vector<int>& faces, const Vec3& delta)
@@ -507,6 +682,30 @@ bool Document::eraseText(int index)
     return true;
 }
 
+bool Document::setText(int index, const std::string& text)
+{
+    if (index < 0 || index >= static_cast<int>(texts_.size()) || text.empty()) return false;
+    if (texts_[index].text == text) return false;
+
+    const Snapshot before = snapshot();
+    texts_[index].text = text;
+    record(before);
+    touch();
+    return true;
+}
+
+bool Document::moveText(int index, const Vec3& position)
+{
+    if (index < 0 || index >= static_cast<int>(texts_.size())) return false;
+    if (glm::distance(texts_[index].position, position) <= kWeldTolerance) return false;
+
+    const Snapshot before = snapshot();
+    texts_[index].position = position;
+    record(before);
+    touch();
+    return true;
+}
+
 bool Document::deleteSelection()
 {
     if (selection_.empty()) return false;
@@ -592,6 +791,18 @@ bool Document::eraseLooseEdge(int index)
 
 bool Document::addEdge(const Vec3& a, const Vec3& b)
 {
+    const Snapshot before = snapshot();
+    const SelectionIds selected = selectionIds();
+    if (!addEdgeInternal(a, b)) return false;
+
+    reconcileEntities(selected);
+    record(before);
+    touch();
+    return true;
+}
+
+bool Document::addEdgeInternal(const Vec3& a, const Vec3& b)
+{
     const Vec3 start = snap(a);
     const Vec3 end = snap(b);
     if (glm::distance(start, end) <= kWeldTolerance) return false;
@@ -610,21 +821,31 @@ bool Document::addEdge(const Vec3& a, const Vec3& b)
             return false;
     }
 
-    const Snapshot before = snapshot();
-    const SelectionIds selected = selectionIds();
-
-    for (int face = 0; face < mesh_.faceCount(); ++face) {
-        if (!pointInFace(face, start) || !pointInFace(face, end)) continue;
-
-        // Cutting an existing face is the SketchUp behaviour: the edge becomes
-        // real geometry shared by the two halves.
-        if (cutFace(face, start, end)) {
-            reconcileEntities(selected);
-            record(before);
-            touch();
-            return true;
+    // Cutting an existing face is the SketchUp behaviour: the edge becomes real
+    // geometry shared by the two halves. A line may span more than one coplanar
+    // face, so cut every face it passes through, one at a time. Each cut can
+    // renumber the faces, hence the restart by index after every success.
+    bool cut = false;
+    for (int pass = 0; pass < 32; ++pass) {
+        bool cutSomething = false;
+        for (int face = 0; face < mesh_.faceCount() && !cutSomething; ++face) {
+            const std::vector<std::pair<double, double>> intervals =
+                intervalsInsideFace(mesh_, face, start, end);
+            for (const auto& interval : intervals) {
+                const Vec3 from = start + (end - start) * interval.first;
+                const Vec3 to = start + (end - start) * interval.second;
+                if (glm::distance(from, to) <= kOnEdgeTolerance) continue;
+                if (cutFace(face, from, to)) {
+                    cutSomething = true;
+                    cut = true;
+                    break;
+                }
+            }
         }
+        if (!cutSomething) break;
     }
+
+    if (cut) return true;
 
     for (const Segment& existing : looseEdges_) {
         const bool same = glm::distance(existing.a, start) <= kWeldTolerance &&
@@ -636,7 +857,71 @@ bool Document::addEdge(const Vec3& a, const Vec3& b)
 
     looseEdges_.push_back(Segment{start, end});
     closeLoops();
+    return true;
+}
+
+bool Document::addPolyline(const std::vector<Vec3>& points)
+{
+    if (points.size() < 2) return false;
+
+    const Snapshot before = snapshot();
+    const SelectionIds selected = selectionIds();
+    bool changed = false;
+    for (std::size_t i = 0; i + 1 < points.size(); ++i) {
+        if (addEdgeInternal(points[i], points[i + 1])) changed = true;
+    }
+    if (!changed) return false;
+
     reconcileEntities(selected);
+    record(before);
+    touch();
+    return true;
+}
+
+bool Document::setFaceColors(const std::vector<int>& faces, const Vec3& color)
+{
+    std::vector<int> ids;
+    for (int face : faces) {
+        const int id = mesh_.faceId(face);
+        if (id >= 0 && std::find(ids.begin(), ids.end(), id) == ids.end()) ids.push_back(id);
+    }
+    if (ids.empty()) return false;
+
+    const Snapshot before = snapshot();
+    bool changed = false;
+    for (int id : ids) {
+        const int face = mesh_.faceIndexById(id);
+        if (face < 0) continue;
+        if (mesh_.hasFaceColor(face) && mesh_.faceColor(face) == color) continue;
+        mesh_.setFaceColor(face, color);
+        changed = true;
+    }
+    if (!changed) return false;
+
+    record(before);
+    touch();
+    return true;
+}
+
+bool Document::clearFaceColors(const std::vector<int>& faces)
+{
+    std::vector<int> ids;
+    for (int face : faces) {
+        const int id = mesh_.faceId(face);
+        if (id >= 0 && std::find(ids.begin(), ids.end(), id) == ids.end()) ids.push_back(id);
+    }
+    if (ids.empty()) return false;
+
+    const Snapshot before = snapshot();
+    bool changed = false;
+    for (int id : ids) {
+        const int face = mesh_.faceIndexById(id);
+        if (face < 0 || !mesh_.hasFaceColor(face)) continue;
+        mesh_.clearFaceColor(face);
+        changed = true;
+    }
+    if (!changed) return false;
+
     record(before);
     touch();
     return true;
