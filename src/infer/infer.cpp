@@ -153,6 +153,9 @@ bool oppositeBoundaryHit(const Mesh& mesh, const Camera& camera, const InferQuer
     if (!query.anchor) return false;
 
     const Ray ray = camera.rayThrough(query.screen);
+    bool found = false;
+    double bestPixels = std::numeric_limits<double>::max();
+    SnapHit bestHit;
     for (int face = 0; face < mesh.faceCount(); ++face) {
         const Vec3 normal = mesh.faceNormal(face);
         const std::vector<int> loop = mesh.faceLoop(face);
@@ -282,14 +285,18 @@ bool oppositeBoundaryHit(const Mesh& mesh, const Camera& camera, const InferQuer
         }
 
         if (straightEdge >= 0) {
-            result = SnapHit{};
-            result.valid = true;
-            result.kind = SnapKind::Parallel;
-            result.point = straightPoint;
-            result.edge = straightEdge;
-            result.axis = glm::normalize(straightPoint - *query.anchor);
-            distance = straightDistance;
-            return true;
+            if (straightDistance < bestPixels) {
+                bestPixels = straightDistance;
+                bestHit = SnapHit{};
+                bestHit.valid = true;
+                bestHit.kind = SnapKind::Parallel;
+                bestHit.point = straightPoint;
+                bestHit.edge = straightEdge;
+                bestHit.face = face;
+                bestHit.axis = glm::normalize(straightPoint - *query.anchor);
+                found = true;
+            }
+            continue;
         }
 
         const double denom = glm::dot(ray.dir, normal);
@@ -366,16 +373,22 @@ bool oppositeBoundaryHit(const Mesh& mesh, const Camera& camera, const InferQuer
 
         if (hitHalfEdge < 0) continue;
 
-        distance = nearestOnScreen;
-
-        result = SnapHit{};
-        result.valid = true;
-        result.kind = SnapKind::OnEdge;
-        result.point = hitPoint;
-        result.edge = hitHalfEdge;
-        return true;
+        if (nearestOnScreen < bestPixels) {
+            bestPixels = nearestOnScreen;
+            bestHit = SnapHit{};
+            bestHit.valid = true;
+            bestHit.kind = SnapKind::OnEdge;
+            bestHit.point = hitPoint;
+            bestHit.edge = hitHalfEdge;
+            bestHit.face = face;
+            found = true;
+        }
     }
-    return false;
+
+    if (!found) return false;
+    result = bestHit;
+    distance = bestPixels;
+    return true;
 }
 
 }  // namespace
@@ -441,6 +454,38 @@ SnapHit infer(const InferQuery& query)
         result.pixelDistance = distance;
     };
 
+    // Geometry that another face covers still snaps (a line may be drawn to a
+    // corner you cannot see), but it must never beat geometry that is visible
+    // under the cursor: in a perspective view the far wall's seam can project
+    // onto the near wall's top edge, and it used to take the snap, which cut a
+    // cross-seam line short.
+    int hiddenRank = kRankNone;
+    double hiddenDistance = std::numeric_limits<double>::max();
+    SnapHit hiddenResult;
+
+    const auto hiddenUnder = [&](const SnapHit& hit) {
+        return query.mesh != nullptr && hiddenBehindFaces(*query.mesh, camera, hit.point);
+    };
+
+    const auto considerHidden = [&](const SnapHit& hit, int rank, double distance,
+                                    double allowedTolerance) {
+        if (!(distance <= allowedTolerance)) return;
+        if (rank > hiddenRank) return;
+        if (rank == hiddenRank && distance >= hiddenDistance) return;
+        hiddenRank = rank;
+        hiddenDistance = distance;
+        hiddenResult = hit;
+        hiddenResult.valid = true;
+        hiddenResult.pixelDistance = distance;
+    };
+
+    // A candidate picks its tier from whether a face covers it.
+    const auto considerSnap = [&](const SnapHit& hit, int rank, double distance,
+                                  double allowedTolerance) {
+        if (hiddenUnder(hit)) considerHidden(hit, rank, distance, allowedTolerance);
+        else consider(hit, rank, distance, allowedTolerance);
+    };
+
     // An explicit axis lock outranks every inference: the user asked for this
     // axis, so the point stays on it however far the cursor has strayed from
     // the projected line. It also works before the first click, where the axis
@@ -471,7 +516,7 @@ SnapHit infer(const InferQuery& query)
             hit.kind = SnapKind::Endpoint;
             hit.point = mesh->vertices()[vertex].position;
             hit.vertex = vertex;
-            consider(hit, kRankEndpoint, distance, tolerance);
+            considerSnap(hit, kRankEndpoint, distance, tolerance);
         }
 
         // One pass per undirected edge, for both midpoints and on-edge points.
@@ -503,8 +548,8 @@ SnapHit infer(const InferQuery& query)
                 hit.kind = SnapKind::Midpoint;
                 hit.point = midpoint;
                 hit.edge = h;
-                consider(hit, kRankMidpoint, glm::distance(midpointScreen, query.screen),
-                         tolerance);
+                considerSnap(hit, kRankMidpoint, glm::distance(midpointScreen, query.screen),
+                             tolerance);
             }
 
             SnapHit onEdge;
@@ -512,7 +557,7 @@ SnapHit infer(const InferQuery& query)
             const double worldT = worldEdgeParameter(camera, a, b, t);
             onEdge.point = a + (b - a) * worldT;
             onEdge.edge = h;
-            consider(onEdge, kRankOnEdge, distance, tolerance);
+            considerSnap(onEdge, kRankOnEdge, distance, tolerance);
         }
     }
 
@@ -612,14 +657,38 @@ SnapHit infer(const InferQuery& query)
         double distance = 0.0;
         const bool found = oppositeBoundaryHit(*mesh, camera, query, hit, distance);
         if (found) {
-            if (hit.kind == SnapKind::Parallel &&
-                (bestRank >= kRankOnEdge || distance < bestDistance)) {
+            // A midpoint on a neighbouring wall's seam can project right next
+            // to the boundary the cursor is pointing at, and its higher rank
+            // would then stop the line at the seam. If that midpoint is not on
+            // the anchor face's plane it belongs to a different surface, so the
+            // cross-face boundary wins even when it is a few pixels farther.
+            bool midpointOffPlane = false;
+            if (bestRank == kRankMidpoint && hit.face >= 0 && hit.face < mesh->faceCount()) {
+                const std::vector<int> loop = mesh->faceLoop(hit.face);
+                if (loop.size() >= 3) {
+                    const Vec3 origin = mesh->vertices()[loop.front()].position;
+                    const Vec3 normal = mesh->faceNormal(hit.face);
+                    midpointOffPlane =
+                        std::abs(glm::dot(result.point - origin, normal)) > kWeldTolerance;
+                }
+            }
+
+            if (hiddenUnder(hit)) {
+                considerHidden(hit, kRankOnEdge, distance, kOppositeEdgeTolerancePixels);
+            } else if (hit.kind == SnapKind::Parallel &&
+                       (bestRank >= kRankOnEdge || distance < bestDistance || midpointOffPlane)) {
                 bestRank = kRankOnEdge;
                 bestDistance = distance;
                 hit.pixelDistance = distance;
                 result = hit;
             } else if (bestRank > kRankOnEdge) {
                 consider(hit, kRankOnEdge, distance, kOppositeEdgeTolerancePixels);
+            } else if (bestRank == kRankMidpoint &&
+                       (midpointOffPlane || distance < bestDistance)) {
+                bestRank = kRankOnEdge;
+                bestDistance = distance;
+                hit.pixelDistance = distance;
+                result = hit;
             }
         }
     }
@@ -743,6 +812,14 @@ SnapHit infer(const InferQuery& query)
             if (closestOnAxisLine(camera, query, Vec3(0.0), axis, tolerance, hit, distance))
                 consider(hit, kRankAxisLine, distance, tolerance);
         }
+    }
+
+    // Hidden geometry answers only when the cursor is over nothing visible at
+    // all; every visible snap above it has already won.
+    if (bestRank > kRankOnEdge && hiddenRank <= kRankOnEdge) {
+        bestRank = hiddenRank;
+        bestDistance = hiddenDistance;
+        result = hiddenResult;
     }
 
     if (bestRank < kRankNone) return result;

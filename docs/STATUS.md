@@ -2,9 +2,94 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
-Last updated: 2026-11-26 (session 71: context menu, snapping, and move refinements)
+Last updated: 2026-11-27 (session 72: a line reaches the top edge across a seam)
 Current milestone: **M1–M6 — done**, edge fillets and multi-loop holes implemented
 Next milestone: reusable component instances and independent component definitions
+
+## Session 72 — a line reaches the top edge across a seam
+
+Reported twice. First: a cube with its top face extruded gives two volumes sharing a seam at mid
+height; a line drawn on a side wall from the bottom edge to the top edge stops at that seam, or
+starts from it, so the figure never gets the whole-height line. It worked only for
+midpoint-to-midpoint. Then, with **three** volumes stacked (two Ctrl pushes), the lines landed but
+only the bottom and top walls were cut — the line went missing in the middle band — or only the
+middle band was cut. The two halves had different causes.
+
+### What was wrong — the snap
+
+Inference ranked geometry that is hidden behind a face exactly like geometry that is visible
+under the cursor. In a close perspective view the far wall's seam (x = 0, hidden behind the near
+wall) projects about 12 px from the near wall's top edge, which is inside the opposite-boundary
+budget, and it took the snap. The line then ended at the middle edge and `addEdge` cut nothing —
+the second segment became a loose edge. The same loops place the first click, which is how a line
+could start at the seam instead of the bottom edge.
+
+### What was wrong — the cut, on three stacked volumes
+
+Each Ctrl-pulled volume keeps a private copy of its base rim lying exactly on the face below it
+(sessions 67–70). Drawing a full-height line splits every wall band, and `insertVertexOnEdge`
+split the middle band's rim at a point where that private rim coincides with the edge beneath.
+`addVertexWelded` returned the vertex already there, which put the middle wall's new edge on top
+of an edge that already held two faces (the volume below's wall and its cap). `rebuildFromLoops`
+refused that third face on one edge, `insertVertexOnEdge` returned -1, and `cutFace` gave up — the
+middle band was left uncut and the segment was dropped, because `addEdge` returns as soon as any
+cut succeeded. Which bands failed depended on where the new corner landed: a split that lines up
+with an edge below is refused, one that falls inside a segment below is fine. That is why some
+lines were cut everywhere, some in the middle only, and some only above and below.
+
+### Fixed
+
+- `infer()` keeps two candidate tiers. `considerSnap` asks `hiddenBehindFaces` and sends a covered
+  candidate to `considerHidden`; a hidden candidate is used only when nothing visible won at
+  `kRankOnEdge` or better. Hidden geometry still snaps when the cursor is over empty space, which
+  is what makes snapping through a surface useful (session 65 left inference alone for that
+  reason); it just never outranks what is under the cursor. The vertex, edge, midpoint and
+  cross-face candidates all use it.
+- `oppositeBoundaryHit` now keeps the candidate nearest the cursor across every coplanar face in
+  the region instead of returning the first face's answer, and records the face on the snap. A
+  midpoint that is off the plane of the face being drawn on no longer outranks the boundary hit.
+- `Mesh::insertVertexOnEdge` retries the split with a private vertex (`addVertex`, no welding)
+  when the welded one is refused. Welding still happens wherever it is valid, so a shared edge is
+  still stitched; the retry only keeps two coincident surfaces apart, which is the convention
+  Ctrl-pulled volumes already follow. The stray vertex from the refused attempt is pruned by the
+  rebuilding mesh.
+
+### Verification
+
+```
+cmake --build build        -> succeeds, no compiler warnings
+ctest --output-on-failure  -> 6/6 passed (render_smoke included)
+```
+
+New `tools_test::lineIgnoresAHiddenSeamOnTheFarWall`: two stacked volumes seen from a close
+perspective, the far wall's seam confirmed hidden and within the cross-face tolerance of the
+cursor, then a line from the bottom edge must reach the top edge (visible point, z = 2), and the
+click must cut both wall faces (13 faces, no loose edge, mesh valid). The same test file's
+`lineAcrossAStackedSeamReachesTheTopEdge` covers the wider views. Built against the previous
+`infer.cpp` the two together report 16 failing checks, so the tests pin the reported behaviour.
+
+New `tools_test::linesCutEveryStackedWallBand`: three stacked volumes, four full-height lines
+through the LineTool at x = 0.3, 0.7, 1.3 and 1.7. Each line must cut all three wall bands (3, 6,
+9, 12, 15 front-wall faces), leave no loose edge, and keep the mesh valid. On the previous
+`mesh.cpp` that test fails on lines 2–4 (8, 11 and 13 faces), which is exactly the reported
+"line missing in the middle". Vertex counts stay bounded: 24 before the lines, 28/34/38/44 after,
+because a refused weld adds one private vertex per coincident rim rather than accumulating. Saving
+the same model through `saveDocument`/`loadDocument` was checked by hand: 28 faces and 44
+vertices reopen as 28 faces and 44 vertices, valid, so the extra coincident rim vertices do not
+bring back the session-70 reload failure.
+
+### Limits
+
+- Not verified on screen: the snapping and the commit are checked geometrically, but the
+  interactive result was compiled only (no display server here).
+- At a very wide zoom the visible seam on the near wall can be as close to the cursor as the top
+  edge; a tie there still goes to the seam. That is the tolerance, not the hidden-geometry bug.
+- A Ctrl-pulled volume still keeps a private base rim, so the coincident faces it stands on
+  z-fight and the saved document carries duplicate vertices along that rim. This session only
+  stops those duplicates from blocking a cut; sharing one surface needs geometry in its own
+  context (groups/components owning a mesh), which is the next milestone.
+- The remaining WIP notes session 71 recorded (a line stopping at an intermediate edge while
+  drawing) are covered by the same test; nothing else in that session was reopened.
 
 ## Session 71 — context menu, snapping, and move refinements
 

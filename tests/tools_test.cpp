@@ -85,6 +85,21 @@ wb::InferQuery queryAt(const Camera& camera, const wb::Document& document, const
     return query;
 }
 
+/// The same query aimed at a screen point, the way a mouse move builds it, so a
+/// test can aim a few pixels off a projected point.
+wb::InferQuery queryAtScreen(const Camera& camera, const wb::Document& document,
+                             const glm::dvec2& screen, double tolerance = 10.0)
+{
+    wb::InferQuery query;
+    query.mesh = &document.mesh();
+    query.segments = &document.looseEdges();
+    query.guides = &document.guides();
+    query.camera = &camera;
+    query.tolerancePixels = tolerance;
+    query.screen = screen;
+    return query;
+}
+
 void rectangleWithTypedSize()
 {
     wb::Document document;
@@ -2138,6 +2153,222 @@ void lineSpansSeamsToTheFarEdge()
           "the split face snaps the same way as the whole one");
 }
 
+/// A full-height line on the side of two stacked volumes crosses the seam in
+/// the middle. The seam midpoint on the neighbouring wall can project within
+/// snap distance of the top edge, and the bottom face's far corner can be the
+/// first opposite-boundary candidate; neither may stop the line at the seam.
+void lineAcrossAStackedSeamReachesTheTopEdge()
+{
+    const auto stackedCube = [](wb::Document& document) {
+        document.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(2.0, 0.0, 0.0),
+                          wb::Vec3(2.0, 2.0, 0.0), wb::Vec3(0.0, 2.0, 0.0)});
+        const int top = document.extrudeFace(0, 1.0);
+        check(top >= 0, "the first volume is built");
+        check(document.extrudeFace(top, 1.0, true) >= 0, "a second volume is stacked");
+        check(document.mesh().faceCount() == 11,
+              "two volumes share a seam, got " + std::to_string(document.mesh().faceCount()));
+    };
+    const auto frontWalls = [](const wb::Document& document) {
+        int count = 0;
+        for (int face = 0; face < document.mesh().faceCount(); ++face)
+            if (document.mesh().faceNormal(face).y < -0.99) ++count;
+        return count;
+    };
+
+    {
+        wb::Document document;
+        stackedCube(document);
+        Camera camera;
+        camera.setViewport(800, 600);
+        camera.setTarget(wb::Vec3(1.0, 1.0, 1.0));
+        camera.setDistance(20.0);
+
+        wb::LineTool line(document);
+        line.activate();
+        check(!line.click(queryAt(camera, document, wb::Vec3(0.3, 0.0, 0.0), 10.0)),
+              "the line starts on the bottom edge");
+        check(line.snap().kind == wb::SnapKind::OnEdge,
+              "the start is an edge point, got " +
+                  std::string(wb::snapLabel(line.snap().kind)));
+
+        line.hover(queryAt(camera, document, wb::Vec3(1.3, 0.0, 2.0), 10.0));
+        check(near(line.snap().point.z, 2.0, 1e-6),
+              "the end reaches the top edge, got z=" +
+                  std::to_string(line.snap().point.z));
+        check(near(line.snap().point.y, 0.0, 1e-6),
+              "the end stays on the front wall, got y=" +
+                  std::to_string(line.snap().point.y));
+        check(line.snap().kind != wb::SnapKind::Midpoint,
+              "the end is not a seam midpoint, got " +
+                  std::string(wb::snapLabel(line.snap().kind)));
+        check(near(line.snap().point.x, 1.3, 0.05),
+              "the end follows the cursor along the top edge, got x=" +
+                  std::to_string(line.snap().point.x));
+
+        const int wallsBefore = frontWalls(document);
+        check(line.click(queryAt(camera, document, wb::Vec3(1.3, 0.0, 2.0), 10.0)),
+              "the full-height line is committed");
+        check(document.mesh().faceCount() == 13,
+              "both stacked wall faces are cut, got " +
+                  std::to_string(document.mesh().faceCount()));
+        check(frontWalls(document) == wallsBefore * 2,
+              "the front wall is split above and below the seam, got " +
+                  std::to_string(frontWalls(document)) + " faces");
+        check(document.looseEdges().empty(), "the line becomes a mesh edge");
+        checkValid(document, "after a full-height line across the seam");
+    }
+
+    {
+        // From a wider view the bottom face's far corner is inside the
+        // opposite-edge tolerance and used to answer before the front wall.
+        wb::Document document;
+        stackedCube(document);
+        Camera camera;
+        camera.setViewport(800, 600);
+        camera.setTarget(wb::Vec3(1.0, 1.0, 1.0));
+        camera.setDistance(30.0);
+
+        wb::LineTool line(document);
+        line.activate();
+        line.click(queryAt(camera, document, wb::Vec3(0.5, 0.0, 0.0), 10.0));
+        line.hover(queryAt(camera, document, wb::Vec3(1.3, 0.0, 2.0), 10.0));
+        check(near(line.snap().point.z, 2.0, 1e-6),
+              "a wider view still reaches the top edge, got z=" +
+                  std::to_string(line.snap().point.z));
+        check(near(line.snap().point.y, 0.0, 1e-6),
+              "the end stays on the front wall, got y=" +
+                  std::to_string(line.snap().point.y));
+        check(line.snap().kind != wb::SnapKind::Midpoint,
+              "the end is not a seam midpoint, got " +
+                  std::string(wb::snapLabel(line.snap().kind)));
+    }
+}
+
+/// In a perspective view the seam where two stacked volumes meet on the far
+/// wall projects onto the near wall's top edge. That seam is hidden behind the
+/// near wall, so it must not take the snap: the line used to end at the middle
+/// edge instead of reaching the top, and nothing was cut.
+void lineIgnoresAHiddenSeamOnTheFarWall()
+{
+    wb::Document document;
+    document.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(2.0, 0.0, 0.0),
+                      wb::Vec3(2.0, 2.0, 0.0), wb::Vec3(0.0, 2.0, 0.0)});
+    const int top = document.extrudeFace(0, 1.0);
+    check(document.extrudeFace(top, 1.0, true) >= 0, "a second volume is stacked");
+    check(document.mesh().faceCount() == 11, "two volumes share a seam");
+
+    // Close enough that the far wall (x = 0) is seen through the near one, the
+    // way the user was viewing the figure.
+    Camera camera;
+    camera.setViewport(800, 600);
+    camera.setTarget(wb::Vec3(1.0, 1.0, 1.0));
+    camera.setDistance(5.0);
+
+    // Aim at the top edge of the near wall, four pixels inside it and a little
+    // to the side.
+    glm::dvec2 cursor{0.0};
+    check(camera.project(wb::Vec3(1.6, 0.0, 2.0), cursor), "the top edge is in view");
+    cursor.y += 5.0;
+
+    // The far wall's seam projects inside the opposite-boundary tolerance of
+    // the cursor and is hidden. This is what used to capture the snap.
+    int seamEdge = -1;
+    wb::Vec3 seamPoint{0.0};
+    for (int halfEdge = 0; halfEdge < document.mesh().halfEdgeCount() && seamEdge < 0;
+         ++halfEdge) {
+        const wb::HalfEdge& edge = document.mesh().halfEdges()[halfEdge];
+        if (edge.next < 0) continue;
+        const wb::Vec3 a = document.mesh().vertices()[edge.origin].position;
+        const wb::Vec3 b = document.mesh().vertices()[document.mesh().halfEdges()[edge.next].origin]
+                               .position;
+        if (std::abs(a.x) > 1e-9 || std::abs(b.x) > 1e-9) continue;  // the far wall
+        if (std::abs(a.z - 1.0) > 1e-9 || std::abs(b.z - 1.0) > 1e-9) continue;  // the seam
+
+        const wb::Vec3 nearest = wb::closestPointOnHalfEdge(document.mesh(), camera, halfEdge,
+                                                            cursor);
+        glm::dvec2 screen{0.0};
+        if (!camera.project(nearest, screen)) continue;
+        if (glm::distance(screen, cursor) > 28.0) continue;  // opposite-edge tolerance
+        seamEdge = halfEdge;
+        seamPoint = nearest;
+    }
+    check(seamEdge >= 0, "the far wall's seam is a cross-face candidate under the cursor");
+    check(wb::hiddenBehindFaces(document.mesh(), camera, seamPoint),
+          "the far wall's seam is hidden behind the near wall");
+
+    wb::LineTool line(document);
+    line.activate();
+    line.click(queryAt(camera, document, wb::Vec3(1.5, 0.0, 0.0), 10.0));
+    check(line.hasAnchor(), "the line starts on the bottom edge");
+
+    line.hover(queryAtScreen(camera, document, cursor, 10.0));
+    check(near(line.snap().point.z, 2.0, 1e-6),
+          "the end reaches the top edge, got z=" + std::to_string(line.snap().point.z));
+    check(near(line.snap().point.y, 0.0, 1e-6),
+          "the end stays on the near wall, got y=" + std::to_string(line.snap().point.y));
+    check(near(line.snap().point.x, 1.6, 0.05),
+          "the end follows the cursor along the top edge, got x=" +
+              std::to_string(line.snap().point.x));
+    check(!wb::hiddenBehindFaces(document.mesh(), camera, line.snap().point),
+          "the end is visible, not a hidden edge");
+
+    check(line.click(queryAtScreen(camera, document, cursor, 10.0)),
+          "the full-height line is committed");
+    check(document.mesh().faceCount() == 13,
+          "both stacked wall faces are cut, got " +
+              std::to_string(document.mesh().faceCount()));
+    check(document.looseEdges().empty(), "the line becomes a mesh edge");
+    checkValid(document, "after a line that crosses the hidden seam");
+}
+
+/// Three volumes stacked with Ctrl pushes share two seams. A full-height line on
+/// one side has to cut the wall of every volume: the middle band's base rim lies
+/// on the face below it, and welding the split there used to be refused, which
+/// left the line missing in the middle (or only drawn in one band).
+void linesCutEveryStackedWallBand()
+{
+    wb::Document document;
+    document.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(2.0, 0.0, 0.0),
+                      wb::Vec3(2.0, 2.0, 0.0), wb::Vec3(0.0, 2.0, 0.0)});
+    const int first = document.extrudeFace(0, 1.0);
+    const int second = document.extrudeFace(first, 1.0, true);
+    check(second >= 0, "a second volume is stacked");
+    check(document.extrudeFace(second, 1.0, true) >= 0, "a third volume is stacked");
+    check(document.mesh().faceCount() == 16,
+          "three volumes, got " + std::to_string(document.mesh().faceCount()));
+
+    const auto frontWalls = [](const wb::Document& doc) {
+        int count = 0;
+        for (int face = 0; face < doc.mesh().faceCount(); ++face)
+            if (doc.mesh().faceNormal(face).y < -0.99) ++count;
+        return count;
+    };
+    check(frontWalls(document) == 3, "one front wall per volume");
+
+    Camera camera;
+    camera.setViewport(800, 600);
+    camera.setTarget(wb::Vec3(1.0, 1.0, 1.5));
+    camera.setDistance(8.0);
+
+    int drawn = 0;
+    for (const double x : {0.3, 0.7, 1.3, 1.7}) {
+        wb::LineTool line(document);
+        line.activate();
+        line.click(queryAt(camera, document, wb::Vec3(x, 0.0, 0.0), 10.0));
+        check(near(line.anchor().z, 0.0, 1e-6), "the line starts on the bottom edge");
+        line.click(queryAt(camera, document, wb::Vec3(x, 0.0, 3.0), 10.0));
+        check(near(line.snap().point.z, 3.0, 1e-6),
+              "the line ends on the top edge, got z=" + std::to_string(line.snap().point.z));
+        ++drawn;
+        check(frontWalls(document) == 3 * (drawn + 1),
+              "line " + std::to_string(drawn) + " cuts all three walls, got " +
+                  std::to_string(frontWalls(document)) + " faces");
+        check(document.looseEdges().empty(),
+              "line " + std::to_string(drawn) + " becomes mesh edges, not loose segments");
+        checkValid(document, "after a full-height line on stacked volumes");
+    }
+}
+
 /// Escape abandons the action the tool is part-way through, not the tool: every
 /// multi-step tool reports its pending state and clears it when it is restarted.
 void toolsAbandonAHalfFinishedAction()
@@ -2868,6 +3099,9 @@ int main()
     componentEditScopesSelection();
     editingAComponentCapturesNewFaces();
     lineSpansSeamsToTheFarEdge();
+    lineAcrossAStackedSeamReachesTheTopEdge();
+    lineIgnoresAHiddenSeamOnTheFarWall();
+    linesCutEveryStackedWallBand();
     stableIdsKeepSelectionAndGroups();
     selectionSurvivesUndo();
     coplanarOverlapAndSpanningLine();

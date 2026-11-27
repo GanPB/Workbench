@@ -747,50 +747,63 @@ int Mesh::insertVertexOnEdge(int from, int to, const Vec3& position)
         holes.push_back(std::move(all));
     }
 
+    std::vector<int> faceIds;
+    faceIds.reserve(faces_.size());
+    for (const Face& face : faces_) faceIds.push_back(face.id);
+
     // Every face on the edge gets the new vertex, not just the first one found:
     // an edge of a solid is shared, and putting the vertex into only one of the
     // two loops leaves the other face spanning the old edge, so a later
     // splitFace finds no such corner in it. Hole cycles are part of the edge
     // network too.
-    const auto placeholder = [&loops, &holes](int a, int b) {
-        bool inserted = false;
-        const auto tryLoop = [&](std::vector<int>& loop) {
+    //
+    // `weld` reuses an existing vertex at this position, which is what stitches
+    // a split into the geometry meeting there. A Ctrl-pulled volume keeps a
+    // private copy of its base rim lying on the face below it, though, so
+    // welding a split of that rim would put a third face on the edge beneath
+    // and rebuildFromLoops rightly refuses; the split is then retried with its
+    // own vertex, and the two surfaces stay separate the way they already were.
+    const auto split = [&](bool weld) -> int {
+        std::vector<std::vector<int>> attemptLoops = loops;
+        std::vector<std::vector<std::vector<int>>> attemptHoles = holes;
+
+        const auto tryLoop = [from, to](std::vector<int>& loop) {
             const std::size_t count = loop.size();
             for (std::size_t i = 0; i < count; ++i) {
                 const int x = loop[i];
                 const int y = loop[(i + 1) % count];
-                if ((x == a && y == b) || (x == b && y == a)) {
+                if ((x == from && y == to) || (x == to && y == from)) {
                     loop.insert(loop.begin() + static_cast<std::ptrdiff_t>(i) + 1, -1);
-                    inserted = true;
                     return true;
                 }
             }
             return false;
         };
-        for (std::vector<int>& loop : loops) tryLoop(loop);
-        for (std::vector<std::vector<int>>& faceHoles : holes)
-            for (std::vector<int>& hole : faceHoles) tryLoop(hole);
-        return inserted;
+
+        bool placeholder = false;
+        for (std::vector<int>& loop : attemptLoops)
+            placeholder = tryLoop(loop) || placeholder;
+        for (std::vector<std::vector<int>>& faceHoles : attemptHoles)
+            for (std::vector<int>& hole : faceHoles) placeholder = tryLoop(hole) || placeholder;
+        if (!placeholder) return -1;
+
+        const int vertex = weld ? addVertexWelded(position) : addVertex(position);
+        const auto replacePlaceholder = [vertex](std::vector<int>& loop) {
+            for (int& index : loop) {
+                if (index == -1) index = vertex;
+            }
+        };
+        for (std::vector<int>& loop : attemptLoops) replacePlaceholder(loop);
+        for (std::vector<std::vector<int>>& faceHoles : attemptHoles)
+            for (std::vector<int>& hole : faceHoles) replacePlaceholder(hole);
+
+        if (!rebuildFromLoops(attemptLoops, faceIds, &attemptHoles)) return -1;
+        return vertex;
     };
 
-    if (!placeholder(from, to)) return -1;
-
-    const int vertex = addVertexWelded(position);
-    const auto replacePlaceholder = [vertex](std::vector<int>& loop) {
-        for (int& index : loop) {
-            if (index == -1) index = vertex;
-        }
-    };
-    for (std::vector<int>& loop : loops) replacePlaceholder(loop);
-    for (std::vector<std::vector<int>>& faceHoles : holes)
-        for (std::vector<int>& hole : faceHoles) replacePlaceholder(hole);
-
-    std::vector<int> faceIds;
-    faceIds.reserve(faces_.size());
-    for (const Face& face : faces_) faceIds.push_back(face.id);
-
-    if (!rebuildFromLoops(loops, faceIds, &holes)) return -1;
-    return vertex;
+    const int welded = split(true);
+    if (welded >= 0) return welded;
+    return split(false);
 }
 
 int Mesh::splitEdge(int halfEdge, const Vec3& position)
