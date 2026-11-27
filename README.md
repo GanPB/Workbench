@@ -1,9 +1,14 @@
 # Workbench
 
-A native desktop 3D sketching tool for planar polyhedral models, built with Qt Widgets and OpenGL.
+[![C++20](https://img.shields.io/badge/C%2B%2B-20-00599C?logo=cplusplus&logoColor=white)](https://en.cppreference.com/w/cpp/20)
+[![Qt Widgets](https://img.shields.io/badge/Qt-Widgets-41CD52?logo=qt&logoColor=white)](https://doc.qt.io/qt-6/qtwidgets-index.html)
+[![OpenGL](https://img.shields.io/badge/OpenGL-3.3-5586A4?logo=opengl&logoColor=white)](https://www.khronos.org/opengl/)
+
+**A native desktop tool for quick, hands-on 3D sketching.** Draw planar shapes, edit faces,
+and build forms with a focused workflow:
 
 ```text
-draw → split faces → push/pull → assemble
+Draw → Split → Push/Pull → Assemble
 ```
 
 - Line, rectangle, circle, polygon, and arc drawing with endpoint, midpoint, edge, axis, parallel,

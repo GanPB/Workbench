@@ -2,9 +2,18 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
-Last updated: 2026-11-27 (session 73: a rectangle can fill an opening)
+Last updated: 2026-11-27 (session 74: documentation polish merged with the tool work)
 Current milestone: **M1–M6 — done**, edge fillets and multi-loop holes implemented
 Next milestone: reusable component instances and independent component definitions
+
+## Session 74 — documentation polish
+
+- Refined the README introduction and added C++20, Qt Widgets, and OpenGL badges.
+- Tightened the User Guide introduction and launch requirements: one sentence on the workflow, the
+  unit rule stated once, a build-and-launch heading, and a shorter note on the render checks.
+- Written on a branch that diverged from the tool work below, so the two histories are joined by a
+  merge commit. That branch could not create a GL context and left its checks at five of six; here
+  `ctest --output-on-failure` passes 6/6 after the merge.
 
 ## Session 73 — a rectangle can fill an opening
 
