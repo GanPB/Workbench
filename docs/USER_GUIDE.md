@@ -66,14 +66,14 @@ more columns rather than hiding the ones at the bottom. The following shortcuts 
 
 | Tool | Shortcut | Use |
 |---|---:|---|
-| Select | Space | Select faces, edges, or vertices; drag a box for faces |
-| Eraser | E | Remove a face, an edge, a drawn line, or a label |
+| Select | Space | Select faces, edges, vertices, or points; drag a box for faces |
+| Eraser | E | Remove a face, an edge, a drawn line, a point, or a label |
 | Line | L | Draw connected segments; a closed loop becomes a face |
 | Rectangle | R | Draw a rectangle on the ground, a face, or an opening |
 | Circle | C | Draw a 24-segment polygonal circle |
 | Polygon | G | Draw a six-sided polygon |
 | Push/Pull | P | Extrude a planar face or move a connected face |
-| Move | M | Move selected faces, edges, or vertices |
+| Move | M | Move selected faces, edges, vertices, or points |
 | Rotate | Q | Turn the selection around the vertical axis through a pivot |
 | Scale | S | Scale the selection uniformly about a pivot |
 | Tape Measure | T | Measure between two points and leave a guide line |
@@ -138,12 +138,29 @@ be collapsed onto its own opposite wall this way: the degenerate side faces are 
 guard stops a push from turning a solid inside out: pushing a box top past its bottom is refused and
 the box is unchanged.
 
+### Points
+
+A point is its own object. Click once with the Line tool and then finish the action — press Escape,
+right-click, or pick another tool — and the start point stays behind as a **point**: a click that
+marked a spot is not lost with the abandoned line. Clicking the same spot twice does the same, so a
+zero-length line is a point rather than an edge. The dot appears only while the cursor is over it
+(and stays visible in blue while it is selected), so a model with many points does not become
+speckled; the amber colour keeps it distinct from the green endpoint and blue midpoint markers that
+appear while drawing.
+Select it with the pointer (the Properties panel shows its coordinates), move it with the Move
+tool, and remove it with the Eraser or Delete. While drawing, inference snaps to a point exactly as
+it does to a vertex, so a line or shape can start or end on one; the snap marker is amber, like the
+point itself. A point is not part of the mesh: moving or erasing one leaves the faces and edges
+around it exactly as they were.
+
 ### Eraser
 
 Click a face to remove it, or a text label to remove the annotation. Hover an edge first: the edge
 under the cursor is highlighted, and clicking it removes the edge. Two coplanar faces that share that edge heal back into one face, so
 the line that split a face can be erased again. A hard edge, such as the corner of a box, takes its
-two faces with it; a border edge takes the single face behind it. Every erase is one undo step.
+two faces with it; a border edge takes the single face behind it. Drawing that hard edge back with
+the Line tool restores both faces: each one's remaining boundary is a closed loop still in the mesh,
+and the new segment closes it again. Every erase is one undo step.
 
 ### Fillets on faces with openings
 
@@ -167,8 +184,10 @@ that is itself part of an opening's boundary is still refused.
   Colour and the group actions apply to everything selected. The menu header reports how many
   faces, edges or vertices are selected. Right-clicking unselected geometry replaces the selection
   with it, as before.
-- Press Delete to remove the selected faces, edges or vertices as one undo step. Deleting a vertex
-  takes the faces around it with it.
+- Press Delete to remove the selected faces, edges or vertices as one undo step. Deleting the
+  endpoint of a line drawn across a face dissolves that line: the two faces heal back into one and
+  the boundary closes up. A vertex with no line through it is a corner, and deleting it takes the
+  faces around it with it.
 - Select first, then press M to move the selection.
 - With nothing selected, Move selects the entity under the first click.
 - A move is a ground-plane operation. The cursor chooses where the selection goes in plan, and it

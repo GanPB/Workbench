@@ -31,6 +31,7 @@ wb::Document makeDocument()
     document.addEdge(wb::Vec3(9.0, 0.0, 0.0), wb::Vec3(11.0, 0.0, 0.0));
     document.addGuide(wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(0.0, 0.0, 2.0));
     document.addText(wb::Vec3(1.0, 1.5, 0.0), "Front door");
+    document.addPoint(wb::Vec3(5.0, 5.0, 1.0));
     document.setFaceColors({0}, wb::Vec3(0.2, 0.7, 0.3));
     document.createGroup({0}, "Walls 2");
     document.clearHistory();
@@ -49,6 +50,14 @@ void roundTrip()
     check(wb::loadDocument(loaded, stream, &error), "loading succeeds: " + error);
 
     check(loaded.mesh().faceCount() == 1, "the face comes back");
+    check(loaded.points().size() == 1, "the point comes back, got " +
+                                          std::to_string(loaded.points().size()));
+    if (loaded.points().size() == 1) {
+        check(near(loaded.points().front().position.x, 5.0) &&
+                  near(loaded.points().front().position.y, 5.0) &&
+                  near(loaded.points().front().position.z, 1.0),
+              "the point keeps its position");
+    }
     check(loaded.mesh().vertexCount() == 4, "four corners come back, got " +
                                                 std::to_string(loaded.mesh().vertexCount()));
     check(loaded.mesh().edgeCount() == 4, "four edges come back, got " +

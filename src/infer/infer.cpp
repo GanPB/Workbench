@@ -417,6 +417,7 @@ const char* snapLabel(SnapKind kind)
 {
     switch (kind) {
         case SnapKind::Endpoint: return "Endpoint";
+        case SnapKind::Point: return "Point";
         case SnapKind::Midpoint: return "Midpoint";
         case SnapKind::OnEdge: return "On Edge";
         case SnapKind::Parallel: return "Parallel";
@@ -558,6 +559,26 @@ SnapHit infer(const InferQuery& query)
             onEdge.point = a + (b - a) * worldT;
             onEdge.edge = h;
             considerSnap(onEdge, kRankOnEdge, distance, tolerance);
+        }
+    }
+
+    // Stand-alone points. They rank with endpoints: they are what the user
+    // pinned on purpose, so a drawing can start or end exactly on one. Mesh
+    // vertices are considered first, so where a point sits on a corner the
+    // geometry keeps the snap at equal distance.
+    if (query.points) {
+        for (std::size_t i = 0; i < query.points->size(); ++i) {
+            const Vec3 point = (*query.points)[i].position;
+            glm::dvec2 screen;
+            if (!camera.project(point, screen)) continue;
+            const double distance = glm::distance(screen, query.screen);
+            if (distance > tolerance) continue;
+
+            SnapHit hit;
+            hit.kind = SnapKind::Point;
+            hit.point = point;
+            hit.marker = static_cast<int>(i);
+            considerSnap(hit, kRankEndpoint, distance, tolerance);
         }
     }
 

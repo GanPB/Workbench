@@ -14,6 +14,7 @@
 #include <QSurfaceFormat>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 
@@ -598,6 +599,72 @@ int main(int argc, char** argv)
             std::printf("render_smoke: the snap marker is not drawn over the face\n");
             ok = false;
         }
+    }
+
+    // --- A point drawn on its own: an amber dot in the overlay pass ---------
+    // The viewport draws a point as a small camera-facing disc in amber, so it
+    // reads differently from the green endpoint and blue midpoint snap markers.
+    // Reproduce that marker here: the overlay fill path and the colour both get
+    // exercised.
+    {
+        wb::Document pointDocument;
+        pointDocument.addPoint({2.0, 1.5, 0.0});
+
+        Camera pointCamera;
+        pointCamera.setViewport(kWidth, kHeight);
+        pointCamera.setTarget({2.0, 1.5, 0.0});
+        pointCamera.setDistance(14.0);
+
+        const wb::Vec3 point = pointDocument.points().front().position;
+        const wb::Vec3 normal = glm::normalize(pointCamera.eye() - pointCamera.target());
+        const double size = 4.0 * pointCamera.worldPerPixelAt(point);
+        const wb::Vec3 helper = std::abs(normal.z) < 0.9 ? wb::Vec3(0.0, 0.0, 1.0)
+                                                          : wb::Vec3(0.0, 1.0, 0.0);
+        const wb::Vec3 u = glm::normalize(glm::cross(normal, helper));
+        const wb::Vec3 v = glm::cross(normal, u);
+
+        constexpr int kMarkerSegments = 24;
+        constexpr double kTwoPiTest = 6.283185307179586476925286766559;
+        std::vector<float> fill;
+        const auto push = [&fill](const wb::Vec3& p) {
+            fill.push_back(static_cast<float>(p.x));
+            fill.push_back(static_cast<float>(p.y));
+            fill.push_back(static_cast<float>(p.z));
+            fill.push_back(0.76f);
+            fill.push_back(0.43f);
+            fill.push_back(0.06f);
+        };
+        for (int i = 0; i < kMarkerSegments; ++i) {
+            const double a0 = kTwoPiTest * i / kMarkerSegments;
+            const double a1 = kTwoPiTest * (i + 1) / kMarkerSegments;
+            push(point);
+            push(point + (u * std::cos(a0) + v * std::sin(a0)) * size);
+            push(point + (u * std::cos(a1) + v * std::sin(a1)) * size);
+        }
+
+        meshRenderer.setMesh(&gl, wb::triangulate(pointDocument.mesh()));
+        meshRenderer.setOverlay(&gl, {});
+        meshRenderer.setOverlayFill(&gl, fill);
+        renderFrame(gl, grid, pointCamera, &meshRenderer);
+
+        const QImage pointFrame = fbo.toImage().convertToFormat(QImage::Format_RGB32);
+        pointFrame.save(QStringLiteral("render_point.png"));
+
+        int pointX = 0;
+        int pointY = 0;
+        if (!projectToPixel(pointCamera.viewProjection(), point, pointX, pointY)) {
+            std::printf("render_smoke: the point projects off-screen\n");
+            ok = false;
+        } else {
+            const QRgb pixel = pointFrame.pixel(pointX, pointY);
+            std::printf("render_smoke: point marker rgb %d,%d,%d at (%d,%d)\n", qRed(pixel),
+                        qGreen(pixel), qBlue(pixel), pointX, pointY);
+            if (qRed(pixel) < 120 || qRed(pixel) < qBlue(pixel) + 60) {
+                std::printf("render_smoke: the point marker is not drawn in amber\n");
+                ok = false;
+            }
+        }
+        meshRenderer.setOverlayFill(&gl, {});
     }
 
     // --- A face with an opening must not be filled across it ----------------

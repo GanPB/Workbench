@@ -15,6 +15,7 @@ class QFrame;
 class QGridLayout;
 class QLabel;
 class QLineEdit;
+class QShowEvent;
 class QToolButton;
 class PropertiesPanel;
 class CollectionsPanel;
@@ -34,6 +35,7 @@ public:
 protected:
     bool eventFilter(QObject* watched, QEvent* event) override;
     void closeEvent(QCloseEvent* event) override;
+    void showEvent(QShowEvent* event) override;
 
 private slots:
     void newDocument();
@@ -102,6 +104,8 @@ private:
     /// Tool shortcuts, disabled while the Text tool is running so letters can
     /// be typed into a label instead of switching tools.
     QList<QAction*> shortcutActions_;
+    /// Whether the first show has already handed the keyboard to the viewport.
+    bool canvasFocused_ = false;
 
     QAction* newAct_ = nullptr;
     QAction* openAct_ = nullptr;

@@ -15,13 +15,18 @@ struct Selection {
     std::vector<int> faces;
     std::vector<int> edges;
     std::vector<int> vertices;
+    std::vector<int> points;
 
-    bool empty() const { return faces.empty() && edges.empty() && vertices.empty(); }
+    bool empty() const
+    {
+        return faces.empty() && edges.empty() && vertices.empty() && points.empty();
+    }
     void clear()
     {
         faces.clear();
         edges.clear();
         vertices.clear();
+        points.clear();
     }
 };
 
@@ -130,8 +135,9 @@ public:
     bool scaleVertices(const std::vector<int>& vertices, const Vec3& pivot,
                        const Vec3& factors);
 
-    /// Eraser on the current selection, as one undo step. Deleting a vertex
-    /// removes the faces around it, the way SketchUp's Delete does.
+    /// Eraser on the current selection, as one undo step. Deleting the endpoint
+    /// of a line drawn across a face dissolves that line and heals the faces; a
+    /// vertex with no seam through it is a corner, and takes its faces with it.
     bool deleteSelection();
 
     /// Copies selected faces by `delta` in one undoable edit. The copies are
@@ -143,6 +149,15 @@ public:
     bool addGuide(const Vec3& a, const Vec3& b);
     bool eraseGuide(int index);
     const std::vector<Segment>& guides() const { return guides_; }
+
+    /// A point on its own, as one undo step. Returns its index, or -1 when a
+    /// point is already at that position (within the weld tolerance) or when
+    /// the position is not finite.
+    int addPoint(const Vec3& position);
+    /// Moves the given points by `delta`, as one undo step.
+    bool movePoints(const std::vector<int>& points, const Vec3& delta);
+    bool erasePoint(int index);
+    const std::vector<PointMarker>& points() const { return points_; }
 
     /// Text: a screen-facing label anchored at a model point.
     bool addText(const Vec3& position, const std::string& text);
@@ -210,6 +225,7 @@ private:
         std::vector<Segment> looseEdges;
         std::vector<Segment> guides;
         std::vector<TextLabel> texts;
+        std::vector<PointMarker> points;
         std::vector<Group> groups;
         std::vector<Component> components;
         Selection selection;
@@ -223,6 +239,7 @@ private:
         std::vector<int> faces;
         std::vector<int> edges;
         std::vector<int> vertices;
+        std::vector<int> points;
     };
 
     static constexpr std::size_t kMaxUndo = 100;
@@ -238,8 +255,8 @@ private:
     void touch() { ++revision_; }
     Snapshot snapshot() const
     {
-        return Snapshot{mesh_, looseEdges_, guides_, texts_, groups_, components_, selection_,
-                        nextGroupId_, nextComponentId_};
+        return Snapshot{mesh_,       looseEdges_, guides_,        texts_,          points_,
+                        groups_,     components_, selection_,     nextGroupId_,    nextComponentId_};
     }
     /// Records the state before an edit. Call only once the edit is committed,
     /// so a refused operation never leaves an undo step behind.
@@ -264,10 +281,16 @@ private:
     /// Returns the number of faces created.
     int closeLoops();
 
+    /// Gives back the faces an erased hard edge took with it. A new segment
+    /// closes a flat loop with existing edges wherever a face is missing; each
+    /// empty loop it closes is filled. Returns the number of faces created.
+    int healLoops(const Vec3& a, const Vec3& b);
+
     Mesh mesh_;
     std::vector<Segment> looseEdges_;
     std::vector<Segment> guides_;
     std::vector<TextLabel> texts_;
+    std::vector<PointMarker> points_;
     std::vector<Group> groups_;
     std::vector<Component> components_;
     Selection selection_;

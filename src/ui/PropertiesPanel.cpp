@@ -156,7 +156,7 @@ void PropertiesPanel::setDocument(const wb::Document& document, wb::Unit unit)
     const wb::Selection& selection = document.selection();
     const wb::Mesh& mesh = document.mesh();
     const std::size_t total = selection.faces.size() + selection.edges.size() +
-                              selection.vertices.size();
+                              selection.vertices.size() + selection.points.size();
 
     if (total == 0) {
         summary_->setText(tr("Nothing selected"));
@@ -215,6 +215,16 @@ void PropertiesPanel::setDocument(const wb::Document& document, wb::Unit unit)
                          .arg(coordinate(mesh.vertices()[vertex].position, unit));
     } else if (!selection.vertices.empty()) {
         lines << tr("<b>%1 vertices</b>").arg(selection.vertices.size());
+    }
+
+    if (selection.points.size() == 1) {
+        const int point = selection.points.front();
+        if (point >= 0 && point < static_cast<int>(document.points().size()))
+            lines << tr("<b>Point</b>")
+                  << tr("Position: %1")
+                         .arg(coordinate(document.points()[point].position, unit));
+    } else if (!selection.points.empty()) {
+        lines << tr("<b>%1 points</b>").arg(selection.points.size());
     }
 
     details_->setText(lines.join(QStringLiteral("<br>")));

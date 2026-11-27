@@ -2,9 +2,331 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
-Last updated: 2026-11-27 (session 75: free movement, and what push/pull does at an opening)
+Last updated: 2026-11-27 (session 81: deleting a line endpoint heals the faces)
 Current milestone: **M1–M6 — done**, edge fillets and multi-loop holes implemented
 Next milestone: reusable component instances and independent component definitions
+
+## Session 81 — deleting a line endpoint dissolves the line
+
+Reported: a line drawn from the bottom edge to the top edge of a square splits it in two. Selecting
+one endpoint and pressing Delete removed the whole edge and both faces; it should remove only the
+endpoint and, with it, the line, leaving one square again.
+
+### Cause
+
+Those endpoints are mesh vertices created by the cut, not stand-alone points.
+`Document::deleteSelection` handled every selected vertex the same way: it collected the faces
+that use the vertex and removed all of them. Across a face those are both halves, so the square
+disappeared.
+
+### Fixed
+
+- Vertex deletion now looks for a **coplanar seam** through the vertex (an edge with a face on each
+  side and the same plane on both) and erases it with `Mesh::eraseEdge`. That removes the drawn
+  line, heals the two halves into one face, drops the now-unused endpoint and joins the two
+  boundary edges it had split — exactly the shape the user had before drawing. A vertex that has
+  more than one such seam (a crossing) dissolves them one by one, always re-finding the next edge
+  by vertex because every erase rebuilds the mesh.
+- A vertex with no coplanar seam through it is a corner of the surface, not a line endpoint; it
+  keeps the previous behaviour of taking the faces around it. That keeps cube-corner deletion as
+  it was.
+
+### Verification
+
+```
+cmake --build build        -> succeeds, no compiler warnings
+ctest --output-on-failure  -> 6/6 passed (render_smoke included)
+```
+
+New `tools_test::deletingACutEndpointDissolvesTheLine`: a 4 x 2 square, a line at x = 2 through it
+(2 faces, 6 vertices, 7 edges). Select the bottom endpoint, Delete: 1 face, 4 vertices, 4 edges,
+area 8, valid mesh; undo restores the line; the top endpoint does the same. A box corner in the
+same test still removes its three faces. Measured against the previous `deleteSelection` (stashed
+for the run), the test fails five checks: the square becomes 0 faces, 0 vertices and 0 edges — the
+reported disappearance.
+
+### Limits
+
+- Not verified on screen (no display server here): the fix is in the document, checked through
+  `SelectTool` + Delete only.
+- A line that ends on an edge shared with a wall has its seam dissolved, but the endpoint stays as
+  a boundary vertex of that wall; it is not removed along with the wall's geometry.
+- Only coplanar seams are dissolved. A crease through the vertex is left to the old corner rule.
+
+## Session 80 — a point on an edge deletes cleanly
+
+Requested: a point made with the line tool on an edge could be selected but not deleted; trying
+to delete it removed the edge instead.
+
+### Cause
+
+Selection and the eraser used different tolerances for the same dot. `SelectTool::hover` picked a
+point within `query.tolerancePixels` (10 px by default), while `EraserTool::findTarget` used a
+hard-coded 8 px for points, then fell through to mesh edges at 6 px (and a hard edge takes the
+faces it holds). A click 8–10 px from a point lying on an edge therefore *selected* the point but
+*erased* the edge under it. The Delete key worked, because it acts on the selection; the eraser did
+not.
+
+### Fixed
+
+- The eraser now picks points with the same `query.tolerancePixels` as selection: a dot the pointer
+  can select is the dot the eraser removes.
+- `Viewport::contextMenuEvent` now asks the selection tool for its pick and prefers a **selected**
+  point under the cursor over a selected vertex, edge or face. Before this, right-clicking a
+  selected point that lay on an edge (which is common) could resolve the target to the edge and its
+  Delete action removed the edge. The rest of the preference chain (selected vertex, edge, face,
+  then the pointer's pick) is unchanged.
+
+### Verification
+
+```
+cmake --build build        -> succeeds, no compiler warnings
+ctest --output-on-failure  -> 6/6 passed (render_smoke included)
+```
+
+New `tools_test::pointsOnAnEdgeCanBeDeleted`, inside session 79's test block: a plate, a point left
+by the line tool on its bottom edge; Select hover and click take the point (no edge in the
+selection); Delete removes the point and leaves the plate, edge and vertices untouched (undo brings
+it back); the eraser at the dot removes the point, not the edge; and a cursor **9 px along the edge
+from the dot** still selects the point and the eraser still finds the point and removes it without
+touching the edge. Measured with the eraser's old 8 px point tolerance and everything else
+unchanged, the 9 px block fails four checks: selection still takes the point, but the eraser does
+not find it, falls through to the face under it, leaves the point in place and erases the plate
+(0 edges left) — the reported behaviour.
+
+### Limits
+
+- Not verified on screen (no display server here): the context-menu path is Qt code, compiled only.
+  The tolerance and Delete paths are checked through the tools and the document.
+- A point beyond the tolerance is still treated as the geometry under it, which is the normal
+  picking rule; the fix only makes the eraser agree with selection about "near enough".
+
+## Session 79 — a point is a snap target
+
+Requested by continuing after session 78: the limit both point sessions recorded — a line could not
+be drawn exactly to a stand-alone point, because inference did not consider points at all.
+
+### Inference
+
+- `PointMarker` moved from `model/document.h` to `kernel/types.h`, next to `Segment`. Inference can
+  then name the type without the pure function depending on the document, and the kernel still owns
+  the plain geometric types.
+- New `SnapKind::Point` and `SnapHit::marker` (the point's index); `InferQuery` gained
+  `const std::vector<PointMarker>* points`. A point projects to the cursor, is ranked with endpoints
+  (`kRankEndpoint`) and reports the point's exact stored position, so the drawn geometry lands on it
+  rather than on a projected approximation.
+- Mesh vertices are considered before points, so where a point sits on a corner the geometry wins a
+  tie; a point nearer the cursor still wins on distance. Points go through `considerSnap`, so the
+  "a face hides what is behind it" rule applies: a visible point beats a hidden one, and a hidden
+  point is used when nothing visible is in reach (the same rule as vertices and edges).
+- `Viewport::inferQueryAt` passes `document_.points()`; the snap marker for `Point` uses the point's
+  amber `(0.76, 0.43, 0.06)` and a filled disc, and the status/label name is `Point`.
+
+### Verification
+
+```
+cmake --build build        -> succeeds, no compiler warnings
+ctest --output-on-failure  -> 6/6 passed (render_smoke included)
+```
+
+New `tools_test::lineSnapsToAStandalonePoint`: a point at (2, 1), a line anchored on the ground, a
+cursor 0.1 m short of the point at a 10 px tolerance. The snap is `Point` at exactly (2, 1), reports
+marker index 0, the click draws one loose edge whose end is exactly the point, and no extra point
+is added. The test helpers `queryAt`/`queryAtScreen` now carry `document.points()` like the viewport
+does. With `InferQuery::points` left unset the snap is no longer `Point` and the test fails.
+
+### Limits
+
+- Not verified on screen (no display server here): the amber snap disc and label are compiled only.
+- A point offers one snap: itself. There is no midpoint or on-edge behaviour to add.
+- Rotate and Scale still ignore points (only Move carries them); snapping does not change that.
+- A point behind a face follows the usual hidden-geometry rule: it needs X-ray or a turned view to
+  be snapped to, like a vertex behind a surface.
+
+## Session 78 — a deleted edge comes back with its two faces
+
+Requested: deleting one edge of a cube deletes the two faces that met there; drawing that edge
+again with the line tool should bring those faces back (it did not). Also clarified from session 77:
+a point is meant to be visible only while it is hovered, not all the time.
+
+### The faces
+
+- The working tree already carried `Document::healLoops`, called by `addEdgeInternal` before a
+  drawn segment is kept as a loose edge, but it had no test and no documentation, and session 77's
+  notes did not mention it. It handles the case as follows: a hard edge takes both faces, yet each
+  face's other boundary edges are still in the mesh, so each lost face is a closed loop of existing
+  edges that the new segment completes. For every edge leaving the segment's start point the code
+  takes the plane that edge shares with the new segment, walks the shortest in-plane path from the
+  other endpoint back, and adds the face if the region inside is empty. Both windings are tried,
+  because the neighbours already own one direction on every boundary edge. One undo step covers the
+  draw, and the drawn segment is not kept as a separate loose edge once a face uses it.
+- Verified over every edge of the solid, both click directions, and through both removal routes
+  (the Eraser's `Document::eraseEdge` and Select + Delete's `deleteSelection`). A corner hidden
+  behind a face is not a snap target, which is the established picking rule, so those edges were
+  redrawn through `Document::addEdge` in the test; edges with both corners visible go through
+  `LineTool`.
+- `docs/USER_GUIDE.md` (Eraser) and `docs/PROJECT_GUIDE.md` (§7.1) now state the rule.
+
+### Points visible only when hovered
+
+Session 77 left the overlay drawing points only on hover, but its STATUS text described every point
+drawn at rest, and a resumed pass followed the text. The requirement is the opposite: a point gets
+its amber dot only while the cursor is over it, and stays blue while selected. The overlay is back
+to that; the `-Wshadow` warning from the confused pass is still fixed (the point and tool-anchor
+colours have distinct names), so the build is warning-free again.
+
+### Verification
+
+```
+cmake --build build        -> succeeds, no compiler warnings
+ctest --output-on-failure  -> 6/6 passed (render_smoke included)
+```
+
+New `tools_test::redrawingADeletedEdgeRestoresBothFaces`: for all twelve edges of a 2 x 2 x 2 cube,
+erase the edge (4 faces left), draw it back (6 faces, no loose edge, valid mesh, closed volume 8),
+with at least two of them going through `LineTool`; then the same through Select + Delete and the
+line tool. The last commit has no `healLoops`, so there the drawn segment was kept as a loose edge
+and the cube stayed at 4 faces — the reported behaviour.
+
+### Limits
+
+- Not verified on screen (no display server here): the click flow is checked through the tools and
+  the document, not through the viewport.
+- `healLoops` only rebuilds flat faces whose remaining boundary is edges already in the mesh. A
+  partially deleted face, or an opening in the middle, is not reconstructed; those still need the
+  drawing or push/pull route.
+- A removed edge can only be redrawn from corners the current view can snap to. Picking rules hide
+  geometry behind a face, so an edge on the far side needs the view turned first (or X-ray on for
+  drawing).
+
+## Session 77 — points drawn on their own
+
+Requested: a point created with the line tool should stay in the model, be visible and be
+selectable, in a colour of its own rather than the endpoint or midpoint snap colours. Asked what a
+point was, the user chose a single point entity that can be selected, moved and erased.
+
+### The model
+
+- New `wb::PointMarker { Vec3 position; }` and `Document::points()`. A point is not part of the
+  mesh: no vertex, edge or face refers to it, so it never splits, cuts or pushes anything.
+- `Document::addPoint` (one undo step, refuses a duplicate within the weld tolerance),
+  `movePoints`, `erasePoint`. `Selection` gained a `points` list; points are selected by index,
+  because their index is their identity — nothing renumbers them the way a mesh edit renumbers
+  faces and edges. `SelectionIds`, `reconcileEntities`, `deleteSelection`, undo/redo snapshots and
+  `clear()` carry them, and `bounds()` includes them so Zoom Extents sees a lone point.
+- Creating one: a click with the Line tool that never becomes a segment leaves a point. The tool
+  holds that click as pending (nothing is added while the line is still possible), and
+  `LineTool::commitPendingPoint` turns it into a point when the action ends: `Viewport::setTool`
+  (Escape, a tool key, the toolbar) and `Viewport::cancelTool` (right click) call it before resetting
+  the tools. Finishing after a real segment leaves nothing extra, because committing the segment
+  clears the pending flag; `undo`, `redo`, `reloadDocument` and `deleteSelection` reset the tools
+  directly and never leave a point. Clicking the line's own anchor again also leaves one (a
+  zero-length line is a point, not an edge), and the prompt says so while the cursor is on it.
+
+### Seeing and picking
+
+- The viewport draws every point as a small camera-facing amber disc (`0.76, 0.43, 0.06`) in the
+  overlay pass, so it is distinct from the green endpoint, blue midpoint and red on-edge snap
+  markers. Selected points take the selection blue and a hovered point the hover teal.
+- New private `pickPointMarker` in `tools.cpp`: nearest point dot within the cursor tolerance.
+  `SelectTool` picks points before vertices, edges and faces (they are small dots in front of
+  whatever is behind them); `SelectTool`'s box drag catches points whose dot is inside it;
+  `MoveTool` picks a point when nothing is selected, and moves selected points through the new
+  `MoveTool::commit`; `EraserTool` erases a point. Points are out of reach while a component is
+  open, like the rest of the model.
+- Context menu, Properties panel and Select/Move prompts name points. Delete works through
+  `deleteSelection`.
+
+### Saving
+
+- `.wb` is version 5; points are written as `point x y z` lines. Older versions still load; a
+  version 4 or earlier file with a `point` line is refused as before.
+
+### Verification
+
+```
+cmake --build build        -> succeeds, no compiler warnings
+ctest --output-on-failure  -> 6/6 passed (render_smoke included)
+```
+
+### After the machine restart
+
+The overlay draws a point only while the cursor is over it (amber) or while it is selected (blue);
+that is the intended behaviour, clarified in session 78. The resumed pass had briefly drawn every
+point at rest because an older note described it that way; that was reverted. The shadowed
+`pointColor` locals were renamed, so the build is warning-free again.
+
+New `tools_test::pointsFromTheLineToolAreTheirOwnEntity`: a double click at (1, 1) leaves one point
+and a third click adds nothing; Select takes it; Move picks it up by itself and moves it to x = 2.5
+(undo puts it back); the Eraser hovers and removes it; Delete removes it when selected; every step
+is undone; a lone click adds nothing until `commitPendingPoint`, which leaves one point and only
+once; a completed segment leaves no point behind. `io_test::makeDocument` now carries a point and `roundTrip` checks it comes back at its
+position. `render_smoke` draws the amber marker disc into the FBO and checks the pixel at the point
+(rgb 194, 110, 15).
+
+### Limits
+
+- Not verified on screen (no display server here): the disc, the colours, the hover behaviour and
+  the context menu are compiled and checked geometrically or through the FBO only.
+- Points are not snappable yet: inference does not consider them, so a line cannot be drawn exactly
+  to a point. That was the obvious next step and is done in session 79.
+- Moving points and mesh vertices in the same gesture records two undo steps, one per entity kind.
+  Points alone, or faces/edges/vertices alone, are one step.
+- Points are not part of groups or components, and Rotate/Scale ignore them.
+
+## Session 76 — Move, Rotate and Scale take the whole component
+
+Reported: with a component (a square), clicking one of its faces with the Move tool selected and
+moved only that face, while the selection tool takes the whole component.
+
+### Cause
+
+`MoveTool::click` built its own selection from the face under the cursor when nothing was selected
+(`setSelection({hoveredFace_}, {}, {})`). `SelectTool` instead asks
+`Document::groupFacesForFace`, which returns a group's or a component's member faces. The move never
+looked at the collections, so a component face was moved on its own. `RotateTool::click` and
+`ScaleTool::click` had the same code and the same bug.
+
+### Fixed
+
+- New private `pickedFaces(document, face)` in `tools.cpp`, next to the shared `collectSelection`:
+  it returns the group's or component's faces, or the face alone when it belongs to no collection.
+  All three object tools use it in the pick that starts their gesture, so the whole component moves,
+  rotates or scales as one.
+- Inside an open component the pick stays on the single face, matching the selection tool's scope
+  rule (session 62), so the pieces of a component can still be worked on one by one.
+- The move preview follows automatically: it is built from the picked faces' boundary in
+  `setSelection`, so it now outlines the whole object instead of one face.
+
+### The canvas starts with the keyboard
+
+Also reported: on launch, a tool key did nothing until the canvas had been clicked once. The tool
+shortcuts are `QAction`s with `Qt::WidgetWithChildrenShortcut` context added to the viewport, and
+nothing held the keyboard focus when the window first appeared, so the first click into the
+viewport was what made them live. `MainWindow::showEvent` now calls `viewport_->setFocus()` the
+first time the window is shown (a `canvasFocused_` flag keeps later shows from moving the focus
+back).
+
+### Verification
+
+```
+cmake --build build        -> succeeds, no compiler warnings
+ctest --output-on-failure  -> 6/6 passed (render_smoke included)
+```
+
+New `tools_test::objectToolsTakeTheWholeComponent`: two plates in a component plus one ungrouped
+plate; a Move pick on a component face holds 2 faces, both plates shift one metre in X (centres 2
+and 6), the mesh stays valid; the ungrouped plate still picks on its own; and with the component
+open the same pick holds one face. Against the previous `tools.cpp` it reports 2 failures (1 face
+picked, the second plate left at x = 5).
+
+### Limits
+
+- Not verified on screen (no display server here): the pick, the faces moved and the preview
+  outline are checked geometrically; the startup focus is Qt code, compiled only.
+- The document selection is still owned by the selection tool, so the tinted selection stays as it
+  was; Move, Rotate and Scale keep their picked faces internally, as before. Pressing the tool key
+  with a selection already makes that selection the object, unchanged.
 
 ## Session 75 — free movement, and what push/pull does at an opening
 

@@ -320,6 +320,43 @@ void collectSelection(const Document& document, const std::vector<int>& faces,
     }
 }
 
+/// The faces a pick with Move, Rotate or Scale takes. A grouped face selects
+/// its whole group, and a component face its whole component, exactly as the
+/// selection tool does: grouping is how the user says "these faces are one
+/// object". A plain face is taken on its own.
+std::vector<int> pickedFaces(const Document& document, int face)
+{
+    // Inside an open component the pick stays on the face itself, so its pieces
+    // can be worked on one by one. The selection tool has the same rule.
+    if (document.activeComponent() >= 0 &&
+        document.componentIdForFace(face) == document.activeComponent())
+        return {face};
+
+    std::vector<int> members = document.groupFacesForFace(face);
+    if (!members.empty()) return members;
+    return {face};
+}
+
+/// The point marker nearest the cursor, or -1. Points are picked by their own
+/// dot rather than through the mesh: they are not faces, edges or vertices.
+int pickPointMarker(const Document& document, const InferQuery& query, double tolerancePixels)
+{
+    if (!query.camera) return -1;
+
+    int best = -1;
+    double bestDistance = tolerancePixels;
+    const std::vector<PointMarker>& points = document.points();
+    for (std::size_t i = 0; i < points.size(); ++i) {
+        glm::dvec2 projected;
+        if (!query.camera->project(points[i].position, projected)) continue;
+        const double distance = glm::distance(projected, query.screen);
+        if (distance > bestDistance) continue;
+        bestDistance = distance;
+        best = static_cast<int>(i);
+    }
+    return best;
+}
+
 constexpr double kRadiansToDegrees = 57.2957795130823208768;
 constexpr double kDegreesToRadians = 0.01745329251994329577;
 
@@ -341,6 +378,7 @@ std::string degreesText(double radians)
 void LineTool::activate()
 {
     hasAnchor_ = false;
+    pendingPoint_ = false;
     snap_ = SnapHit{};
     anchorReferences_.clear();
     lockValid_ = false;
@@ -430,11 +468,19 @@ bool LineTool::click(const InferQuery& query)
         anchor_ = snap_.point;
         anchorReferences_ = referencesFor(snap_);
         hasAnchor_ = true;
+        pendingPoint_ = true;
         hover(query);
         return false;
     }
 
-    if (glm::distance(anchor_, snap_.point) <= kWeldTolerance) return false;
+    if (glm::distance(anchor_, snap_.point) <= kWeldTolerance) {
+        // Clicking the anchor again leaves a point on its own: a zero-length
+        // line is a marker the user can select, move and erase, not a segment.
+        // The anchor stays, so drawing can continue from the same spot.
+        pendingPoint_ = false;
+        preview_.clear();
+        return document_.addPoint(anchor_) >= 0;
+    }
 
     const Vec3 target = snap_.point;
     // Resolve the new anchor's references before addEdge, while the half-edge
@@ -443,9 +489,17 @@ bool LineTool::click(const InferQuery& query)
     const bool changed = document_.addEdge(anchor_, target);
     anchor_ = target;
     hasAnchor_ = true;
+    pendingPoint_ = false;
     updateReferences();
     preview_.clear();
     return changed;
+}
+
+bool LineTool::commitPendingPoint()
+{
+    if (!hasAnchor_ || !pendingPoint_) return false;
+    pendingPoint_ = false;
+    return document_.addPoint(anchor_) >= 0;
 }
 
 bool LineTool::applyLength(double length)
@@ -458,6 +512,7 @@ bool LineTool::applyLength(double length)
     anchorReferences_.clear();
     const bool changed = document_.addEdge(anchor_, target);
     anchor_ = target;
+    pendingPoint_ = false;
     snap_.point = target;
     snap_.valid = true;
     snap_.kind = SnapKind::None;
@@ -557,10 +612,13 @@ std::string LineTool::prompt(Unit unit) const
 {
     if (!hasAnchor_) return "Line: click the start point";
 
-    std::string text = "Line: click the end point, or type a length";
+    std::string text =
+        "Line: click the end point, or type a length (click here again to leave a point)";
     if (snap_.valid) {
         const double length = glm::distance(anchor_, snap_.point);
-        if (length > kGeometryEpsilon)
+        if (length <= kWeldTolerance)
+            text = "Line: click again to leave a point here, or move to draw";
+        else if (length > kGeometryEpsilon)
             text = "Line: " + formatLength(length, unit) +
                    " - click the end point, or type a length";
     }
@@ -779,6 +837,7 @@ void SelectTool::activate()
     hoveredFace_ = -1;
     hoveredEdge_ = -1;
     hoveredVertex_ = -1;
+    hoveredPoint_ = -1;
     hoveredKind_ = SelectionKind::None;
 }
 
@@ -827,13 +886,15 @@ bool SelectTool::isSelected(SelectionKind kind, int index) const
         case SelectionKind::Face: values = &document_.selection().faces; break;
         case SelectionKind::Edge: values = &document_.selection().edges; break;
         case SelectionKind::Vertex: values = &document_.selection().vertices; break;
+        case SelectionKind::Point: values = &document_.selection().points; break;
         case SelectionKind::None: return false;
     }
     return std::find(values->begin(), values->end(), index) != values->end();
 }
 
 bool SelectTool::sameSelection(const std::vector<int>& faces, const std::vector<int>& edges,
-                               const std::vector<int>& vertices) const
+                               const std::vector<int>& vertices,
+                               const std::vector<int>& points) const
 {
     const auto same = [](const std::vector<int>& a, const std::vector<int>& b) {
         if (a.size() != b.size()) return false;
@@ -844,7 +905,7 @@ bool SelectTool::sameSelection(const std::vector<int>& faces, const std::vector<
     };
     const Selection& current = document_.selection();
     return same(current.faces, faces) && same(current.edges, edges) &&
-           same(current.vertices, vertices);
+           same(current.vertices, vertices) && same(current.points, points);
 }
 
 void SelectTool::setHovered(SelectionKind kind, int index)
@@ -853,6 +914,7 @@ void SelectTool::setHovered(SelectionKind kind, int index)
     hoveredFace_ = kind == SelectionKind::Face ? index : -1;
     hoveredEdge_ = kind == SelectionKind::Edge ? index : -1;
     hoveredVertex_ = kind == SelectionKind::Vertex ? index : -1;
+    hoveredPoint_ = kind == SelectionKind::Point ? index : -1;
 }
 
 void SelectTool::hover(const InferQuery& query)
@@ -866,6 +928,17 @@ void SelectTool::hover(const InferQuery& query)
     const auto hidden = [&query](const Vec3& point) {
         return !query.seeThrough && hiddenBehindFaces(*query.mesh, *query.camera, point);
     };
+
+    // A point is a small dot, so it is picked before the wider geometry behind
+    // it. Points belong to no component, so an open component leaves them out of
+    // reach like the rest of the model.
+    if (!scoped()) {
+        const int point = pickPointMarker(document_, query, query.tolerancePixels);
+        if (point >= 0) {
+            setHovered(SelectionKind::Point, point);
+            return;
+        }
+    }
 
     // Entities outside the component being edited are not hover targets: the
     // rest of the model is still drawn, but the pointer passes through it.
@@ -913,22 +986,17 @@ bool SelectTool::click(const InferQuery& query, bool additive)
                                            : hoveredKind_ == SelectionKind::Face
                                                  ? std::vector<int>{hoveredFace_}
                                                  : std::vector<int>{};
-        const bool already = hoveredKind_ == SelectionKind::Face
-                                 ? sameSelection(faces, {}, {})
-                                 : isSelected(hoveredKind_, hoveredKind_ == SelectionKind::Edge
-                                                                       ? hoveredEdge_
-                                                                       : hoveredVertex_);
-        const std::size_t count = current.faces.size() + current.edges.size() +
-                                  current.vertices.size();
-        if (already && count == faces.size()) return false;
         const std::vector<int> edges = hoveredKind_ == SelectionKind::Edge
                                            ? std::vector<int>{hoveredEdge_}
                                            : std::vector<int>{};
         const std::vector<int> vertices = hoveredKind_ == SelectionKind::Vertex
                                               ? std::vector<int>{hoveredVertex_}
                                               : std::vector<int>{};
-        if (sameSelection(faces, edges, vertices)) return false;
-        current = Selection{faces, edges, vertices};
+        const std::vector<int> points = hoveredKind_ == SelectionKind::Point
+                                            ? std::vector<int>{hoveredPoint_}
+                                            : std::vector<int>{};
+        if (sameSelection(faces, edges, vertices, points)) return false;
+        current = Selection{faces, edges, vertices, points};
         return true;
     }
 
@@ -953,6 +1021,7 @@ bool SelectTool::click(const InferQuery& query, bool additive)
         case SelectionKind::Face: values = &current.faces; index = hoveredFace_; break;
         case SelectionKind::Edge: values = &current.edges; index = hoveredEdge_; break;
         case SelectionKind::Vertex: values = &current.vertices; index = hoveredVertex_; break;
+        case SelectionKind::Point: values = &current.points; index = hoveredPoint_; break;
         case SelectionKind::None: return false;
     }
     const auto found = std::find(values->begin(), values->end(), index);
@@ -990,6 +1059,18 @@ bool SelectTool::boxSelect(const InferQuery& query, const glm::dvec2& other, boo
         addHit(face);
     }
 
+    // Points sit on their own, so a box catches one whose dot is inside it.
+    std::vector<int> pointHits;
+    if (!scoped()) {
+        for (std::size_t i = 0; i < document_.points().size(); ++i) {
+            glm::dvec2 projected;
+            if (!query.camera->project(document_.points()[i].position, projected)) continue;
+            if (projected.x < low.x || projected.x > high.x) continue;
+            if (projected.y < low.y || projected.y > high.y) continue;
+            pointHits.push_back(static_cast<int>(i));
+        }
+    }
+
     Selection& current = document_.selection();
     if (additive) {
         std::vector<int> merged = current.faces;
@@ -997,13 +1078,19 @@ bool SelectTool::boxSelect(const InferQuery& query, const glm::dvec2& other, boo
             if (std::find(merged.begin(), merged.end(), face) == merged.end())
                 merged.push_back(face);
         }
-        if (sameSelection(merged, current.edges, current.vertices)) return false;
+        std::vector<int> mergedPoints = current.points;
+        for (int point : pointHits) {
+            if (std::find(mergedPoints.begin(), mergedPoints.end(), point) == mergedPoints.end())
+                mergedPoints.push_back(point);
+        }
+        if (sameSelection(merged, current.edges, current.vertices, mergedPoints)) return false;
         current.faces = merged;
+        current.points = mergedPoints;
         return true;
     }
 
-    if (sameSelection(hits, {}, {})) return false;
-    current = Selection{hits, {}, {}};
+    if (sameSelection(hits, {}, {}, pointHits)) return false;
+    current = Selection{hits, {}, {}, pointHits};
     return true;
 }
 
@@ -1011,8 +1098,8 @@ std::string SelectTool::prompt() const
 {
     const Selection& current = document_.selection();
     const std::size_t count = current.faces.size() + current.edges.size() +
-                              current.vertices.size();
-    if (count == 0) return "Select: click a face, edge, or vertex, or drag a box";
+                              current.vertices.size() + current.points.size();
+    if (count == 0) return "Select: click a face, edge, vertex, or point, or drag a box";
 
     return "Select: " + std::to_string(count) +
            (count == 1 ? " entity selected" : " entities selected") +
@@ -1032,21 +1119,24 @@ void MoveTool::activate()
     hoveredFace_ = -1;
     hoveredEdge_ = -1;
     hoveredVertex_ = -1;
+    hoveredPoint_ = -1;
     hoveredKind_ = SelectionKind::None;
     preview_.clear();
     boundary_.clear();
     faces_.clear();
     edges_.clear();
     vertexIndices_.clear();
+    pointIndices_.clear();
     movingVertexIndices_.clear();
 }
 
 void MoveTool::setSelection(const std::vector<int>& faces, const std::vector<int>& edges,
-                            const std::vector<int>& vertices)
+                            const std::vector<int>& vertices, const std::vector<int>& points)
 {
     faces_ = faces;
     edges_ = edges;
     vertexIndices_ = vertices;
+    pointIndices_ = points;
     movingVertexIndices_.clear();
     boundary_.clear();
 
@@ -1172,6 +1262,9 @@ void MoveTool::hover(const InferQuery& query)
             return !query.seeThrough && hiddenBehindFaces(*query.mesh, *query.camera, point);
         };
 
+        // A point marker is picked before the face or edge behind it, the same
+        // way the selection tool takes it.
+        hoveredPoint_ = pickPointMarker(document_, query, query.tolerancePixels);
         hoveredFace_ = pickFace(*query.mesh, *query.camera, query.screen);
         hoveredVertex_ = pickVertex(*query.mesh, *query.camera, query.screen,
                                     query.tolerancePixels);
@@ -1186,11 +1279,11 @@ void MoveTool::hover(const InferQuery& query)
             hidden(closestPointOnHalfEdge(*query.mesh, *query.camera, hoveredEdge_,
                                           query.screen)))
             hoveredEdge_ = -1;
-        hoveredKind_ = hoveredVertex_ >= 0
-                           ? SelectionKind::Vertex
-                           : hoveredEdge_ >= 0 ? SelectionKind::Edge
-                                              : hoveredFace_ >= 0 ? SelectionKind::Face
-                                                                  : SelectionKind::None;
+        hoveredKind_ = hoveredPoint_ >= 0    ? SelectionKind::Point
+                       : hoveredVertex_ >= 0 ? SelectionKind::Vertex
+                       : hoveredEdge_ >= 0   ? SelectionKind::Edge
+                       : hoveredFace_ >= 0   ? SelectionKind::Face
+                                             : SelectionKind::None;
     }
 
     updatePreview();
@@ -1213,13 +1306,15 @@ bool MoveTool::click(const InferQuery& query)
     hover(query);
 
     if (!hasBase_) {
-        if (faces_.empty() && edges_.empty() && vertexIndices_.empty()) {
+        if (faces_.empty() && edges_.empty() && vertexIndices_.empty() && pointIndices_.empty()) {
             if (hoveredKind_ == SelectionKind::Face)
-                setSelection({hoveredFace_}, {}, {});
+                setSelection(pickedFaces(document_, hoveredFace_), {}, {});
             else if (hoveredKind_ == SelectionKind::Edge)
                 setSelection({}, {hoveredEdge_}, {});
             else if (hoveredKind_ == SelectionKind::Vertex)
                 setSelection({}, {}, {hoveredVertex_});
+            else if (hoveredKind_ == SelectionKind::Point)
+                setSelection({}, {}, {}, {hoveredPoint_});
             else
                 return false;
         }
@@ -1231,39 +1326,41 @@ bool MoveTool::click(const InferQuery& query)
 
     const Vec3 delta = target_ - base_;
     if (glm::length(delta) <= kWeldTolerance) return false;
-
-    const bool changed = copyMode_ ? document_.copyFaces(faces_, delta)
-                                   : document_.moveVertices(movingVertexIndices_, delta);
-    hasBase_ = false;
-    preview_.clear();
-    if (changed) {
-        if (copyMode_)
-            setSelection(document_.selection().faces);
-        else
-            setSelection(faces_, edges_, vertexIndices_);
-    }
-    return changed;
+    return commit(delta);
 }
 
 bool MoveTool::applyDistance(double distance)
 {
-    if (!hasBase_ || movingVertexIndices_.empty() || !(distance > 0.0)) return false;
+    if (!hasBase_ || (movingVertexIndices_.empty() && pointIndices_.empty()) ||
+        !(distance > 0.0))
+        return false;
 
     Vec3 direction = target_ - base_;
     const double length = glm::length(direction);
     if (length <= kGeometryEpsilon) return false;
     direction /= length;
 
-    const Vec3 delta = direction * distance;
-    const bool changed = copyMode_ ? document_.copyFaces(faces_, delta)
-                                   : document_.moveVertices(movingVertexIndices_, delta);
+    return commit(direction * distance);
+}
+
+bool MoveTool::commit(const Vec3& delta)
+{
+    bool changed = false;
+    if (copyMode_) {
+        changed = document_.copyFaces(faces_, delta);
+    } else {
+        if (!movingVertexIndices_.empty())
+            changed = document_.moveVertices(movingVertexIndices_, delta);
+        if (!pointIndices_.empty())
+            changed = document_.movePoints(pointIndices_, delta) || changed;
+    }
     hasBase_ = false;
     preview_.clear();
     if (changed) {
         if (copyMode_)
             setSelection(document_.selection().faces);
         else
-            setSelection(faces_, edges_, vertexIndices_);
+            setSelection(faces_, edges_, vertexIndices_, pointIndices_);
     }
     return changed;
 }
@@ -1283,8 +1380,9 @@ bool MoveTool::previewDistance(double distance)
 
 std::string MoveTool::prompt(Unit unit) const
 {
-    const std::size_t count = faces_.size() + edges_.size() + vertexIndices_.size();
-    if (count == 0 && !hasBase_) return "Move: click a face, edge, or vertex";
+    const std::size_t count =
+        faces_.size() + edges_.size() + vertexIndices_.size() + pointIndices_.size();
+    if (count == 0 && !hasBase_) return "Move: click a face, edge, vertex, or point";
     if (!hasBase_) return copyMode_ ? "Copy: click a base point" : "Move: click a base point";
 
     const std::string amount = formatLength(distance(), unit);
@@ -1307,6 +1405,7 @@ void EraserTool::activate()
     hoveredLooseEdge_ = -1;
     hoveredGuide_ = -1;
     hoveredText_ = -1;
+    hoveredPoint_ = -1;
     preview_.clear();
 }
 
@@ -1319,8 +1418,16 @@ void EraserTool::findTarget(const InferQuery& query)
     hoveredLooseEdge_ = -1;
     hoveredGuide_ = -1;
     hoveredText_ = -1;
+    hoveredPoint_ = -1;
     preview_.clear();
     if (!query.camera || !query.mesh) return;
+
+    // A point marker is drawn on top of the model like a label, so it is the
+    // first thing the eraser checks. It uses the same tolerance as selection:
+    // a dot the pointer can select has to be the dot the eraser removes, or a
+    // click next to it takes the edge underneath instead.
+    hoveredPoint_ = pickPointMarker(document_, query, query.tolerancePixels);
+    if (hoveredPoint_ >= 0) return;
 
     // Edges are picked before the faces they bound. Without that, the only way
     // to remove the line that split a face would be to erase the whole face, so
@@ -1443,12 +1550,17 @@ bool EraserTool::click(const InferQuery& query)
         activate();
         return changed;
     }
+    if (hoveredPoint_ >= 0) {
+        const bool changed = document_.erasePoint(hoveredPoint_);
+        activate();
+        return changed;
+    }
     return false;
 }
 
 std::string EraserTool::prompt(Unit) const
 {
-    return "Eraser: click a face, edge, drawn line, or label to remove it";
+    return "Eraser: click a face, edge, drawn line, point, or label to remove it";
 }
 
 // ---------------------------------------------------------------------------
@@ -2564,7 +2676,7 @@ bool RotateTool::click(const InferQuery& query)
     if (!hasPivot_) {
         if (faces_.empty() && edges_.empty() && vertexIndices_.empty()) {
             if (hoveredKind_ == SelectionKind::Face)
-                setSelection({hoveredFace_}, {}, {});
+                setSelection(pickedFaces(document_, hoveredFace_), {}, {});
             else if (hoveredKind_ == SelectionKind::Edge)
                 setSelection({}, {hoveredEdge_}, {});
             else if (hoveredKind_ == SelectionKind::Vertex)
@@ -2704,7 +2816,7 @@ bool ScaleTool::click(const InferQuery& query)
     if (!hasPivot_) {
         if (faces_.empty() && edges_.empty() && vertexIndices_.empty()) {
             if (hoveredKind_ == SelectionKind::Face)
-                setSelection({hoveredFace_}, {}, {});
+                setSelection(pickedFaces(document_, hoveredFace_), {}, {});
             else if (hoveredKind_ == SelectionKind::Edge)
                 setSelection({}, {hoveredEdge_}, {});
             else if (hoveredKind_ == SelectionKind::Vertex)

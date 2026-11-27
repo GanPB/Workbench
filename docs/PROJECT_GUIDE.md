@@ -154,8 +154,10 @@ These are the choices that are expensive to undo. Changing one is a project-leve
 ### 7.1 Sticky geometry is the product
 
 Edges and faces are shared, not per-object. Drawing a line across a face must split that face;
-erasing an interior edge must merge the two faces back. This means the kernel owns topology and
-every mutation ends with a heal pass (`split at intersections` → `weld` → `merge coplanar` →
+erasing an interior edge must merge the two faces back. Deleting a hard edge takes both faces, so
+drawing it again must rebuild them from the loops their remaining boundaries still form — an erase
+is recoverable by drawing, not only by undo. This means the kernel owns topology and every mutation
+ends with a heal pass (`split at intersections` → `weld` → `merge coplanar` →
 `drop orphaned edges`). Expect this to be where most bugs live.
 
 ### 7.2 Push/pull without CSG
@@ -230,9 +232,10 @@ geometry so they can carry per-vertex colors and be extended.
 
 `infer(sceneSnapshot, cursorPixels, camera, activeTool, anchor) → SnapHit`, with a **pixel-space**
 snap tolerance. Pixel-space is what makes snapping feel identical at every zoom level. The scene
-snapshot is the mesh **plus the loose edges**, because a line drawn in empty space is not in the
-mesh yet but must still offer endpoints and midpoints — without that, a triangle can never be
-closed. Keep it free of Qt widgets so it can be unit-tested.
+snapshot is the mesh **plus the loose edges plus the stand-alone points**, because a line drawn in
+empty space is not in the mesh yet but must still offer endpoints and midpoints — without that, a
+triangle can never be closed — and a point the user placed has to be a snap target like a vertex,
+or it could not be used as a drawing reference. Keep it free of Qt widgets so it can be unit-tested.
 
 A closed loop of loose edges becomes a face (`Document::closeLoops`): three lines make a triangle.
 Axis inference outranks plain ground placement, so a click that lines up with an axis through the
@@ -267,13 +270,17 @@ on import/export, later.
 
 ### 7.11 The saved file carries the mesh's vertex table
 
-The `.wb` format (version 4) writes every referenced vertex once and each face lists vertex indices,
+The `.wb` format (version 5) writes every referenced vertex once and each face lists vertex indices,
 instead of writing face corners as bare coordinates. Loading therefore restores the topology the
 model actually has; nothing is welded by position. That matters because coincident-but-separate
 corners are deliberate geometry: a Ctrl push stands a volume on the face it was pulled from, and the
 volume's own boundary sits exactly on that face's corners. Welding them on load would put three
 faces on an edge and the reader would refuse the whole file. Older files still load through the
 positional welding path; they just cannot express such a distinction.
+
+Version 5 adds `point x y z` lines for the points drawn on their own. A point has no topology — no
+vertex, edge or face refers to it — so it is stored as a bare position and rebuilt through
+`Document::addPoint`, which refuses a duplicate at the same place.
 
 ## 8. Rendering plan
 

@@ -31,6 +31,7 @@ constexpr float kInk[] = {0.13f, 0.14f, 0.17f};
 constexpr double kSnapMarkerPixels = 4.0;
 constexpr double kAnchorMarkerPixels = 3.5;
 constexpr double kVertexMarkerPixels = 4.0;
+constexpr double kPointMarkerPixels = 4.0;
 
 glm::vec3 axisColor(const wb::Vec3& axis)
 {
@@ -136,6 +137,7 @@ glm::vec3 snapColor(wb::SnapKind kind, const wb::Vec3& axis)
 {
     switch (kind) {
         case wb::SnapKind::Endpoint: return {0.06f, 0.62f, 0.24f};
+        case wb::SnapKind::Point: return {0.76f, 0.43f, 0.06f};
         case wb::SnapKind::Midpoint: return {0.02f, 0.62f, 0.72f};
         case wb::SnapKind::OnEdge: return {0.72f, 0.16f, 0.16f};
         case wb::SnapKind::Parallel:
@@ -368,6 +370,7 @@ void Viewport::paintGL()
     const bool showLineMeasurement = tool_ == ToolKind::Line && lineTool_.hasAnchor();
     const bool showSnapName = snapLabelVisible_ && snap.valid &&
                               (snap.kind == wb::SnapKind::Endpoint ||
+                               snap.kind == wb::SnapKind::Point ||
                                snap.kind == wb::SnapKind::Midpoint ||
                                snap.kind == wb::SnapKind::OnEdge ||
                                snap.kind == wb::SnapKind::Parallel ||
@@ -700,6 +703,9 @@ void Viewport::updateHighlight()
 
 void Viewport::setTool(ToolKind tool)
 {
+    // Leaving the line tool after only its first click: that click marked a spot,
+    // so it stays as a point instead of vanishing with the action.
+    if (tool_ == ToolKind::Line) lineTool_.commitPendingPoint();
     resetToolActions();
     tool_ = tool;
     // Move, Rotate and Scale work on the current selection; picking it up front
@@ -707,7 +713,7 @@ void Viewport::setTool(ToolKind tool)
     // without re-picking anything.
     if (tool_ == ToolKind::Move)
         moveTool_.setSelection(selectTool_.selection(), selectTool_.edgeSelection(),
-                               selectTool_.vertexSelection());
+                               selectTool_.vertexSelection(), selectTool_.pointSelection());
     else if (tool_ == ToolKind::Rotate)
         rotateTool_.setSelection(selectTool_.selection(), selectTool_.edgeSelection(),
                                  selectTool_.vertexSelection());
@@ -889,7 +895,11 @@ void Viewport::applyToolCursor()
 
 void Viewport::cancelTool()
 {
+    // A right click finishes the action the same way a tool change does, so a
+    // lone line click still leaves its point.
+    const bool pointLeft = tool_ == ToolKind::Line && lineTool_.commitPendingPoint();
     resetToolActions();
+    if (pointLeft) rebuildModel();
     const bool hadSelection = !document_.selection().empty();
     selectTool_.clearSelection();
     if (hadSelection) emit selectionChanged();
@@ -959,6 +969,7 @@ wb::InferQuery Viewport::inferQueryAt(const QPointF& position) const
     query.mesh = &document_.mesh();
     query.segments = &document_.looseEdges();
     query.guides = &document_.guides();
+    query.points = &document_.points();
     query.camera = &camera_;
 
     // Mouse events are in logical pixels; the camera works in its own pixel
@@ -1028,6 +1039,7 @@ void Viewport::scheduleSnapLabel()
 
     const wb::SnapHit& snap = activeSnap();
     if (snap.valid && (snap.kind == wb::SnapKind::Endpoint ||
+                       snap.kind == wb::SnapKind::Point ||
                        snap.kind == wb::SnapKind::Midpoint ||
                        snap.kind == wb::SnapKind::OnEdge ||
                        snap.kind == wb::SnapKind::Parallel ||
@@ -1184,6 +1196,25 @@ void Viewport::updateOverlay()
             appendVertex(document_.mesh().vertices()[vertex].position, selectedColor);
     }
 
+    // A point is not drawn at rest: a model can carry many of them and they would
+    // speckle it. It appears in its own amber when the cursor reaches it, and
+    // stays visible in the selection blue while it is selected.
+    const glm::vec3 pointColor(0.76f, 0.43f, 0.06f);
+    const wb::Vec3 pointNormal = glm::normalize(camera_.eye() - camera_.target());
+    const auto appendModelPoint = [&](int index, const glm::vec3& color) {
+        if (index < 0 || index >= static_cast<int>(document_.points().size())) return;
+        const wb::Vec3& position = document_.points()[index].position;
+        appendPointMarker(position, kPointMarkerPixels * camera_.worldPerPixelAt(position),
+                          pointNormal, color);
+    };
+    for (int point : selection.pointSelection()) appendModelPoint(point, selectedColor);
+    if (tool_ == ToolKind::Select)
+        appendModelPoint(selectTool_.hoveredPoint(), pointColor);
+    else if (tool_ == ToolKind::Move)
+        appendModelPoint(moveTool_.hoveredPoint(), pointColor);
+    else if (tool_ == ToolKind::Eraser)
+        appendModelPoint(eraserTool_.hoveredPoint(), pointColor);
+
     if (tool_ == ToolKind::Move) {
         for (int edge : moveTool_.edges()) appendEdge(document_.mesh(), edge, selectedColor);
         for (int vertex : moveTool_.vertices()) {
@@ -1233,10 +1264,10 @@ void Viewport::updateOverlay()
 
     if (tool_ != ToolKind::None) {
         const wb::Vec3 viewNormal = glm::normalize(camera_.eye() - camera_.target());
-        const glm::vec3 pointColor(0.06f, 0.62f, 0.24f);
+        const glm::vec3 anchorPointColor(0.06f, 0.62f, 0.24f);
         const auto appendAnchor = [&](const wb::Vec3& point) {
             appendPointMarker(point, kAnchorMarkerPixels * camera_.worldPerPixelAt(point),
-                              viewNormal, pointColor);
+                              viewNormal, anchorPointColor);
         };
         if (tool_ == ToolKind::Line && lineTool_.hasAnchor()) appendAnchor(lineTool_.anchor());
         if (tool_ == ToolKind::Rectangle && rectangleTool_.hasCorner())
@@ -1328,8 +1359,9 @@ void Viewport::updateOverlay()
             const glm::vec3 marker = snapColor(snap.kind, snap.axis);
             const wb::Vec3 point = snap.point;
             const bool pointSnap =
-                snap.kind == wb::SnapKind::Endpoint || snap.kind == wb::SnapKind::Midpoint ||
-                snap.kind == wb::SnapKind::OnEdge || snap.kind == wb::SnapKind::OnGuide ||
+                snap.kind == wb::SnapKind::Endpoint || snap.kind == wb::SnapKind::Point ||
+                snap.kind == wb::SnapKind::Midpoint || snap.kind == wb::SnapKind::OnEdge ||
+                snap.kind == wb::SnapKind::OnGuide ||
                 (snap.kind == wb::SnapKind::Parallel && snap.edge >= 0);
             if (pointSnap) {
                 const wb::Vec3 normal = glm::normalize(camera_.eye() - camera_.target());
@@ -1977,7 +2009,23 @@ void Viewport::contextMenuEvent(QContextMenuEvent* event)
                                                          query.screen)))
         edgeHit = -1;
     const int faceHit = wb::pickFace(document_.mesh(), camera_, query.screen);
-    if (contains(current.vertices, vertexHit)) {
+    // The pointer's own pick, so the menu agrees with what a click would take.
+    selectTool_.hover(query);
+    const wb::SelectionKind hoveredKind = selectTool_.hoveredKind();
+    const int hoveredIndex = hoveredKind == wb::SelectionKind::Face
+                                 ? selectTool_.hoveredFace()
+                             : hoveredKind == wb::SelectionKind::Edge
+                                 ? selectTool_.hoveredEdge()
+                             : hoveredKind == wb::SelectionKind::Point
+                                 ? selectTool_.hoveredPoint()
+                                 : selectTool_.hoveredVertex();
+    // A point is a dot drawn on top of everything, so a point already in the
+    // selection wins over the edge or vertex underneath it. Without this, Delete
+    // on a selected point lying on an edge removed the edge instead.
+    if (hoveredKind == wb::SelectionKind::Point && contains(current.points, hoveredIndex)) {
+        kind = wb::SelectionKind::Point;
+        index = hoveredIndex;
+    } else if (contains(current.vertices, vertexHit)) {
         kind = wb::SelectionKind::Vertex;
         index = vertexHit;
     } else if (contains(current.edges, edgeHit)) {
@@ -1987,12 +2035,8 @@ void Viewport::contextMenuEvent(QContextMenuEvent* event)
         kind = wb::SelectionKind::Face;
         index = faceHit;
     } else {
-        selectTool_.hover(query);
-        kind = selectTool_.hoveredKind();
-        index = kind == wb::SelectionKind::Face
-                    ? selectTool_.hoveredFace()
-                    : kind == wb::SelectionKind::Edge ? selectTool_.hoveredEdge()
-                                                      : selectTool_.hoveredVertex();
+        kind = hoveredKind;
+        index = hoveredIndex;
     }
     // A face inside a component offers to open that component for editing,
     // instead of offering to make a new one out of it.
@@ -2006,7 +2050,9 @@ void Viewport::contextMenuEvent(QContextMenuEvent* event)
                                  (kind == wb::SelectionKind::Edge &&
                                   contains(current.edges, index)) ||
                                  (kind == wb::SelectionKind::Vertex &&
-                                  contains(current.vertices, index)));
+                                  contains(current.vertices, index)) ||
+                                 (kind == wb::SelectionKind::Point &&
+                                  contains(current.points, index)));
     if (hasTarget) {
         if (!targetSelected) {
             if (selectTool_.click(query, false)) emit selectionChanged();
@@ -2047,13 +2093,17 @@ void Viewport::contextMenuEvent(QContextMenuEvent* event)
         const std::size_t count = kind == wb::SelectionKind::Face
                                       ? current.faces.size()
                                       : kind == wb::SelectionKind::Edge ? current.edges.size()
-                                                                        : current.vertices.size();
+                                      : kind == wb::SelectionKind::Point ? current.points.size()
+                                                                         : current.vertices.size();
         const QString label =
             kind == wb::SelectionKind::Face
                 ? (count > 1 ? tr("%1 faces selected").arg(count) : tr("Face selected"))
                 : kind == wb::SelectionKind::Edge
                       ? (count > 1 ? tr("%1 edges selected").arg(count)
                                    : tr("Edge selected"))
+                : kind == wb::SelectionKind::Point
+                      ? (count > 1 ? tr("%1 points selected").arg(count)
+                                   : tr("Point selected"))
                       : (count > 1 ? tr("%1 vertices selected").arg(count)
                                    : tr("Vertex selected"));
         QAction* target = menu.addAction(label);
