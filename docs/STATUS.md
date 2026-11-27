@@ -2,9 +2,83 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
-Last updated: 2026-11-27 (session 74: documentation polish merged with the tool work)
+Last updated: 2026-11-27 (session 75: free movement, and what push/pull does at an opening)
 Current milestone: **M1–M6 — done**, edge fillets and multi-loop holes implemented
 Next milestone: reusable component instances and independent component definitions
+
+## Session 75 — free movement, and what push/pull does at an opening
+
+Two requests: objects should move freely instead of sticking to the axes, and a frame should be
+fillable in its centre with plain push/pull, not only with Ctrl.
+
+### Move: no axis capture, and a free move in a level view
+
+- `MoveTool::hover` now sets `allowAxis = false` on its inference query. With the anchor set,
+  inference offered the red, green and blue axis lines through the base point at rank
+  `kRankAxis`, above a face hit, so any drag passing within the 10 px snap budget of one of those
+  lines jumped onto it and the selection could not be put down between the axes. That was the
+  "stuck in the axis" feel. Axis inference is for drawing straight lines; a move is free.
+- What still constrains a move, deliberately: geometry snaps (vertex, midpoint, edge, face) and the
+  arrow-key lock (`lockedAxis`), which returns before the inference body and is unaffected. The
+  ground-plane height hold from session 60 is unchanged.
+- Ctrl's free move no longer had a plan position to fall back on in a level view: the cursor ray
+  never meets the ground there, so `hit` was invalid and the old code substituted the blue axis
+  alone, which moves the selection vertically only. It now intersects the cursor ray with the
+  plane facing the camera through the base, so a free move travels sideways and up together. In a
+  top-down view the old ground-plus-height rule still applies, unchanged.
+
+### Push/pull at an opening: what was measured, not changed
+
+Reproduced with a 10 x 10 x 2 frame (a ring face with a 2 x 2 opening, pushed up) and with four
+plates touching at the ground. The kernel was driven directly, no window:
+
+- Plain push moves a stitched wall and drags its neighbours while the push stays shorter than the
+  opening (a 1.0 m push on the hole's inner wall gives 10 faces, valid, volume 196). At exactly the
+  distance that would close the opening the edit is refused and the mesh is untouched
+  (`extrudeFace` returns -1). The tool snaps the distance onto the far wall's plane
+  (`measureToFace`), so pushing "all the way" lands on the refused distance: the preview shows the
+  extent and the click changes nothing. That is the reported disappearance.
+- Ctrl on the same wall is refused too, and for a real reason: the detached volume's side walls
+  would sweep into the plane of the frame's top and bottom caps, which `wallSweepsIntoNeighbour`
+  catches.
+- Ctrl's detached volume is closed on screen but not in the half-edge structure. A Ctrl push on a
+  box top leaves 4 free half-edges: the new volume keeps private base vertices on the source face's
+  boundary instead of sharing its edges, because sharing them would put a third face on edges that
+  already hold two. Splitting, cutting and reloading that volume can therefore still misbehave,
+  which is the same structural limit sessions 67–72 recorded. Its signed volume is not the box plus
+  the new block for the same reason.
+
+Filling an opening by pushing a wall into it is a coplanar merge of two solids, not a move: the four
+inner walls become interior and both caps lose their opening. That is CSG-shaped work and was not
+attempted here. The supported way to fill an opening today is session 73's rule: draw a rectangle
+(better: a shape matching the opening) in the opening's plane and push it to depth.
+
+### Verification
+
+```
+cmake --build build        -> succeeds, no compiler warnings
+ctest --output-on-failure  -> 6/6 passed (render_smoke included)
+```
+
+New `tools_test::moveIsNotCapturedByAWorldAxis`: a plate a metre up, base at (2, 2, 1), cursor
+aimed 0.15 m off the red axis through the base and inside the snap budget. The move must land at
+y > 2.05 (2.15 target) rather than on the axis at y = 2, keep its height, and commit off-axis.
+Against the previous `tools.cpp` it reports y = 2.000, which is the reported behaviour.
+
+New `tools_test::ctrlMoveWorksInALevelView`: the camera tilted up to -10 degrees so the cursor ray
+misses the ground, then a Ctrl hover above and to the right of the base must give a valid target
+with x > 2.3 and z > 1.3, and the commit must move the face up and sideways. Before the change the
+hover was vertical-only, so z stayed at the base height.
+
+### Limits
+
+- Not verified on screen: the pointer, the axis guides and the Ctrl gesture are Qt/overlay code,
+  checked geometrically only (no display server here).
+- A move no longer snaps its base point to the world axes either. That is deliberate — the same
+  inference flag serves both clicks — and an arrow lock covers the case where an axis is wanted.
+- Plain Move still holds the selection's height; vertical and free placement stay on Ctrl and the
+  Up-arrow lock. Making every move triplanar would reverse session 60's requested behaviour.
+- The push/pull findings above are diagnostic. Nothing in the kernel was changed for them.
 
 ## Session 74 — documentation polish
 

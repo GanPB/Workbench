@@ -1174,6 +1174,96 @@ void moveStaysInTheGroundPlane()
     }
 }
 
+/// A move is not a drawing operation: the red and green axis lines through the
+/// base point must not capture the selection, or an object cannot be put down
+/// between them. The explicit Up-arrow lock and geometry snaps stay.
+void moveIsNotCapturedByAWorldAxis()
+{
+    Camera camera = testCamera();
+
+    wb::Document document;
+    document.addFace({wb::Vec3(0.0, 0.0, 1.0), wb::Vec3(4.0, 0.0, 1.0),
+                      wb::Vec3(4.0, 4.0, 1.0), wb::Vec3(0.0, 4.0, 1.0)});
+
+    wb::MoveTool tool(document);
+    tool.activate();
+    tool.setSelection({0});
+    check(!tool.click(queryAt(camera, document, wb::Vec3(2.0, 2.0, 1.0))),
+          "the free-plane move places its base point");
+
+    // The red axis through the base runs along x at y = 2. Aim 0.15 m off it,
+    // which is inside the 10 px inference budget at this zoom, so an axis snap
+    // would pull the selection back onto y = 2.
+    glm::dvec2 screen{0.0};
+    const bool visible = camera.project(wb::Vec3(2.9, 2.15, 1.0), screen);
+    check(visible, "the off-axis point projects in front of the camera");
+
+    tool.hover(queryAtScreen(camera, document, screen));
+    check(near(tool.snap().point.z, 1.0),
+          "the move keeps the base height, got " + std::to_string(tool.snap().point.z));
+    check(tool.snap().point.y > 2.05,
+          "the move follows the cursor off the world axis, landed at y = " +
+              std::to_string(tool.snap().point.y));
+    check(tool.snap().point.y < 2.25,
+          "the move stays near the cursor, landed at y = " +
+              std::to_string(tool.snap().point.y));
+
+    check(tool.click(queryAtScreen(camera, document, screen)), "the free-plane move commits");
+    double lowest = 10.0;
+    for (const wb::Vertex& vertex : document.mesh().vertices())
+        lowest = std::min(lowest, vertex.position.y);
+    check(lowest > 0.1, "the committed face sits off the axis, at y = " +
+                            std::to_string(lowest));
+    checkValid(document, "after a move beside a world axis");
+}
+
+/// A level view hides the ground from the cursor ray. A free (Ctrl) move must
+/// still travel sideways, not just up and down, so the object can be fitted
+/// into a gap at eye height.
+void ctrlMoveWorksInALevelView()
+{
+    Camera camera = testCamera();
+    // Tilt the view up to -10 degrees. The eye stays above the ground and the
+    // view direction points up, so the cursor ray never meets the ground plane.
+    camera.orbit(0.0, -116.35528346628864);
+    camera.setTarget(wb::Vec3(0.0, 0.0, 1.0));
+
+    wb::Document document;
+    document.addFace({wb::Vec3(0.0, 0.0, 1.0), wb::Vec3(4.0, 0.0, 1.0),
+                      wb::Vec3(4.0, 4.0, 1.0), wb::Vec3(0.0, 4.0, 1.0)});
+
+    wb::MoveTool tool(document);
+    tool.activate();
+    tool.setSelection({0});
+    tool.setFreeHeight(true);
+
+    check(!tool.click(queryAt(camera, document, wb::Vec3(2.0, 2.0, 1.0))),
+          "the level-view free move places its base point");
+
+    // Up and to the right of the base, at eye height: no face there, and no
+    // ground for the ray to hit.
+    const wb::InferQuery toTheRight = queryAt(camera, document, wb::Vec3(3.5, 2.0, 2.2));
+    tool.hover(toTheRight);
+    check(tool.snap().valid, "a level view still gives the free move a target");
+    check(tool.snap().point.x > 2.3,
+          "the free move travels sideways in a level view, x = " +
+              std::to_string(tool.snap().point.x));
+    check(tool.snap().point.z > 1.3,
+          "the free move rises in a level view, z = " + std::to_string(tool.snap().point.z));
+
+    check(tool.click(toTheRight), "the level-view free move commits");
+    double lowest = 10.0;
+    double farthest = -10.0;
+    for (const wb::Vertex& vertex : document.mesh().vertices()) {
+        lowest = std::min(lowest, vertex.position.z);
+        farthest = std::max(farthest, vertex.position.x);
+    }
+    check(lowest > 1.2, "the committed face moved up, lowest z = " + std::to_string(lowest));
+    check(farthest > 4.4, "the committed face moved sideways too, farthest x = " +
+                              std::to_string(farthest));
+    checkValid(document, "after a free move in a level view");
+}
+
 /// Offset replaces a face with an inner face plus a ring, in the same plane.
 void offsetKeepsThePlaneTiled()
 {
@@ -3222,6 +3312,8 @@ int main()
     selectionPicksEdgesAndVertices();
     moveTranslatesFaces();
     moveStaysInTheGroundPlane();
+    moveIsNotCapturedByAWorldAxis();
+    ctrlMoveWorksInALevelView();
     offsetKeepsThePlaneTiled();
     pushPullToFace();
     nonUniformScale();

@@ -1093,6 +1093,14 @@ void MoveTool::hover(const InferQuery& query)
 
     InferQuery local = query;
     local.anchor = hasBase_ ? &base_ : nullptr;
+    // A move is not a drawing operation. With the anchor set, inference offers
+    // the red, green and blue axis lines running through the base point, ranked
+    // above a face hit, so any drag that passed within the snap tolerance of
+    // one of those lines jumped onto it and the selection could not be set down
+    // between the axes. Axis inference is what makes lines straight; a move is
+    // free, and the arrow-key lock (lockedAxis) is the deliberate way to
+    // constrain it. Edge, vertex, midpoint and face snaps still apply.
+    local.allowAxis = false;
     SnapHit hit = infer(local);
 
     // Ctrl is a free move: empty ground is no longer a floor. The cursor's
@@ -1106,10 +1114,25 @@ void MoveTool::hover(const InferQuery& query)
         vertical.lockedAxis = 2;
         const SnapHit onAxis = infer(vertical);
         if (onAxis.valid) {
-            if (hit.valid)
+            if (hit.valid) {
                 hit.point.z = onAxis.point.z;
-            else
+            } else {
+                // A level view: the cursor ray never meets the ground, so there
+                // is no plan point to take. Drag in the plane facing the camera
+                // through the base instead, so a free move still travels
+                // sideways as well as up and down.
+                const Ray ray = query.camera->rayThrough(query.screen);
+                const double denominator = glm::dot(ray.dir, ray.dir);
                 hit = onAxis;
+                if (denominator > 1e-12) {
+                    const double t = glm::dot(base_ - ray.origin, ray.dir) / denominator;
+                    if (t > 0.0) {
+                        hit.valid = true;
+                        hit.kind = SnapKind::None;
+                        hit.point = ray.origin + ray.dir * t;
+                    }
+                }
+            }
         }
     }
     if (!hit.valid) return;

@@ -174,12 +174,18 @@ that is itself part of an opening's boundary is still refused.
 - A move is a ground-plane operation. The cursor chooses where the selection goes in plan, and it
   keeps the height it had at the base point, so dragging a box never drops it through the floor.
   This also means a click on a distant face or the ground only sets the horizontal destination.
+- The move follows the cursor wherever it goes in that plane. The red and green axis lines running
+  through the base point do **not** capture it, so a piece can be set down between the axes; the
+  arrow-key lock is the deliberate way to hold a move to one axis. Snapping to a vertex, an edge,
+  a midpoint or a face still applies as before.
 - To move something up or down, press **Up** to lock the blue axis, then drag or type a distance.
   Up-arrow again releases the lock.
 - Hold **Ctrl** while moving for a free move: the cursor's height decides the elevation, so the
   selection can be taken below the ground. Over empty ground the vertical position of the cursor
   sets the height; a snap on real geometry still wins, so a Ctrl move lands exactly on a face,
-  edge, or vertex at any height. Release Ctrl to return to moving along the ground.
+  edge, or vertex at any height. When the view is level enough that the cursor never meets the
+  ground, the selection travels in the plane facing the camera instead, so a free move still goes
+  sideways and up together. Release Ctrl to return to moving along the ground.
 - Move preserves planar faces. A move that would bend a connected face is refused and leaves the
   document unchanged.
 
