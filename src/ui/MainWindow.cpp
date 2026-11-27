@@ -25,6 +25,7 @@
 #include <QPainterPath>
 #include <QPixmap>
 #include <QPolygonF>
+#include <QShowEvent>
 #include <QStatusBar>
 #include <QTimer>
 #include <QToolButton>
@@ -531,6 +532,20 @@ void MainWindow::createMenus()
 
     QMenu* helpMenu = menuBar()->addMenu(tr("&Help"));
     helpMenu->addAction(aboutAct_);
+}
+
+void MainWindow::showEvent(QShowEvent* event)
+{
+    QMainWindow::showEvent(event);
+
+    // The canvas starts with the keyboard. The tool keys and the measurements
+    // box are viewport-scoped shortcuts, so until the viewport has focus the
+    // single-letter tool shortcuts do nothing and the first click is needed to
+    // take the focus. Only the first show does this; later ones leave the focus
+    // wherever the user left it.
+    if (canvasFocused_) return;
+    canvasFocused_ = true;
+    viewport_->setFocus(Qt::OtherFocusReason);
 }
 
 void MainWindow::createToolBar()

@@ -2,9 +2,63 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
-Last updated: 2026-11-27 (session 75: free movement, and what push/pull does at an opening)
+Last updated: 2026-11-27 (session 76: Move, Rotate and Scale pick a whole component)
 Current milestone: **M1–M6 — done**, edge fillets and multi-loop holes implemented
 Next milestone: reusable component instances and independent component definitions
+
+## Session 76 — Move, Rotate and Scale take the whole component
+
+Reported: with a component (a square), clicking one of its faces with the Move tool selected and
+moved only that face, while the selection tool takes the whole component.
+
+### Cause
+
+`MoveTool::click` built its own selection from the face under the cursor when nothing was selected
+(`setSelection({hoveredFace_}, {}, {})`). `SelectTool` instead asks
+`Document::groupFacesForFace`, which returns a group's or a component's member faces. The move never
+looked at the collections, so a component face was moved on its own. `RotateTool::click` and
+`ScaleTool::click` had the same code and the same bug.
+
+### Fixed
+
+- New private `pickedFaces(document, face)` in `tools.cpp`, next to the shared `collectSelection`:
+  it returns the group's or component's faces, or the face alone when it belongs to no collection.
+  All three object tools use it in the pick that starts their gesture, so the whole component moves,
+  rotates or scales as one.
+- Inside an open component the pick stays on the single face, matching the selection tool's scope
+  rule (session 62), so the pieces of a component can still be worked on one by one.
+- The move preview follows automatically: it is built from the picked faces' boundary in
+  `setSelection`, so it now outlines the whole object instead of one face.
+
+### The canvas starts with the keyboard
+
+Also reported: on launch, a tool key did nothing until the canvas had been clicked once. The tool
+shortcuts are `QAction`s with `Qt::WidgetWithChildrenShortcut` context added to the viewport, and
+nothing held the keyboard focus when the window first appeared, so the first click into the
+viewport was what made them live. `MainWindow::showEvent` now calls `viewport_->setFocus()` the
+first time the window is shown (a `canvasFocused_` flag keeps later shows from moving the focus
+back).
+
+### Verification
+
+```
+cmake --build build        -> succeeds, no compiler warnings
+ctest --output-on-failure  -> 6/6 passed (render_smoke included)
+```
+
+New `tools_test::objectToolsTakeTheWholeComponent`: two plates in a component plus one ungrouped
+plate; a Move pick on a component face holds 2 faces, both plates shift one metre in X (centres 2
+and 6), the mesh stays valid; the ungrouped plate still picks on its own; and with the component
+open the same pick holds one face. Against the previous `tools.cpp` it reports 2 failures (1 face
+picked, the second plate left at x = 5).
+
+### Limits
+
+- Not verified on screen (no display server here): the pick, the faces moved and the preview
+  outline are checked geometrically; the startup focus is Qt code, compiled only.
+- The document selection is still owned by the selection tool, so the tinted selection stays as it
+  was; Move, Rotate and Scale keep their picked faces internally, as before. Pressing the tool key
+  with a selection already makes that selection the object, unchanged.
 
 ## Session 75 — free movement, and what push/pull does at an opening
 

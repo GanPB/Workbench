@@ -320,6 +320,23 @@ void collectSelection(const Document& document, const std::vector<int>& faces,
     }
 }
 
+/// The faces a pick with Move, Rotate or Scale takes. A grouped face selects
+/// its whole group, and a component face its whole component, exactly as the
+/// selection tool does: grouping is how the user says "these faces are one
+/// object". A plain face is taken on its own.
+std::vector<int> pickedFaces(const Document& document, int face)
+{
+    // Inside an open component the pick stays on the face itself, so its pieces
+    // can be worked on one by one. The selection tool has the same rule.
+    if (document.activeComponent() >= 0 &&
+        document.componentIdForFace(face) == document.activeComponent())
+        return {face};
+
+    std::vector<int> members = document.groupFacesForFace(face);
+    if (!members.empty()) return members;
+    return {face};
+}
+
 constexpr double kRadiansToDegrees = 57.2957795130823208768;
 constexpr double kDegreesToRadians = 0.01745329251994329577;
 
@@ -1215,7 +1232,7 @@ bool MoveTool::click(const InferQuery& query)
     if (!hasBase_) {
         if (faces_.empty() && edges_.empty() && vertexIndices_.empty()) {
             if (hoveredKind_ == SelectionKind::Face)
-                setSelection({hoveredFace_}, {}, {});
+                setSelection(pickedFaces(document_, hoveredFace_), {}, {});
             else if (hoveredKind_ == SelectionKind::Edge)
                 setSelection({}, {hoveredEdge_}, {});
             else if (hoveredKind_ == SelectionKind::Vertex)
@@ -2564,7 +2581,7 @@ bool RotateTool::click(const InferQuery& query)
     if (!hasPivot_) {
         if (faces_.empty() && edges_.empty() && vertexIndices_.empty()) {
             if (hoveredKind_ == SelectionKind::Face)
-                setSelection({hoveredFace_}, {}, {});
+                setSelection(pickedFaces(document_, hoveredFace_), {}, {});
             else if (hoveredKind_ == SelectionKind::Edge)
                 setSelection({}, {hoveredEdge_}, {});
             else if (hoveredKind_ == SelectionKind::Vertex)
@@ -2704,7 +2721,7 @@ bool ScaleTool::click(const InferQuery& query)
     if (!hasPivot_) {
         if (faces_.empty() && edges_.empty() && vertexIndices_.empty()) {
             if (hoveredKind_ == SelectionKind::Face)
-                setSelection({hoveredFace_}, {}, {});
+                setSelection(pickedFaces(document_, hoveredFace_), {}, {});
             else if (hoveredKind_ == SelectionKind::Edge)
                 setSelection({}, {hoveredEdge_}, {});
             else if (hoveredKind_ == SelectionKind::Vertex)

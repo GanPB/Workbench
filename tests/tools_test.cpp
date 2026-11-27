@@ -3288,6 +3288,54 @@ void typedSizeResizesTheLastShape()
     check(document.looseEdges().size() == 1, "the intervening edit survives");
 }
 
+/// Move, Rotate and Scale pick like the selection tool: a click on a component
+/// face takes the whole component, so the object is moved as one; a face that
+/// belongs to no collection is still taken on its own.
+void objectToolsTakeTheWholeComponent()
+{
+    wb::Document document;
+    Camera camera = testCamera();
+    for (int i = 0; i < 2; ++i) {
+        const double x = i * 4.0;
+        document.addFace({wb::Vec3(x, 0.0, 0.0), wb::Vec3(x + 2.0, 0.0, 0.0),
+                          wb::Vec3(x + 2.0, 2.0, 0.0), wb::Vec3(x, 2.0, 0.0)});
+    }
+    document.addFace({wb::Vec3(0.0, 4.0, 0.0), wb::Vec3(2.0, 4.0, 0.0),
+                      wb::Vec3(2.0, 6.0, 0.0), wb::Vec3(0.0, 6.0, 0.0)});
+    const int component = document.createComponent({0, 1}, "Frame");
+    check(component > 0, "the two plates form a component");
+
+    wb::MoveTool move(document);
+    move.activate();
+    check(!move.click(queryAt(camera, document, wb::Vec3(1.0, 1.0, 0.0))),
+          "the first click sets the base point");
+    check(move.faces().size() == 2, "the move picks the whole component, got " +
+                                       std::to_string(move.faces().size()));
+    check(move.click(queryAt(camera, document, wb::Vec3(2.0, 1.0, 0.0))),
+          "the second click moves the selection");
+    check(near(document.mesh().faceCenter(0).x, 2.0, 1e-6),
+          "the clicked face moved, at " + std::to_string(document.mesh().faceCenter(0).x));
+    check(near(document.mesh().faceCenter(1).x, 6.0, 1e-6),
+          "the component's other face moved with it, at " +
+              std::to_string(document.mesh().faceCenter(1).x));
+    checkValid(document, "after moving a component");
+
+    wb::MoveTool plain(document);
+    plain.activate();
+    plain.click(queryAt(camera, document, wb::Vec3(1.0, 5.0, 0.0)));
+    check(plain.faces().size() == 1, "a face outside any collection is picked on its own, got " +
+                                         std::to_string(plain.faces().size()));
+
+    // While a component is open the click stays on the face, as with Select.
+    document.setActiveComponent(component);
+    wb::MoveTool editing(document);
+    editing.activate();
+    editing.click(queryAt(camera, document, wb::Vec3(2.5, 1.0, 0.0)));
+    check(editing.faces().size() == 1,
+          "inside the open component the move takes one face, got " +
+              std::to_string(editing.faces().size()));
+}
+
 }  // namespace
 
 int main()
@@ -3336,6 +3384,7 @@ int main()
     deleteRemovesTheSelection();
     groupingMovesFacesBetweenGroups();
     componentEditScopesSelection();
+    objectToolsTakeTheWholeComponent();
     editingAComponentCapturesNewFaces();
     lineSpansSeamsToTheFarEdge();
     lineAcrossAStackedSeamReachesTheTopEdge();
