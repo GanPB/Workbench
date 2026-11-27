@@ -2,9 +2,17 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
-Last updated: 2026-11-26 (session 71: context menu, snapping, and move refinements)
+Last updated: 2026-11-27 (documentation polish)
 Current milestone: **M1–M6 — done**, edge fillets and multi-loop holes implemented
 Next milestone: reusable component instances and independent component definitions
+
+## Session 72 — documentation polish
+
+- Refined the README introduction and added C++20, Qt Widgets, and OpenGL badges.
+- Tightened the User Guide introduction and launch requirements.
+- `cmake --build build` succeeds. Five of six CTest checks pass; `render_smoke` cannot create a
+  GL context in this environment, including with `LIBGL_ALWAYS_SOFTWARE=1`. Documentation changes
+  remain uncommitted because the repository commit procedure requires all checks to pass.
 
 ## Session 71 — context menu, snapping, and move refinements
 
