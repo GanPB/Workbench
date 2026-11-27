@@ -70,6 +70,15 @@ misses the ground, then a Ctrl hover above and to the right of the base must giv
 with x > 2.3 and z > 1.3, and the commit must move the face up and sideways. Before the change the
 hover was vertical-only, so z stayed at the base height.
 
+### Documentation corrected in the same session
+
+- `docs/PROJECT_GUIDE.md` still had M5 as "in progress" with Rotate, Scale, Tape Measure and Text
+  listed as missing, M6 without a done mark, and M2 "done except splitting". All four are done, so
+  the milestone table now says so.
+- `docs/USER_GUIDE.md`'s limits still claimed a line across two coplanar faces stays loose. Sessions
+  71 and 72 made those lines cut every band; the bullet now records that and keeps the part that is
+  still true (a line that stops short of a face stays loose).
+
 ### Limits
 
 - Not verified on screen: the pointer, the axis guides and the Ctrl gesture are Qt/overlay code,

@@ -434,8 +434,8 @@ readable during close-up work. Typed values and readouts still use whole millime
   surface being looked at. A shape drawn entirely inside a face becomes an inner face with a real
   opening around it. A shape that crosses the face boundary is cut into the face, so the plane is
   covered by the union instead of two stacked coplanar faces.
-- A line that crosses the edge between two coplanar faces stays a loose line; only one face at a
-  time can be cut.
+- A line across the seam between two coplanar walls cuts every wall it crosses, including the
+  bands of stacked Ctrl-pulled volumes; a line that stops short of a face stays a loose line.
 - Loose lines are inferable and can close into faces, but are not yet part of edge/vertex selection.
 - Face box selection does not yet select edges or vertices.
 - Rotate turns about an edge, a face normal, or the vertical axis. Scale is uniform with the
