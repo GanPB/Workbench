@@ -826,6 +826,7 @@ void MoveTool::activate()
 {
     hasBase_ = false;
     freeHeight_ = false;
+    copyMode_ = false;
     snap_ = SnapHit{};
     hoveredFace_ = -1;
     hoveredEdge_ = -1;
@@ -912,6 +913,25 @@ void MoveTool::hover(const InferQuery& query)
     }
     if (!hit.valid) return;
 
+    // Keep ordinary moves on the horizontal plane through their base point.
+    // Inference can hit a wall or the ground while the cursor crosses it; using
+    // that face's ray intersection and then merely replacing Z makes the cursor
+    // appear to jump sideways in perspective. Project the ray directly onto the
+    // move plane instead. Explicit edge, vertex, and axis snaps still win.
+    if (hasBase_ && !freeHeight_ && query.lockedAxis < 0 &&
+        (hit.kind == SnapKind::OnFace || hit.kind == SnapKind::None)) {
+        const Ray ray = query.camera->rayThrough(query.screen);
+        if (std::abs(ray.dir.z) > 1e-9) {
+            const double t = (base_.z - ray.origin.z) / ray.dir.z;
+            if (t > 0.0) {
+                hit.point = ray.origin + ray.dir * t;
+                hit.point.z = base_.z;
+                hit.kind = SnapKind::None;
+                hit.valid = true;
+            }
+        }
+    }
+
     // The cursor picks the destination in plan; the selection keeps the height
     // it had at the base point. Without this, dragging a box whose base sits on
     // the ground would drop it through the floor whenever the cursor moved off
@@ -988,10 +1008,16 @@ bool MoveTool::click(const InferQuery& query)
     const Vec3 delta = target_ - base_;
     if (glm::length(delta) <= kWeldTolerance) return false;
 
-    const bool changed = document_.moveVertices(movingVertexIndices_, delta);
+    const bool changed = copyMode_ ? document_.copyFaces(faces_, delta)
+                                   : document_.moveVertices(movingVertexIndices_, delta);
     hasBase_ = false;
     preview_.clear();
-    if (changed) setSelection(faces_, edges_, vertexIndices_);
+    if (changed) {
+        if (copyMode_)
+            setSelection(document_.selection().faces);
+        else
+            setSelection(faces_, edges_, vertexIndices_);
+    }
     return changed;
 }
 
@@ -1004,10 +1030,17 @@ bool MoveTool::applyDistance(double distance)
     if (length <= kGeometryEpsilon) return false;
     direction /= length;
 
-    const bool changed = document_.moveVertices(movingVertexIndices_, direction * distance);
+    const Vec3 delta = direction * distance;
+    const bool changed = copyMode_ ? document_.copyFaces(faces_, delta)
+                                   : document_.moveVertices(movingVertexIndices_, delta);
     hasBase_ = false;
     preview_.clear();
-    if (changed) setSelection(faces_, edges_, vertexIndices_);
+    if (changed) {
+        if (copyMode_)
+            setSelection(document_.selection().faces);
+        else
+            setSelection(faces_, edges_, vertexIndices_);
+    }
     return changed;
 }
 
@@ -1028,12 +1061,13 @@ std::string MoveTool::prompt(Unit unit) const
 {
     const std::size_t count = faces_.size() + edges_.size() + vertexIndices_.size();
     if (count == 0 && !hasBase_) return "Move: click a face, edge, or vertex";
-    if (!hasBase_) return "Move: click a base point";
+    if (!hasBase_) return copyMode_ ? "Copy: click a base point" : "Move: click a base point";
 
     const std::string amount = formatLength(distance(), unit);
+    const std::string verb = copyMode_ ? "Copy: " : "Move: ";
     if (freeHeight_)
-        return "Move: " + amount + " freely - click the target point, or type a distance";
-    return "Move: " + amount +
+        return verb + amount + " freely - click the target point, or type a distance";
+    return verb + amount +
            " along the ground - click the target, type a distance, press Up to move up, or hold "
            "Ctrl to move freely";
 }

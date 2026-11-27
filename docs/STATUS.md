@@ -1,16 +1,30 @@
 # Workbench — Status
 
-## Commit check — 2026-11-26
-
-The current working tree builds after reconfiguring the stale `build/` directory. The first CTest
-run inside the sandbox passed five checks; `render_smoke` could not access a GL context there. The
-full suite passed 6/6 when run outside the sandbox with access to the host graphics resources.
-
 Living handoff file. **Update this at the end of every work session.**
 
-Last updated: 2026-11-26 (session 70: a saved volume standing on a face reopens)
+Last updated: 2026-11-26 (session 71: context menu, snapping, and move refinements)
 Current milestone: **M1–M6 — done**, edge fillets and multi-loop holes implemented
 Next milestone: reusable component instances and independent component definitions
+
+## Session 71 — context menu, snapping, and move refinements
+
+- Removed Properties and Cancel Current Tool from the viewport's right-click menu. Added Copy for
+  face selections; it enters copy-placement mode, and the Move tool creates an independent copy
+  when the target point is chosen. The source faces remain in place.
+- Opposite-edge inference now searches all faces in the same plane, including disconnected coplanar
+  faces. This lets a line continue across the coincident side walls made by Ctrl push/pull.
+- A straight-across target can now replace a nearby midpoint snap when it is closer to the cursor.
+  The seam midpoint still wins when the cursor is aimed at it, while a cursor closer to the far edge
+  reaches that edge instead of ending the line at the seam.
+- Normal Move previews now intersect the cursor ray with the horizontal plane through the base
+  point when the cursor is over a face or empty space. Explicit edge, vertex, and axis snaps remain
+  available; this avoids sideways jumps caused by clamping a hit on another face to the base height.
+- The across-face line still does not behave as expected at the intermediate edge: the user reports
+  it often stops at the seam or starts there, even though the snap itself is correct. This remains
+  unresolved.
+- `cmake --build build` succeeds. `ctest --test-dir build --output-on-failure` passes 6/6 when run
+  outside the sandbox with host graphics access. The current tests do not cover the remaining line
+  interaction issue.
 
 ## Session 70 — a saved volume standing on a face reopens
 

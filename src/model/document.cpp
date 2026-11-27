@@ -967,6 +967,48 @@ bool Document::deleteSelection()
     return true;
 }
 
+bool Document::copyFaces(const std::vector<int>& faces, const Vec3& delta)
+{
+    if (faces.empty() || glm::length(delta) <= kWeldTolerance) return false;
+
+    const Snapshot before = snapshot();
+    Mesh copied = mesh_;
+    std::vector<int> vertexMap(static_cast<std::size_t>(mesh_.vertexCount()), -1);
+    std::vector<int> newFaces;
+
+    for (int face : faces) {
+        if (face < 0 || face >= mesh_.faceCount()) continue;
+        std::vector<std::vector<int>> loops = mesh_.faceLoops(face);
+        if (loops.empty() || loops.front().size() < 3) return false;
+
+        for (std::vector<int>& loop : loops) {
+            for (int& vertex : loop) {
+                if (vertex < 0 || vertex >= mesh_.vertexCount()) return false;
+                int& duplicate = vertexMap[static_cast<std::size_t>(vertex)];
+                if (duplicate < 0)
+                    duplicate = copied.addVertex(mesh_.vertices()[vertex].position + delta);
+                vertex = duplicate;
+            }
+        }
+
+        const int duplicateFace = copied.addFace(loops.front(),
+                                                  std::vector<std::vector<int>>(loops.begin() + 1,
+                                                                                loops.end()));
+        if (duplicateFace < 0) return false;
+        if (mesh_.hasFaceColor(face)) copied.setFaceColor(duplicateFace, mesh_.faceColor(face));
+        newFaces.push_back(duplicateFace);
+    }
+
+    if (newFaces.empty()) return false;
+    mesh_ = std::move(copied);
+    selection_.faces = std::move(newFaces);
+    selection_.edges.clear();
+    selection_.vertices.clear();
+    record(before);
+    touch();
+    return true;
+}
+
 bool Document::eraseFace(int face)
 {
     const Snapshot before = snapshot();

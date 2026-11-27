@@ -134,6 +134,10 @@ public:
     /// removes the faces around it, the way SketchUp's Delete does.
     bool deleteSelection();
 
+    /// Copies selected faces by `delta` in one undoable edit. The copies are
+    /// independent topology and become the new selection.
+    bool copyFaces(const std::vector<int>& faces, const Vec3& delta);
+
     /// Tape Measure: a guide line. Guides are reference geometry only: they are
     /// drawn, but they are not part of the mesh and never snap or cut.
     bool addGuide(const Vec3& a, const Vec3& b);

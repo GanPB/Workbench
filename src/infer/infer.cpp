@@ -157,6 +157,7 @@ bool oppositeBoundaryHit(const Mesh& mesh, const Camera& camera, const InferQuer
         const Vec3 normal = mesh.faceNormal(face);
         const std::vector<int> loop = mesh.faceLoop(face);
         if (loop.size() < 3) continue;
+        const Vec3 origin = mesh.vertices()[loop.front()].position;
 
         bool anchorOnBoundary = false;
         for (std::size_t i = 0; i < loop.size(); ++i) {
@@ -183,34 +184,21 @@ bool oppositeBoundaryHit(const Mesh& mesh, const Camera& camera, const InferQuer
             faceHalfEdge = next;
         }
 
-        // The far boundary may belong to a coplanar neighbour: a face that was
-        // split by earlier edges has its opposite side across a seam. Gather the
-        // coplanar faces connected to this one, so drawing across a split face
-        // works exactly as it does on the single face the pieces came from.
-        std::vector<int> regionFaces{face};
-        for (std::size_t current = 0; current < regionFaces.size(); ++current) {
-            const int regionStart = mesh.faces()[regionFaces[current]].halfEdge;
-            int halfEdge = regionStart;
-            for (std::size_t guard = 0; guard <= mesh.halfEdges().size(); ++guard) {
-                if (halfEdge < 0 || halfEdge >= static_cast<int>(mesh.halfEdges().size()))
-                    break;
-                const int twin = mesh.halfEdges()[halfEdge].twin;
-                if (twin >= 0 && twin < static_cast<int>(mesh.halfEdges().size())) {
-                    const int neighbour = mesh.halfEdges()[twin].face;
-                    if (neighbour >= 0 && neighbour != regionFaces[current] &&
-                        std::find(regionFaces.begin(), regionFaces.end(), neighbour) ==
-                            regionFaces.end() &&
-                        // Sharing an edge with a coplanar face puts the
-                        // neighbour in this face's plane, so the normal is the
-                        // only test needed.
-                        std::abs(glm::dot(mesh.faceNormal(neighbour), normal)) > 1.0 - 1e-6) {
-                        regionFaces.push_back(neighbour);
-                    }
-                }
-                const int next = mesh.halfEdges()[halfEdge].next;
-                if (next < 0 || next == regionStart) break;
-                halfEdge = next;
-            }
+        // The far boundary may belong to a coplanar face that is not stitched
+        // to this one. Ctrl-pulled volumes keep a private copy of their base
+        // boundary, so adjacent side faces can be visually continuous while
+        // remaining separate topology. Treat all faces in this plane as one
+        // drawing region; the cursor tolerance below keeps distant patches from
+        // attracting the inference.
+        std::vector<int> regionFaces;
+        for (int candidate = 0; candidate < mesh.faceCount(); ++candidate) {
+            const std::vector<int> candidateLoop = mesh.faceLoop(candidate);
+            if (candidateLoop.size() < 3) continue;
+            const Vec3 candidateNormal = mesh.faceNormal(candidate);
+            if (std::abs(glm::dot(candidateNormal, normal)) <= 1.0 - 1e-6) continue;
+            const Vec3 candidateOrigin = mesh.vertices()[candidateLoop.front()].position;
+            if (std::abs(glm::dot(candidateOrigin - origin, normal)) > kWeldTolerance) continue;
+            regionFaces.push_back(candidate);
         }
 
         std::vector<int> regionEdges;
@@ -304,7 +292,6 @@ bool oppositeBoundaryHit(const Mesh& mesh, const Camera& camera, const InferQuer
             return true;
         }
 
-        const Vec3 origin = mesh.vertices()[loop.front()].position;
         const double denom = glm::dot(ray.dir, normal);
         if (std::abs(denom) < 1e-12) continue;
         const double tPlane = glm::dot(origin - ray.origin, normal) / denom;
@@ -625,7 +612,8 @@ SnapHit infer(const InferQuery& query)
         double distance = 0.0;
         const bool found = oppositeBoundaryHit(*mesh, camera, query, hit, distance);
         if (found) {
-            if (hit.kind == SnapKind::Parallel && bestRank >= kRankOnEdge) {
+            if (hit.kind == SnapKind::Parallel &&
+                (bestRank >= kRankOnEdge || distance < bestDistance)) {
                 bestRank = kRankOnEdge;
                 bestDistance = distance;
                 hit.pixelDistance = distance;

@@ -2061,10 +2061,16 @@ void Viewport::contextMenuEvent(QContextMenuEvent* event)
         menu.addSeparator();
     }
 
-    QAction* properties = menu.addAction(tr("Properties"));
-    connect(properties, &QAction::triggered, this, &Viewport::propertiesRequested);
-
     if (hasTarget || !document_.selection().empty()) {
+        if (!document_.selection().faces.empty()) {
+            QAction* copyAction = menu.addAction(tr("Copy"));
+            connect(copyAction, &QAction::triggered, this, [this] {
+                setTool(ToolKind::Move);
+                moveTool_.setCopyMode(true);
+                emitToolStatus();
+            });
+        }
+
         QAction* deleteAction = menu.addAction(tr("Delete"));
         connect(deleteAction, &QAction::triggered, this, [this] {
             deleteSelection();
@@ -2125,12 +2131,6 @@ void Viewport::contextMenuEvent(QContextMenuEvent* event)
         QAction* clearAction = menu.addAction(tr("Clear Selection"));
         clearAction->setEnabled(!document_.selection().empty());
         connect(clearAction, &QAction::triggered, this, [this] { cancelTool(); });
-    }
-
-    if (tool_ != ToolKind::None) {
-        menu.addSeparator();
-        QAction* cancelAction = menu.addAction(tr("Cancel Current Tool"));
-        connect(cancelAction, &QAction::triggered, this, [this] { cancelTool(); });
     }
 
     menu.addSeparator();

@@ -354,6 +354,8 @@ public:
     /// below the ground. The tool has no Qt, so the viewport sets this.
     void setFreeHeight(bool on) { freeHeight_ = on; }
     bool freeHeight() const { return freeHeight_; }
+    /// Copy mode leaves the source geometry in place and moves a duplicate.
+    void setCopyMode(bool on) { copyMode_ = on; }
     /// The point the selection would land on: the inferred point with its height
     /// held at the base, so a move stays in the ground plane.
     const SnapHit& snap() const { return snap_; }
@@ -385,6 +387,7 @@ private:
     SnapHit snap_;
     bool hasBase_ = false;
     bool freeHeight_ = false;
+    bool copyMode_ = false;
     int hoveredFace_ = -1;
     int hoveredEdge_ = -1;
     int hoveredVertex_ = -1;
