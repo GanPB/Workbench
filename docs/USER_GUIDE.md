@@ -111,6 +111,10 @@ added to the model: the same goes for a push through the far side of a solid, an
 divided face into the figure, which would need a recess rather than a step. Hold **Ctrl** for those
 if a new volume is what you want.
 
+A pull that ends exactly on another face leaves **one** face there, not two: the face it lands on is
+the end of the new volume. That is what lets a bar be pulled until it meets another part; the two
+surfaces meet without a second, hidden copy of the same face.
+
 A face with openings is a ring, and every boundary gets its own wall: pulling it up builds a hollow
 ring-shaped solid whose cap has the same opening. A ring that is already stitched to neighbouring
 faces gets a detached ring volume instead, so the neighbours are not folded into the opening.

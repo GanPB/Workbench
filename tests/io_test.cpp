@@ -205,6 +205,74 @@ void componentsRoundTrip()
     }
 }
 
+// A 2 x 2 x 1 box built from six drawn faces, so a push can stand a volume on
+// one of its walls.
+wb::Document makeBoxDocument()
+{
+    wb::Document document;
+    document.addFace({wb::Vec3(0, 0, 0), wb::Vec3(0, 2, 0), wb::Vec3(2, 2, 0), wb::Vec3(2, 0, 0)});
+    document.addFace({wb::Vec3(0, 0, 1), wb::Vec3(2, 0, 1), wb::Vec3(2, 2, 1), wb::Vec3(0, 2, 1)});
+    document.addFace({wb::Vec3(0, 0, 0), wb::Vec3(2, 0, 0), wb::Vec3(2, 0, 1), wb::Vec3(0, 0, 1)});
+    document.addFace({wb::Vec3(2, 2, 0), wb::Vec3(0, 2, 0), wb::Vec3(0, 2, 1), wb::Vec3(2, 2, 1)});
+    document.addFace({wb::Vec3(0, 2, 0), wb::Vec3(0, 0, 0), wb::Vec3(0, 0, 1), wb::Vec3(0, 2, 1)});
+    document.addFace({wb::Vec3(2, 0, 0), wb::Vec3(2, 2, 0), wb::Vec3(2, 2, 1), wb::Vec3(2, 0, 1)});
+    document.clearHistory();
+    return document;
+}
+
+int topFaceOf(const wb::Mesh& mesh)
+{
+    for (int face = 0; face < mesh.faceCount(); ++face)
+        if (near(mesh.faceNormal(face).z, 1.0)) return face;
+    return -1;
+}
+
+// A Ctrl push stands a volume on the face it was pulled from, and that volume
+// has its own boundary corners sitting exactly on the face's. Saving must keep
+// them apart: welding them into the face on load puts three faces on an edge,
+// and the whole file is then refused.
+void volumeStandingOnAFaceRoundTrips()
+{
+    wb::Document original = makeBoxDocument();
+    check(original.mesh().faceCount() == 6, "the box has six faces");
+    const int top = topFaceOf(original.mesh());
+    check(original.extrudeFace(top, 0.5, true) >= 0, "a Ctrl push stands a volume");
+    check(original.mesh().faceCount() == 11, "the volume adds four walls and a cap, got " +
+                                               std::to_string(original.mesh().faceCount()));
+    check(original.mesh().vertexCount() == 16, "the volume owns fresh corners, got " +
+                                                 std::to_string(original.mesh().vertexCount()));
+
+    std::stringstream stream;
+    std::string error;
+    check(wb::saveDocument(original, stream, &error), "saving succeeds: " + error);
+
+    wb::Document loaded;
+    check(wb::loadDocument(loaded, stream, &error), "the volume reopens: " + error);
+    check(loaded.mesh().faceCount() == 11, "all eleven faces come back, got " +
+                                             std::to_string(loaded.mesh().faceCount()));
+    check(loaded.mesh().vertexCount() == 16, "the coincident corners stay separate, got " +
+                                               std::to_string(loaded.mesh().vertexCount()));
+
+    std::string meshError;
+    check(loaded.mesh().validate(&meshError), "the loaded mesh is valid: " + meshError);
+}
+
+// Files written before the vertex table still load: their faces carry bare
+// coordinates, which are welded as they always were.
+void olderFilesStillLoad()
+{
+    const char* text = "workbench 3\n"
+                       "face 0 0 0 2 0 0 2 2 0 0 2 0\n"
+                       "face 2 0 0 0 0 0 0 0 1 2 0 1\n";
+    std::stringstream stream(text);
+    std::string error;
+    wb::Document loaded;
+    check(wb::loadDocument(loaded, stream, &error), "a version 3 file loads: " + error);
+    check(loaded.mesh().faceCount() == 2, "both faces come back");
+    check(loaded.mesh().vertexCount() == 6, "the shared corners are welded, got " +
+                                                std::to_string(loaded.mesh().vertexCount()));
+}
+
 }  // namespace
 
 int main()
@@ -213,6 +281,8 @@ int main()
     holesRoundTrip();
     malformedFilesAreRefused();
     componentsRoundTrip();
+    volumeStandingOnAFaceRoundTrips();
+    olderFilesStillLoad();
 
     if (g_failures == 0) {
         std::printf("io_test: all checks passed\n");

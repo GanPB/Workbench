@@ -752,6 +752,73 @@ void testExtrudeChainStandsVolumesApart()
     checkValid(mesh, "after extruding a side of a detached volume");
 }
 
+/// A push whose cap lands exactly on a face that is already there must not add
+/// a second face on that patch. Two faces on one surface look like z-fighting
+/// and, because their coincident vertices weld on load, make a saved file
+/// unreadable. The existing face closes the volume instead.
+void testPushLandingOnAFaceLeavesOneFace()
+{
+    // A lone 1 x 1 square at x = 0 and a 2 x 2 x 2 box whose west wall is at
+    // x = 4. The square is pushed until its cap sits inside that wall.
+    wb::Mesh mesh;
+    const int square = mesh.addFaceWelded({{0.0, 0.5, 0.5}, {0.0, 1.5, 0.5}, {0.0, 1.5, 1.5}, {0.0, 0.5, 1.5}});
+    check(square >= 0, "the free-standing square is added");
+    mesh.addFaceWelded({{4.0, 0.0, 0.0}, {6.0, 0.0, 0.0}, {6.0, 2.0, 0.0}, {4.0, 2.0, 0.0}});
+    int boxTop = -1;
+    for (int face = 0; face < mesh.faceCount(); ++face)
+        if (mesh.faceNormal(face).z > 0.99) boxTop = face;
+    check(boxTop >= 0, "the box has a bottom to pull up");
+    check(mesh.extrudeFace(boxTop, 2.0) >= 0, "the second solid is built");
+
+    const auto facesAt = [&mesh](const wb::Vec3& point) {
+        int count = 0;
+        for (int face = 0; face < mesh.faceCount(); ++face) {
+            if (glm::distance(mesh.faceCenter(face), point) <= 1e-9) ++count;
+        }
+        return count;
+    };
+    check(facesAt({4.0, 1.0, 1.0}) == 1, "one face covers the west wall before the push");
+
+    const int cap = mesh.extrudeFace(square, 4.0);
+    std::string error;
+    check(cap >= 0, "the push lands on the wall instead of being refused");
+    check(facesAt({4.0, 1.0, 1.0}) == 1,
+          "the patch still has one face, not a cap stacked on it, got " + topology(mesh));
+    check(mesh.faceCount() == 11, "four walls and no duplicate cap are added, got " + topology(mesh));
+    check(mesh.validate(&error), "the mesh stays valid: " + error);
+
+    // Ctrl on a wall of the box builds a volume whose cap also lands exactly on
+    // the far solid's wall.
+    wb::Mesh second;
+    second.addFaceWelded({{0.0, 0.0, 0.0}, {2.0, 0.0, 0.0}, {2.0, 2.0, 0.0}, {0.0, 2.0, 0.0}});
+    int firstTop = -1;
+    for (int face = 0; face < second.faceCount(); ++face)
+        if (second.faceNormal(face).z > 0.99) firstTop = face;
+    second.extrudeFace(firstTop, 2.0);
+    second.addFaceWelded({{4.0, 0.0, 0.0}, {6.0, 0.0, 0.0}, {6.0, 2.0, 0.0}, {4.0, 2.0, 0.0}});
+    int farTop = -1;
+    for (int face = 0; face < second.faceCount(); ++face)
+        if (second.faceNormal(face).z > 0.99 && second.faceCenter(face).x > 4.0) farTop = face;
+    second.extrudeFace(farTop, 2.0);
+
+    int east = -1;
+    for (int face = 0; face < second.faceCount(); ++face)
+        if (second.faceNormal(face).x > 0.99 && near(second.faceCenter(face).x, 2.0)) east = face;
+    check(east >= 0, "the inner wall of the first solid is found");
+    const int hasCap = second.extrudeFace(east, 2.0, true);
+    check(hasCap >= 0, "Ctrl builds the volume up to the far wall");
+    const auto facesAtFar = [&second](const wb::Vec3& point) {
+        int count = 0;
+        for (int face = 0; face < second.faceCount(); ++face)
+            if (glm::distance(second.faceCenter(face), point) <= 1e-9) ++count;
+        return count;
+    };
+    check(facesAtFar({4.0, 1.0, 1.0}) == 1,
+          "the far wall is still one face, got " + topology(second));
+    check(second.faceCount() == 16, "four walls and no duplicate cap, got " + topology(second));
+    check(second.validate(&error), "the Ctrl result stays valid: " + error);
+}
+
 void testMovingFacesFreely()
 {
     // Move is push/pull without the normal: the same vertices travel, the
@@ -1238,6 +1305,7 @@ int main()
     testPushOnHalfADividedTopBecomesAStep();
     testPushIntoADividedTopIsRefused();
     testExtrudeChainStandsVolumesApart();
+    testPushLandingOnAFaceLeavesOneFace();
     testMovingFacesFreely();
     testSplittingAFaceWithAnInnerLoop();
     testFilletingEdges();

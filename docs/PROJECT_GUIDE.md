@@ -178,6 +178,10 @@ Implemented in M4 (`Mesh::extrudeFace`) with two cases:
   id, so the figure stays one closed solid and nothing new appears in the model. Ctrl (`asNew`)
   asks for the other answer: a separate volume whose boundary is a copy, standing on the face and
   leaving it untouched.
+- **A cap that lands exactly on another face:** the face already there covers the same patch, so the
+  cap is not added. Two faces on one surface z-fight and are the same patch modelled twice, which is
+  the "two faces that count as one" a saved file can carry. The existing face closes the volume
+  instead. A free-standing face that is pushed onto a wall is removed for the same reason.
 
 There is no vertex splitting yet, so a push that would need new geometry (dragging an edge through
 another face) is refused instead of half-done.
@@ -260,6 +264,16 @@ Qt-free so it can be tested directly. Consequences:
 
 The format is proprietary and undocumented with no maintained reader. Interop is via DAE/glTF/OBJ
 on import/export, later.
+
+### 7.11 The saved file carries the mesh's vertex table
+
+The `.wb` format (version 4) writes every referenced vertex once and each face lists vertex indices,
+instead of writing face corners as bare coordinates. Loading therefore restores the topology the
+model actually has; nothing is welded by position. That matters because coincident-but-separate
+corners are deliberate geometry: a Ctrl push stands a volume on the face it was pulled from, and the
+volume's own boundary sits exactly on that face's corners. Welding them on load would put three
+faces on an edge and the reader would refuse the whole file. Older files still load through the
+positional welding path; they just cannot express such a distinction.
 
 ## 8. Rendering plan
 

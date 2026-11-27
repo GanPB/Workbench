@@ -1,10 +1,109 @@
 # Workbench — Status
 
+## Commit check — 2026-11-26
+
+The current working tree builds after reconfiguring the stale `build/` directory. The first CTest
+run inside the sandbox passed five checks; `render_smoke` could not access a GL context there. The
+full suite passed 6/6 when run outside the sandbox with access to the host graphics resources.
+
 Living handoff file. **Update this at the end of every work session.**
 
-Last updated: 2026-11-26 (session 68: a plain push builds a step, Ctrl stands a volume)
+Last updated: 2026-11-26 (session 70: a saved volume standing on a face reopens)
 Current milestone: **M1–M6 — done**, edge fillets and multi-loop holes implemented
 Next milestone: reusable component instances and independent component definitions
+
+## Session 70 — a saved volume standing on a face reopens
+
+Fixed the limit session 69 left open: a document containing a Ctrl-built volume could fail to reopen.
+
+### What was wrong
+
+The writer stored every face as bare corner coordinates, so the reader could only rebuild topology
+by welding coincident vertices. A Ctrl push stands a volume on the face it was pulled from, and that
+volume owns a private copy of its base boundary sitting exactly on the face's corners. On load those
+welded into the face's vertices, every boundary edge then held the surface face, its neighbour and
+the volume wall — three faces on an edge — and the reader refused the file.
+
+### Fixed
+
+- `.wb` is now version 4: the file carries the mesh's vertex table (`vertex x y z` lines) and each
+  face lists indices into it. Loading restores the exact topology and never welds by position, so
+  deliberately separate corners stay separate. Only vertices used by a face are written, so edit
+  leftovers do not accumulate in the file.
+- `Document::addVertex` and `Document::addFaceFromVertices` are the reader's restore path: no
+  welding, no containment split. Version 1–3 files keep loading through the old positional path.
+- The guide records the format decision (§7.11) and the push section no longer claims coincident
+  caps make a file unopenable.
+
+This is the file-format half of session 69's "sharing the floor" note. The Ctrl volume still has a
+coincident underside and the face it stands on, which z-fights in the viewport; truly sharing one
+surface needs geometry in its own context (groups/components owning a mesh), which is the next
+milestone. Saving and reopening no longer depends on that.
+
+### Verification
+
+```
+cmake --build build        -> succeeds, no compiler warnings
+ctest --output-on-failure  -> 6/6 passed (render_smoke included)
+```
+
+New `io_test::volumeStandingOnAFaceRoundTrips`: a 2 x 2 x 1 box, a Ctrl push of its top by 0.5 m
+(11 faces, 16 vertices, 4 of them coincident with the top face's corners), save and load. The file
+reopens with 11 faces and 16 vertices and validates; welding would have merged the coincident four
+and refused the file. New `io_test::olderFilesStillLoad` pins version 3 compatibility: two faces
+sharing an edge by coordinates load as 2 faces and 6 welded vertices.
+
+## Session 69 — a push that lands on a face leaves one face, not two
+
+Looked at `projects/1.wb`, which carries the note "two faces that count as one" next to the lower
+rail of a small table frame.
+
+### What the file shows
+
+- 83 faces, 1 loose edge, 1 label. Loading it with the current reader **fails**: `Line 24: a face
+  could not be rebuilt`. The saved polygons share vertices by position, so on load faces that were
+  separate copies weld together: 18 edges end up with 3–5 faces each (5 on the upper-ring corner at
+  `(0.23, -1.214)`), and the reader rightly refuses that.
+- There are three coincident face pairs: the lower rail's end caps against the leg walls (faces 38
+  and 81, 45 and 76, partially overlapping), and a fully doubled patch on the upper ring (56 and
+  57). Those are the "two faces that count as one": the same patch modelled twice, one facing each
+  way. They z-fight in the viewport and are what makes the saved file unreadable after welding.
+- The loose edge at `z = 0.0299` on the `y = -1.214` wall lies inside face 37 without cutting it.
+  A simple line across a solid wall does split (rechecked), so this is not the session-30 failure;
+  it does not explain the tag and is left as it is.
+
+### Fixed
+
+- `Mesh::extrudeFace` and `Mesh::extrudeFaceDetached` no longer add a cap when an existing face
+  already covers the whole patch: that face closes the volume instead. A free-standing source face
+  that is pushed onto a wall is dropped for the same reason. `Mesh::extrudeFaceStep` refuses a push
+  whose top would land on another face, since a step there has nowhere to stand.
+- New private `Mesh::pointWithinFace` (on the plane, inside or on the boundary, outside openings)
+  and `Mesh::faceCoveringLoop` (the covering face, or -1). The check is conservative: only a cap
+  whose every corner is covered is left to the existing face.
+- The tool is unaffected: `PushPullTool` stores the source face, not the returned index, so typed
+  corrections still retarget the same pull.
+
+### Limits
+
+- The checked-in file is not repaired. Its duplicates are already in the saved polygons, and the
+  reader cannot reconstruct which one to drop; a fresh model built with this fix has none.
+- A Ctrl volume still owns a private copy of its base boundary, so its base rim welds onto the
+  surface it stands on and a document containing one can still fail to reopen for that reason.
+  Sharing the floor, as session 67 noted, is the real fix and is not done here.
+- A cap that only *partly* overlaps an existing face is still added as its own face.
+
+### Verification
+
+```
+cmake --build build        -> succeeds, no compiler warnings
+ctest --output-on-failure  -> 6/6 passed (render_smoke included)
+```
+
+New `kernel_test::testPushLandingOnAFaceLeavesOneFace`: a free-standing 1 x 1 square pushed 4 m
+onto a 2 x 2 box wall, and a Ctrl push of a wall whose cap lands on a far box's wall. Both keep one
+face on the patch, add four walls and no cap, and validate. On the previous kernel the same test
+fails four times (12 and 17 faces, the patch counted twice).
 
 ## Session 68 — a plain push builds a step; only Ctrl stands a volume
 

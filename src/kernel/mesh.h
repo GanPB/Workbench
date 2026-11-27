@@ -298,6 +298,17 @@ private:
     /// plane z-fight, so such a push has to be refused or built a different way.
     bool wallSweepsIntoNeighbour(int face, int from, int to, const Vec3& delta) const;
 
+    /// True when `point` lies on the face's plane, inside its outer loop or on
+    /// its boundary, and outside every opening. Unlike `pointIsInsideFace` it
+    /// accepts the boundary, because a cap that shares an edge with a face still
+    /// covers the same patch.
+    bool pointWithinFace(int face, const Vec3& point) const;
+
+    /// Index of an existing face that already covers the whole patch `loop`
+    /// (a cap about to be built), or -1. Such a cap would be a second face on
+    /// one surface: two faces on the same plane, counted as one.
+    int faceCoveringLoop(const std::vector<int>& loop, int skip) const;
+
     /// Applies absolute positions to the given vertices, then checks that every
     /// face is still planar and rolls the whole edit back if not. The shared
     /// path behind move, rotate and scale.

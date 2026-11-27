@@ -2103,6 +2103,100 @@ bool Mesh::pointIsInsideFace(int face, const Vec3& point) const
     return inside;
 }
 
+bool Mesh::pointWithinFace(int face, const Vec3& point) const
+{
+    if (face < 0 || face >= faceCount()) return false;
+    const std::vector<int> loop = faceLoop(face);
+    if (loop.size() < 3) return false;
+
+    const Vec3 normal = faces_[face].normal;
+    const Vec3 origin = vertices_[loop.front()].position;
+    if (std::abs(glm::dot(point - origin, normal)) > kWeldTolerance) return false;
+
+    const Vec3 helper = std::abs(normal.x) < 0.9 ? Vec3(1.0, 0.0, 0.0) : Vec3(0.0, 1.0, 0.0);
+    const Vec3 u = glm::normalize(glm::cross(helper, normal));
+    const Vec3 v = glm::cross(normal, u);
+    const glm::dvec2 query(glm::dot(point - origin, u), glm::dot(point - origin, v));
+
+    // Returns true when `point` is inside the cycle or on one of its edges.
+    const auto withinCycle = [&](const std::vector<int>& cycle) {
+        if (cycle.size() < 3) return false;
+        bool inside = false;
+        for (std::size_t i = 0; i < cycle.size(); ++i) {
+            const Vec3& a3 = vertices_[cycle[i]].position;
+            const Vec3& b3 = vertices_[cycle[(i + 1) % cycle.size()]].position;
+            const Vec3 aRelative = a3 - origin;
+            const Vec3 bRelative = b3 - origin;
+            const glm::dvec2 a(glm::dot(aRelative, u), glm::dot(aRelative, v));
+            const glm::dvec2 b(glm::dot(bRelative, u), glm::dot(bRelative, v));
+            const glm::dvec2 edge = b - a;
+            const glm::dvec2 toQuery = query - a;
+            const double edgeLengthSquared = glm::dot(edge, edge);
+            if (edgeLengthSquared > kGeometryEpsilon) {
+                const double along = glm::dot(toQuery, edge) / edgeLengthSquared;
+                if (along >= 0.0 && along <= 1.0) {
+                    const glm::dvec2 closest = a + edge * along;
+                    if (glm::distance(closest, query) <= kWeldTolerance) return true;  // on the edge
+                }
+            }
+            if ((a.y > query.y) != (b.y > query.y)) {
+                const double crossing = (b.x - a.x) * (query.y - a.y) / (b.y - a.y) + a.x;
+                if (query.x < crossing) inside = !inside;
+            }
+        }
+        return inside;
+    };
+
+    if (!withinCycle(loop)) return false;
+    // The outer cycle is the first one; anything after it is an opening.
+    const std::vector<std::vector<int>> cycles = faceLoops(face);
+    for (std::size_t i = 1; i < cycles.size(); ++i) {
+        const std::vector<int> hole = cycles[i];
+        if (hole.size() < 3) continue;
+        // Strictly inside an opening, away from its own boundary.
+        bool inside = false;
+        bool onBoundary = false;
+        for (std::size_t k = 0; k < hole.size(); ++k) {
+            const Vec3& a3 = vertices_[hole[k]].position;
+            const Vec3& b3 = vertices_[hole[(k + 1) % hole.size()]].position;
+            const glm::dvec2 a(glm::dot(a3 - origin, u), glm::dot(a3 - origin, v));
+            const glm::dvec2 b(glm::dot(b3 - origin, u), glm::dot(b3 - origin, v));
+            const glm::dvec2 edge = b - a;
+            const double edgeLengthSquared = glm::dot(edge, edge);
+            if (edgeLengthSquared > kGeometryEpsilon) {
+                const double along = glm::dot(query - a, edge) / edgeLengthSquared;
+                if (along >= 0.0 && along <= 1.0) {
+                    const glm::dvec2 closest = a + edge * along;
+                    if (glm::distance(closest, query) <= kWeldTolerance) onBoundary = true;
+                }
+            }
+            if ((a.y > query.y) != (b.y > query.y)) {
+                const double crossing = (b.x - a.x) * (query.y - a.y) / (b.y - a.y) + a.x;
+                if (query.x < crossing) inside = !inside;
+            }
+        }
+        if (inside && !onBoundary) return false;
+    }
+    return true;
+}
+
+int Mesh::faceCoveringLoop(const std::vector<int>& loop, int skip) const
+{
+    if (loop.size() < 3) return -1;
+    for (int face = 0; face < faceCount(); ++face) {
+        if (face == skip) continue;
+        bool covered = true;
+        for (int index : loop) {
+            if (!pointWithinFace(face, vertices_[index].position)) {
+                covered = false;
+                break;
+            }
+        }
+        if (covered) return face;
+    }
+    return -1;
+}
+
 bool Mesh::wallSweepsIntoNeighbour(int face, int from, int to, const Vec3& delta) const
 {
     const auto slot = edgeSlots_.find(std::minmax(from, to));
@@ -2269,7 +2363,6 @@ int Mesh::extrudeFace(int face, double distance, bool asNew)
     }
 
     const Vec3 normal = faces_[face].normal;
-    const int originalFaces = faceCount();
     const bool forward = distance > 0.0;
 
     std::vector<int> offset(static_cast<std::size_t>(count));
@@ -2285,6 +2378,14 @@ int Mesh::extrudeFace(int face, double distance, bool asNew)
     std::vector<int> lowFace(lowOriginal);
     std::reverse(lowFace.begin(), lowFace.end());
 
+    // A cap that lands exactly on a face that is already there would be the
+    // same patch counted twice: two faces on one surface, which z-fights and
+    // (because the duplicate vertices weld on reload) leaves a saved file that
+    // cannot be opened. Leave the patch to the face that already owns it and
+    // let it close the volume instead.
+    const int lowCover = faceCoveringLoop(lowFace, face);
+    const int highCover = faceCoveringLoop(highOriginal, face);
+
     std::vector<std::vector<int>> walls;
     walls.reserve(static_cast<std::size_t>(count));
     for (int i = 0; i < count; ++i) {
@@ -2292,20 +2393,33 @@ int Mesh::extrudeFace(int face, double distance, bool asNew)
         walls.push_back({lowOriginal[i], lowOriginal[j], highOriginal[j], highOriginal[i]});
     }
 
-    std::vector<std::vector<int>> loops = allLoops();
-    loops[face] = lowFace;
-    for (const std::vector<int>& wall : walls) loops.push_back(wall);
-    loops.push_back(highOriginal);
-
     // The source face keeps its identity as the low cap; the walls and the far
-    // cap are new entities.
+    // cap are new entities. A covered end is not added at all.
+    std::vector<std::vector<int>> loops = allLoops();
     std::vector<int> faceIds;
-    faceIds.reserve(loops.size());
+    faceIds.reserve(loops.size() + static_cast<std::size_t>(count) + 1);
     for (const Face& faceEntry : faces_) faceIds.push_back(faceEntry.id);
-    for (int i = 0; i < count + 1; ++i) faceIds.push_back(nextFaceId_++);
 
+    if (lowCover >= 0) {
+        loops.erase(loops.begin() + face);
+        faceIds.erase(faceIds.begin() + face);
+    } else {
+        loops[face] = lowFace;
+    }
+    for (const std::vector<int>& wall : walls) {
+        loops.push_back(wall);
+        faceIds.push_back(nextFaceId_++);
+    }
+    if (highCover < 0) {
+        loops.push_back(highOriginal);
+        faceIds.push_back(nextFaceId_++);
+    }
+
+    const int capIndex = static_cast<int>(loops.size()) - 1;
     if (!rebuildFromLoops(loops, faceIds)) return -1;
-    return originalFaces + count;  // the cap at the far end
+    // Dropping the source slot shifts every later face down by one.
+    if (highCover >= 0) return lowCover >= 0 && highCover > face ? highCover - 1 : highCover;
+    return capIndex;  // the cap at the far end
 }
 
 int Mesh::extrudeFaceDetached(int face, double distance)
@@ -2379,17 +2493,23 @@ int Mesh::extrudeFaceDetached(int face, double distance)
         }
     }
 
-    // The cap sits at the far end and faces along the movement.
+    // The cap sits at the far end and faces along the movement. When it lands
+    // exactly on an existing face, that face already covers the patch: adding
+    // the cap would put two faces on one surface, so let the existing one close
+    // the volume.
     std::vector<int> cap = top.front();
     if (!forward) std::reverse(cap.begin(), cap.end());
-    loops.push_back(std::move(cap));
-    holes.push_back({});
-    for (std::size_t li = 1; li < top.size(); ++li) holes.back().push_back(top[li]);
-    faceIds.push_back(nextFaceId_++);
+    const int cover = top.size() == 1 ? faceCoveringLoop(cap, face) : -1;
+    if (cover < 0) {
+        loops.push_back(cap);
+        holes.push_back({});
+        for (std::size_t li = 1; li < top.size(); ++li) holes.back().push_back(top[li]);
+        faceIds.push_back(nextFaceId_++);
+    }
 
     const int capIndex = static_cast<int>(loops.size()) - 1;
     if (!rebuildFromLoops(loops, faceIds, &holes)) return -1;
-    return capIndex;
+    return cover >= 0 ? cover : capIndex;
 }
 
 int Mesh::extrudeFaceStep(int face, double distance)
@@ -2413,6 +2533,10 @@ int Mesh::extrudeFaceStep(int face, double distance)
     topLoop.reserve(static_cast<std::size_t>(count));
     for (int index : loop)
         topLoop.push_back(addVertexWelded(vertices_[index].position + delta));
+
+    // A step whose top would land on existing geometry has nowhere to stand: a
+    // cap there would duplicate the face it touches. Refuse rather than stack.
+    if (faceCoveringLoop(topLoop, face) >= 0) return -1;
 
     // The face leaves the surface and becomes the step's top: same id, so its
     // colour, its selection and its group membership travel with it. The walls

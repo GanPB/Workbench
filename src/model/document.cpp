@@ -744,6 +744,27 @@ bool Document::addFaceWithHoles(const std::vector<Vec3>& polygon,
     return true;
 }
 
+int Document::addVertex(const Vec3& position)
+{
+    const int index = mesh_.addVertex(position);
+    touch();
+    return index;
+}
+
+bool Document::addFaceFromVertices(const std::vector<int>& loop,
+                                   const std::vector<std::vector<int>>& holes)
+{
+    if (loop.size() < 3) return false;
+
+    const Snapshot before = snapshot();
+    const SelectionIds selected = selectionIds();
+    if (mesh_.addFace(loop, holes) < 0) return false;
+    reconcileEntities(selected);
+    record(before);
+    touch();
+    return true;
+}
+
 int Document::extrudeFace(int face, double distance, bool asNew)
 {
     const Snapshot before = snapshot();

@@ -12,7 +12,7 @@
 namespace wb {
 namespace {
 
-constexpr int kFormatVersion = 3;
+constexpr int kFormatVersion = 4;
 
 std::string cleanText(const std::string& text)
 {
@@ -80,17 +80,39 @@ bool saveDocument(const Document& document, std::ostream& out, std::string* erro
     out << "workbench " << kFormatVersion << "\n";
     out << std::setprecision(17);
 
+    // The file carries the mesh's vertex table and faces refer to it by index,
+    // so loading restores the exact topology. Writing bare coordinates instead
+    // would weld corners that merely share a position, and a volume standing on
+    // a face has corners exactly like that.
     const Mesh& mesh = document.mesh();
+    std::vector<std::vector<std::vector<int>>> loopsByFace;
+    loopsByFace.reserve(static_cast<std::size_t>(mesh.faceCount()));
+    std::vector<int> fileVertex(static_cast<std::size_t>(mesh.vertexCount()), -1);
+    std::vector<int> written;  // mesh vertex index in file order
     for (int face = 0; face < mesh.faceCount(); ++face) {
+        loopsByFace.push_back(mesh.faceLoops(face));
+        for (const std::vector<int>& loop : loopsByFace.back()) {
+            for (int vertex : loop) {
+                if (vertex < 0 || vertex >= mesh.vertexCount() || fileVertex[vertex] >= 0)
+                    continue;
+                fileVertex[vertex] = static_cast<int>(written.size());
+                written.push_back(vertex);
+            }
+        }
+    }
+
+    for (int vertex : written) {
+        const Vec3& position = mesh.vertices()[vertex].position;
+        out << "vertex " << position.x << ' ' << position.y << ' ' << position.z << "\n";
+    }
+
+    for (const std::vector<std::vector<int>>& loops : loopsByFace) {
         out << "face";
         bool firstLoop = true;
-        for (const std::vector<int>& loop : mesh.faceLoops(face)) {
+        for (const std::vector<int>& loop : loops) {
             if (!firstLoop) out << " |";
             firstLoop = false;
-            for (int vertex : loop) {
-                const Vec3& position = mesh.vertices()[vertex].position;
-                out << ' ' << position.x << ' ' << position.y << ' ' << position.z;
-            }
+            for (int vertex : loop) out << ' ' << fileVertex[vertex];
         }
         out << "\n";
     }
@@ -193,7 +215,42 @@ bool loadDocument(Document& document, std::istream& in, std::string* error)
             return fail("Line " + std::to_string(lineNumber) + ": " + what);
         };
 
-        if (kind == "face") {
+        if (kind == "vertex") {
+            if (version < 4) return bad("unknown entry \"vertex\".");
+            Vec3 position;
+            if (!parsePoint(stream, &position) || !atEnd(stream))
+                return bad("malformed vertex coordinates.");
+            loaded.addVertex(position);
+        } else if (kind == "face" && version >= 4) {
+            std::string rest;
+            std::getline(stream, rest);
+            rest = trimLeft(rest);
+
+            const int known = loaded.mesh().vertexCount();
+            std::vector<std::vector<int>> loops;
+            std::size_t start = 0;
+            while (start <= rest.size()) {
+                const std::size_t bar = rest.find('|', start);
+                std::istringstream segment(rest.substr(start, bar - start));
+                std::vector<int> loop;
+                int index = 0;
+                while (segment >> index) {
+                    if (index < 0 || index >= known)
+                        return bad("a face refers to a missing vertex.");
+                    loop.push_back(index);
+                }
+                if (!atEnd(segment)) return bad("malformed face indices.");
+                if (loop.size() < 3) return bad("a face needs at least three corners.");
+                loops.push_back(std::move(loop));
+                if (bar == std::string::npos) break;
+                start = bar + 1;
+            }
+            if (loops.empty()) return bad("a face needs at least three corners.");
+
+            std::vector<std::vector<int>> holes(loops.begin() + 1, loops.end());
+            if (!loaded.addFaceFromVertices(loops.front(), holes))
+                return bad("a face could not be rebuilt.");
+        } else if (kind == "face") {
             std::string rest;
             std::getline(stream, rest);
             rest = trimLeft(rest);

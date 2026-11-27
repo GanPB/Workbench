@@ -64,6 +64,15 @@ public:
     bool addFaceWithHoles(const std::vector<Vec3>& polygon,
                           const std::vector<std::vector<Vec3>>& holes);
 
+    /// Restores geometry from a file's own vertex table: `addVertex` keeps a
+    /// corner exactly where it is put (no welding by position), and
+    /// `addFaceFromVertices` builds a face from indices already in the mesh.
+    /// Coincident corners that are deliberately separate therefore stay
+    /// separate, which is what a volume standing on a face needs.
+    int addVertex(const Vec3& position);
+    bool addFaceFromVertices(const std::vector<int>& loop,
+                             const std::vector<std::vector<int>>& holes = {});
+
     /// Adds a chain of edges as one undo step. Used by the arc tool, where a
     /// curve is a polyline of straight segments.
     bool addPolyline(const std::vector<Vec3>& points);
