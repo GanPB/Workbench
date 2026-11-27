@@ -67,7 +67,7 @@ more columns rather than hiding the ones at the bottom. The following shortcuts 
 | Select | Space | Select faces, edges, or vertices; drag a box for faces |
 | Eraser | E | Remove a face, an edge, a drawn line, or a label |
 | Line | L | Draw connected segments; a closed loop becomes a face |
-| Rectangle | R | Draw a ground-plane rectangle |
+| Rectangle | R | Draw a rectangle on the ground, a face, or an opening |
 | Circle | C | Draw a 24-segment polygonal circle |
 | Polygon | G | Draw a six-sided polygon |
 | Push/Pull | P | Extrude a planar face or move a connected face |
@@ -93,6 +93,15 @@ is resized in place. The same goes for a finished push/pull: type a distance and
 new volume is rebuilt at that depth. Moving the mouse keeps that window open; clicking to start the
 next shape, pressing Esc, or switching tools ends it, so the next typed size starts a new shape as
 usual.
+
+Shapes are not limited to the ground. A rectangle, circle, polygon, or arc takes its plane from
+where the cursor is when you click: a side wall draws on that wall, a tilted face on its plane.
+Pointing into an **opening** — the gap left by a deleted face, or the open top of a box — draws in
+the plane of the face that is missing there, whether the cursor is on the rim or in the middle of
+the hole. Click two opposite corners of the opening and the new face fills it and stitches to the
+walls around it; click anywhere else inside it for a smaller figure on that plane. Pointing at a
+face still draws on that face, because a surface between the eye and the opening is what you are
+looking at.
 
 Pushing a face whose neighbours can follow — the top of a box, where the walls simply get taller —
 moves the face and stretches them. When a neighbour cannot follow without being bent, for example
@@ -411,10 +420,12 @@ readable during close-up work. Typed values and readouts still use whole millime
 
 ## Current limits
 
-- Rectangles, circles, polygons, and arcs draw on the plane of the face under the first click (or
-  the ground when there is no face). A shape drawn entirely inside a face becomes an inner face
-  with a real opening around it. A shape that crosses the face boundary is cut into the face, so
-  the plane is covered by the union instead of two stacked coplanar faces.
+- Rectangles, circles, polygons, and arcs draw on the plane they start on: the face under the
+  first click, the plane of an opening the cursor points into (or whose rim it touches), and the
+  ground when there is neither. A face between the eye and the opening wins, since that is the
+  surface being looked at. A shape drawn entirely inside a face becomes an inner face with a real
+  opening around it. A shape that crosses the face boundary is cut into the face, so the plane is
+  covered by the union instead of two stacked coplanar faces.
 - A line that crosses the edge between two coplanar faces stays a loose line; only one face at a
   time can be cut.
 - Loose lines are inferable and can close into faces, but are not yet part of edge/vertex selection.

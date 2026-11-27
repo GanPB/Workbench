@@ -2369,6 +2369,153 @@ void linesCutEveryStackedWallBand()
     }
 }
 
+int freeEdges(const wb::Document& document)
+{
+    int count = 0;
+    for (int halfEdge = 0; halfEdge < document.mesh().halfEdgeCount(); ++halfEdge)
+        if (document.mesh().halfEdges()[halfEdge].twin < 0) ++count;
+    return count;
+}
+
+/// Drawing is not tied to the ground or to the face a pixel happens to look
+/// through: a shape started on the rim of an opening lies in the plane of the
+/// face that is missing there, so a deleted wall can be drawn back.
+void rectangleFillsAnOpening()
+{
+    Camera camera;
+    camera.setViewport(800, 600);
+    camera.setTarget(wb::Vec3(1.0, 1.0, 1.0));
+    camera.setDistance(10.0);
+
+    // A box with one side wall deleted.
+    {
+        wb::Document document;
+        document.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(2.0, 0.0, 0.0),
+                          wb::Vec3(2.0, 2.0, 0.0), wb::Vec3(0.0, 2.0, 0.0)});
+        document.extrudeFace(0, 2.0);
+
+        int side = -1;
+        for (int face = 0; face < document.mesh().faceCount(); ++face)
+            if (document.mesh().faceNormal(face).x > 0.9) side = face;
+        check(side >= 0, "the box has a +X wall");
+        check(document.eraseFace(side), "the wall is deleted");
+        check(document.mesh().faceCount() == 5, "the box is open");
+        check(freeEdges(document) == 4,
+              "the opening has a rim, got " + std::to_string(freeEdges(document)));
+
+        wb::RectangleTool rectangle(document);
+        rectangle.activate();
+        check(!rectangle.click(queryAt(camera, document, wb::Vec3(2.0, 0.0, 0.0))),
+              "the rectangle starts on the opening's rim");
+        check(rectangle.hasCorner(), "the first corner is placed");
+
+        rectangle.hover(queryAt(camera, document, wb::Vec3(2.0, 2.0, 2.0)));
+        check(near(rectangle.width(), 2.0, 1e-6) && near(rectangle.depth(), 2.0, 1e-6),
+              "the pending rectangle is the size of the opening, got " +
+                  std::to_string(rectangle.width()) + " x " + std::to_string(rectangle.depth()));
+        for (const wb::Vec3& point : rectangle.previewLines()) {
+            check(near(point.x, 2.0, 1e-6),
+                  "the rectangle is drawn on the missing wall's plane, got x=" +
+                      std::to_string(point.x));
+        }
+
+        check(rectangle.click(queryAt(camera, document, wb::Vec3(2.0, 2.0, 2.0))),
+              "the rectangle is committed");
+        check(document.mesh().faceCount() == 6,
+              "the wall is back, got " + std::to_string(document.mesh().faceCount()) +
+                  " faces");
+        check(freeEdges(document) == 0,
+              "the solid is closed again, got " + std::to_string(freeEdges(document)) +
+                  " free edges");
+        bool outward = false;
+        for (int face = 0; face < document.mesh().faceCount(); ++face)
+            if (document.mesh().faceNormal(face).x > 0.99) outward = true;
+        check(outward, "the new wall faces outward");
+        checkValid(document, "after drawing a deleted wall back");
+    }
+
+    // The same gesture caps a box that has no top.
+    {
+        wb::Document document;
+        document.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(2.0, 0.0, 0.0),
+                          wb::Vec3(2.0, 2.0, 0.0), wb::Vec3(0.0, 2.0, 0.0)});
+        document.extrudeFace(0, 2.0);
+        int top = -1;
+        for (int face = 0; face < document.mesh().faceCount(); ++face)
+            if (document.mesh().faceNormal(face).z > 0.9) top = face;
+        check(document.eraseFace(top), "the top is deleted");
+
+        wb::RectangleTool rectangle(document);
+        rectangle.activate();
+        rectangle.click(queryAt(camera, document, wb::Vec3(0.0, 0.0, 2.0)));
+        rectangle.hover(queryAt(camera, document, wb::Vec3(2.0, 2.0, 2.0)));
+        for (const wb::Vec3& point : rectangle.previewLines())
+            check(near(point.z, 2.0, 1e-6), "the cap is drawn on the rim's plane, got z=" +
+                                                 std::to_string(point.z));
+        check(rectangle.click(queryAt(camera, document, wb::Vec3(2.0, 2.0, 2.0))),
+              "the cap is committed");
+        check(freeEdges(document) == 0, "the box is closed again");
+        checkValid(document, "after capping an open box");
+    }
+
+    // The cursor decides the plane: pointing into the middle of the opening
+    // draws on the opening's plane, while pointing at a wall draws on the wall.
+    {
+        wb::Document document;
+        document.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(2.0, 0.0, 0.0),
+                          wb::Vec3(2.0, 2.0, 0.0), wb::Vec3(0.0, 2.0, 0.0)});
+        document.extrudeFace(0, 2.0);
+        int side = -1;
+        for (int face = 0; face < document.mesh().faceCount(); ++face)
+            if (document.mesh().faceNormal(face).x > 0.9) side = face;
+        check(document.eraseFace(side), "the wall is deleted");
+
+        // Into the opening, away from its rim: the far wall is what the pixel
+        // shows, but the cursor is over the hole.
+        wb::RectangleTool into(document);
+        into.activate();
+        into.click(queryAt(camera, document, wb::Vec3(2.0, 1.0, 1.0)));
+        check(near(into.corner().x, 2.0, 1e-6),
+              "the corner lands on the opening's plane, got x=" +
+                  std::to_string(into.corner().x));
+        into.hover(queryAt(camera, document, wb::Vec3(2.0, 1.8, 1.8)));
+        for (const wb::Vec3& point : into.previewLines())
+            check(near(point.x, 2.0, 1e-6),
+                  "pointing into the opening draws on its plane, got x=" +
+                      std::to_string(point.x));
+
+        // On the front wall, the wall wins, because it is nearer than the hole.
+        wb::RectangleTool wall(document);
+        wall.activate();
+        wall.click(queryAt(camera, document, wb::Vec3(1.0, 0.0, 1.0)));
+        wall.hover(queryAt(camera, document, wb::Vec3(1.5, 0.0, 1.5)));
+        for (const wb::Vec3& point : wall.previewLines())
+            check(near(point.y, 0.0, 1e-6),
+                  "a cursor on the front wall draws on the wall, got y=" +
+                      std::to_string(point.y));
+    }
+
+    // A rim that is simply a face's own boundary changes nothing: starting on a
+    // plate's edge still draws on the plate.
+    {
+        wb::Document document;
+        document.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(4.0, 0.0, 0.0),
+                          wb::Vec3(4.0, 2.0, 0.0), wb::Vec3(0.0, 2.0, 0.0)});
+
+        wb::RectangleTool rectangle(document);
+        rectangle.activate();
+        rectangle.click(queryAt(camera, document, wb::Vec3(0.0, 1.0, 0.0)));
+        rectangle.hover(queryAt(camera, document, wb::Vec3(-1.5, 1.5, 0.0)));
+        for (const wb::Vec3& point : rectangle.previewLines())
+            check(near(point.z, 0.0, 1e-6),
+                  "a rectangle started on the plate's edge stays on the plate, got z=" +
+                      std::to_string(point.z));
+        check(rectangle.click(queryAt(camera, document, wb::Vec3(-1.5, 1.5, 0.0))),
+              "the rectangle is committed");
+        checkValid(document, "after a rectangle off a plate edge");
+    }
+}
+
 /// Escape abandons the action the tool is part-way through, not the tool: every
 /// multi-step tool reports its pending state and clears it when it is restarted.
 void toolsAbandonAHalfFinishedAction()
@@ -3102,6 +3249,7 @@ int main()
     lineAcrossAStackedSeamReachesTheTopEdge();
     lineIgnoresAHiddenSeamOnTheFarWall();
     linesCutEveryStackedWallBand();
+    rectangleFillsAnOpening();
     stableIdsKeepSelectionAndGroups();
     selectionSurvivesUndo();
     coplanarOverlapAndSpanningLine();

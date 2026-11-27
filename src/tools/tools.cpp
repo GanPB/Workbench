@@ -4,13 +4,199 @@
 #include <cmath>
 #include <cstdio>
 #include <limits>
+#include <unordered_map>
 
 namespace wb {
 namespace {
 
+/// Closed loops of edges that only one face uses: the rims of openings. A rim is
+/// the only geometry that says which plane an opening lies in, so a drawing
+/// tool started on one can fill it — draw back a deleted wall, cap an open box.
+/// A vertex with two free edges pinches, so those loops are skipped rather than
+/// guessed at.
+std::vector<std::vector<int>> openBoundaryCycles(const Mesh& mesh)
+{
+    std::vector<int> free;
+    std::unordered_map<int, int> byOrigin;
+    std::unordered_map<int, std::size_t> slot;
+    for (int halfEdge = 0; halfEdge < mesh.halfEdgeCount(); ++halfEdge) {
+        const HalfEdge& edge = mesh.halfEdges()[halfEdge];
+        if (edge.next < 0 || edge.twin >= 0) continue;
+        if (!byOrigin.emplace(edge.origin, halfEdge).second) return {};
+        slot.emplace(halfEdge, free.size());
+        free.push_back(halfEdge);
+    }
+    if (free.empty()) return {};
+
+    std::vector<std::vector<int>> cycles;
+    std::vector<char> used(free.size(), 0);
+    for (std::size_t start = 0; start < free.size(); ++start) {
+        if (used[start]) continue;
+
+        std::vector<int> cycle;
+        int halfEdge = free[start];
+        for (std::size_t guard = 0; guard <= free.size(); ++guard) {
+            const auto index = slot.find(halfEdge);
+            if (index == slot.end() || used[index->second]) return {};
+            used[index->second] = 1;
+            cycle.push_back(mesh.halfEdges()[halfEdge].origin);
+
+            const int next = mesh.halfEdges()[halfEdge].next;
+            if (next < 0) return {};
+            const auto step = byOrigin.find(mesh.halfEdges()[next].origin);
+            if (step == byOrigin.end()) return {};
+            halfEdge = step->second;
+            if (halfEdge == free[start]) break;
+        }
+
+        if (cycle.size() < 3) return {};
+        cycles.push_back(std::move(cycle));
+    }
+    return cycles;
+}
+
+/// Whether the inferred point sits on this rim, as an endpoint, a midpoint or a
+/// point along one of its edges.
+bool rimHas(const Mesh& mesh, const std::vector<int>& cycle, const SnapHit& hit)
+{
+    if (hit.vertex >= 0) {
+        if (std::find(cycle.begin(), cycle.end(), hit.vertex) != cycle.end()) return true;
+    }
+    if (hit.edge < 0 || hit.edge >= mesh.halfEdgeCount()) return false;
+
+    const HalfEdge& edge = mesh.halfEdges()[hit.edge];
+    const int destination = edge.next >= 0 ? mesh.halfEdges()[edge.next].origin : -1;
+    for (std::size_t i = 0; i < cycle.size(); ++i) {
+        const int a = cycle[i];
+        const int b = cycle[(i + 1) % cycle.size()];
+        if ((a == edge.origin && b == destination) || (a == destination && b == edge.origin))
+            return true;
+    }
+    return false;
+}
+
+/// Whether a point in the rim's plane lies in the opening, its rim included.
+bool insideRim(const Mesh& mesh, const std::vector<int>& cycle, const Vec3& normal,
+               const Vec3& point)
+{
+    const glm::dvec3 helper =
+        std::abs(normal.x) < 0.9 ? glm::dvec3(1.0, 0.0, 0.0) : glm::dvec3(0.0, 1.0, 0.0);
+    const glm::dvec3 u = glm::normalize(glm::cross(helper, normal));
+    const glm::dvec3 v = glm::cross(normal, u);
+    const auto flatten = [&](const glm::dvec3& position) {
+        return glm::dvec2(glm::dot(position, u), glm::dot(position, v));
+    };
+    const glm::dvec2 flat = flatten(point);
+
+    bool inside = false;
+    for (std::size_t i = 0, j = cycle.size() - 1; i < cycle.size(); j = i++) {
+        const glm::dvec2 a = flatten(mesh.vertices()[cycle[i]].position);
+        const glm::dvec2 b = flatten(mesh.vertices()[cycle[j]].position);
+
+        // On the rim counts: a click on the opening's edge is a click on it.
+        const glm::dvec2 edge = b - a;
+        const double lengthSquared = glm::dot(edge, edge);
+        const double parameter =
+            lengthSquared > kGeometryEpsilon ? glm::dot(flat - a, edge) / lengthSquared : 0.0;
+        const glm::dvec2 closest = a + edge * std::clamp(parameter, 0.0, 1.0);
+        if (glm::distance(closest, flat) <= kWeldTolerance) return true;
+
+        if ((a.y > flat.y) != (b.y > flat.y)) {
+            const double x = a.x + (flat.y - a.y) / (b.y - a.y) * (b.x - a.x);
+            if (flat.x < x) inside = !inside;
+        }
+    }
+    return inside;
+}
+
+/// The plane of an opening: the one whose rim the cursor touched, or the one the
+/// cursor is pointing into. The rim follows the loops of the faces around the
+/// opening, so the face that closes it runs the rim the other way: the outward
+/// normal is the negated rim normal. A rim that lies in the picked face's own
+/// plane is just that face's boundary, so the face path keeps it.
+bool rimPlaneAt(const InferQuery& query, const SnapHit& hit, int face, Vec3& normal,
+                Vec3& origin)
+{
+    if (!query.mesh) return false;
+    const Mesh& mesh = *query.mesh;
+
+    Vec3 faceNormal(0.0);
+    Vec3 onFace(0.0);
+    double faceDepth = std::numeric_limits<double>::infinity();
+    if (face >= 0) {
+        faceNormal = mesh.faceNormal(face);
+        const std::vector<int> loop = mesh.faceLoop(face);
+        if (!loop.empty()) {
+            onFace = mesh.vertices()[loop.front()].position;
+            if (query.camera) {
+                const Ray ray = query.camera->rayThrough(query.screen);
+                const double denominator = glm::dot(ray.dir, faceNormal);
+                if (std::abs(denominator) > 1e-12)
+                    faceDepth = glm::dot(onFace - ray.origin, faceNormal) / denominator;
+            }
+        }
+    }
+
+    const bool hasRay = query.camera != nullptr;
+    const Ray ray = hasRay ? query.camera->rayThrough(query.screen) : Ray{};
+    bool found = false;
+    double nearest = std::numeric_limits<double>::infinity();
+
+    for (const std::vector<int>& cycle : openBoundaryCycles(mesh)) {
+        Vec3 rimNormal(0.0);
+        for (std::size_t i = 0; i < cycle.size(); ++i) {
+            const Vec3 a = mesh.vertices()[cycle[i]].position;
+            const Vec3 b = mesh.vertices()[cycle[(i + 1) % cycle.size()]].position;
+            rimNormal += glm::cross(a, b);
+        }
+        if (glm::length(rimNormal) <= kGeometryEpsilon) continue;
+        rimNormal = -glm::normalize(rimNormal);
+
+        const Vec3 anchor = mesh.vertices()[cycle.front()].position;
+        const double offset = glm::dot(anchor, rimNormal);
+        const bool planar =
+            std::all_of(cycle.begin(), cycle.end(), [&](int vertex) {
+                return std::abs(glm::dot(mesh.vertices()[vertex].position, rimNormal) - offset) <=
+                       kWeldTolerance;
+            });
+        if (!planar) continue;
+
+        const bool onRim = rimHas(mesh, cycle, hit);
+        double depth = 0.0;
+        if (!onRim) {
+            // Pointing into the opening: the face behind it is what the pixel
+            // shows, but the cursor is over the hole, so the hole wins.
+            if (!hasRay) continue;
+            const double denominator = glm::dot(ray.dir, rimNormal);
+            if (std::abs(denominator) <= 1e-9) continue;
+            depth = glm::dot(anchor - ray.origin, rimNormal) / denominator;
+            if (!(depth > 0.0) || !(depth < faceDepth)) continue;
+            if (!insideRim(mesh, cycle, rimNormal, ray.origin + ray.dir * depth)) continue;
+        }
+
+        if (onRim && face >= 0 && std::abs(glm::dot(faceNormal, rimNormal)) > 1.0 - 1e-6 &&
+            std::abs(glm::dot(onFace, rimNormal) - offset) <= kWeldTolerance)
+            return false;
+
+        if (onRim) depth = hasRay ? glm::dot(hit.point - ray.origin, ray.dir) : 0.0;
+        if (found && depth >= nearest) continue;
+        nearest = depth;
+        found = true;
+        normal = rimNormal;
+        // On the rim the click is the corner; pointing into the hole puts the
+        // corner where the cursor ray meets the opening's plane.
+        origin = !onRim && hasRay
+                     ? ray.origin + ray.dir * depth
+                     : hit.point - rimNormal * (glm::dot(hit.point, rimNormal) - offset);
+    }
+    return found;
+}
+
 /// Plane of the face under the cursor, or a horizontal plane through the hit
-/// when there is no face. The basis has u x v == normal, so a CCW shape in (u, v)
-/// is wound outward like the face it is drawn on.
+/// when there is no face. An opening the cursor points into, or whose rim it
+/// touches, uses the plane of the face that is missing there. The basis has
+/// u x v == normal, so a CCW shape in (u, v) is wound outward like the face it
+/// is drawn on.
 ShapePlane planeAt(const InferQuery& query, const SnapHit& hit)
 {
     ShapePlane plane;
@@ -31,6 +217,19 @@ ShapePlane planeAt(const InferQuery& query, const SnapHit& hit)
         if (!loop.empty()) {
             const Vec3 onPlane = query.mesh->vertices()[loop.front()].position;
             plane.origin -= plane.normal * glm::dot(plane.origin - onPlane, plane.normal);
+        }
+    }
+
+    // An opening has no face to take a plane from, so the rim decides: either
+    // the cursor is on the rim, or it is pointing into the hole and the face the
+    // pixel shows is behind it. Without this the shape lands on that wall, or on
+    // the ground, and a deleted face can never be drawn back.
+    {
+        Vec3 rimNormal(0.0);
+        Vec3 rimOrigin(0.0);
+        if (rimPlaneAt(query, hit, face, rimNormal, rimOrigin)) {
+            plane.normal = rimNormal;
+            plane.origin = rimOrigin;
         }
     }
 
@@ -441,9 +640,11 @@ bool RectangleTool::click(const InferQuery& query)
     if (!hasCorner_) {
         // Starting the next shape closes the window for a typed correction.
         hasLast_ = false;
-        corner_ = snap_.point;
         plane_ = planeAt(query, snap_);
         if (!plane_.valid) return false;
+        // The plane may be an opening's rather than the one the inferred point
+        // sits on, so the corner is the inferred point put on that plane.
+        corner_ = plane_.origin;
         hasCorner_ = true;
         cursor_ = corner_;
         updatePreview();
@@ -1290,9 +1491,9 @@ bool CircleTool::click(const InferQuery& query)
     if (!hasCentre_) {
         // Starting the next shape closes the window for a typed correction.
         hasLast_ = false;
-        centre_ = snap_.point;
         plane_ = planeAt(query, snap_);
         if (!plane_.valid) return false;
+        centre_ = plane_.origin;
         hasCentre_ = true;
         hover(query);
         return false;
@@ -1503,9 +1704,9 @@ bool ArcTool::click(const InferQuery& query)
     if (!snap_.valid) return false;
 
     if (!hasStart_) {
-        start_ = snap_.point;
         plane_ = planeAt(query, snap_);
         if (!plane_.valid) return false;
+        start_ = plane_.origin;
         hasStart_ = true;
         cursor_ = start_;
         updatePreview();

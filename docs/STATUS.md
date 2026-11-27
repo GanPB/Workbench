@@ -2,9 +2,66 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
-Last updated: 2026-11-27 (session 72: a line reaches the top edge across a seam)
+Last updated: 2026-11-27 (session 73: a rectangle can fill an opening)
 Current milestone: **M1–M6 — done**, edge fillets and multi-loop holes implemented
 Next milestone: reusable component instances and independent component definitions
+
+## Session 73 — a rectangle can fill an opening
+
+Requested: the drawing tools should not be limited to one axis — with a cube whose side face has
+been deleted, the rectangle tool should be able to make that face again.
+
+### What was missing
+
+`planeAt` took its plane from the face under the cursor and fell back to a horizontal plane through
+the click. An opening has no face, and at the rim's corner the face that pixel happens to show is
+one of the neighbouring walls, whose plane is perpendicular to the missing one (or the ground). So
+the rectangle was drawn across the figure or on the ground and the hole stayed open.
+
+### Added
+
+- `openBoundaryCycles` collects the mesh's free half-edges (no twin) into closed loops: the rims of
+  openings such as a deleted face, the open top of a box, or the base of a volume standing on
+  another. A vertex with two free edges pinches, so that shape is skipped rather than guessed at.
+- `rimPlaneAt` fits a normal to the rim the click landed on and refuses a non-planar one. The
+  outward normal is the negated rim normal, because the face that closes the opening runs the rim
+  in the opposite direction to the faces around it; that is what makes the new face stitch to them
+  instead of stacking same-facing edges. A rim that lies in the picked face's own plane is left to
+  the face path, so starting on a plate's edge still draws on the plate.
+- `planeAt` asks the rim whenever the snap is an endpoint, midpoint or on-edge hit on one. The
+  rectangle, circle, polygon and arc tools all start their shape through `planeAt`, so all four
+  gain the behaviour.
+- The cursor chooses the plane, not just the rim. `insideRim` tests whether the cursor ray meets
+  the opening's polygon (boundary included), and the rim is taken when that hit is nearer than the
+  face the pixel shows. Pointing into the middle of a deleted wall therefore draws on that wall,
+  while pointing at a wall in front of the opening still draws on the wall. The tools now start
+  from `planeAt`'s origin rather than the raw snap point, so a corner taken from the opening's
+  plane really is on that plane.
+
+### Verification
+
+```
+cmake --build build        -> succeeds, no compiler warnings
+ctest --output-on-failure  -> 6/6 passed (render_smoke included)
+```
+
+New `tools_test::rectangleFillsAnOpening`: a 2 x 2 x 2 box with its +X wall erased (5 faces, a
+4-edge rim), a rectangle from one rim corner to the other is previewed on x = 2 at 2 x 2, and the
+click restores 6 faces, an outward +X wall, no free edges and a valid mesh. The same test caps a
+box whose top was erased (preview on z = 2, closed again), checks that pointing into the middle of
+the opening draws on the opening's plane while a cursor on the front wall draws on the wall, and
+checks that a rectangle started on a plate's edge still draws on the plate. Built against the
+previous `tools.cpp` the test reports 12 failing checks; built against a rim-only variant (the
+cursor rule removed) it reports 9, so both halves are pinned.
+
+### Limits
+
+- Only planar rims are used; a non-planar opening keeps the old behaviour.
+- The opening wins whenever the cursor points into it and no face is nearer. That is the requested
+behaviour, but it means the floor inside an open box cannot be drawn on while looking into the
+box: the opening's plane is taken instead.
+- Not verified on screen: plane choice and the committed face are checked geometrically
+  (no display server here).
 
 ## Session 72 — a line reaches the top edge across a seam
 
