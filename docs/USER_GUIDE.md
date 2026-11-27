@@ -1,16 +1,18 @@
 # Workbench User Guide
 
-Workbench is a native desktop 3D sketching tool for making planar, polyhedral models. Its main
-workflow is:
+Workbench is a native desktop tool for sketching and editing planar 3D models. Draw a shape,
+refine its faces, then build volume with Push/Pull:
 
 ```
-draw -> split faces -> push/pull -> assemble
+Draw -> Split -> Push/Pull -> Assemble
 ```
 
-It stores geometry in metres internally, while the project unit controls typed values and readouts.
-The default project unit is millimetres.
+Geometry is stored in metres. The project unit controls typed values and readouts; new documents
+default to millimetres.
 
 ## Starting the application
+
+### Build and launch
 
 Build and launch from the repository root:
 
@@ -20,8 +22,8 @@ cmake --build build
 ./build/workbench
 ```
 
-The application needs a display server and an OpenGL 3.3-capable context. The automated render
-check uses a separate offscreen OpenGL harness; it does not launch the widget application.
+The application requires a display server and an OpenGL 3.3-capable context. Automated render
+checks use a separate offscreen harness.
 
 ## Navigation
 
