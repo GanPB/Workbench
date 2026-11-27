@@ -15,6 +15,13 @@ struct Segment {
     Vec3 b{0.0};
 };
 
+/// A point drawn on its own: a marker the user can select, move and erase. It
+/// is not part of a mesh, so it never splits, cuts or pushes anything; it exists
+/// to hold a location the user cares about, and other geometry can snap to it.
+struct PointMarker {
+    Vec3 position{0.0};
+};
+
 /// Tolerance for exact-ish geometric comparisons (orientation, coplanarity).
 inline constexpr double kGeometryEpsilon = 1e-9;
 

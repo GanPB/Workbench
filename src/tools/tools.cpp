@@ -1423,8 +1423,10 @@ void EraserTool::findTarget(const InferQuery& query)
     if (!query.camera || !query.mesh) return;
 
     // A point marker is drawn on top of the model like a label, so it is the
-    // first thing the eraser checks.
-    hoveredPoint_ = pickPointMarker(document_, query, 8.0);
+    // first thing the eraser checks. It uses the same tolerance as selection:
+    // a dot the pointer can select has to be the dot the eraser removes, or a
+    // click next to it takes the edge underneath instead.
+    hoveredPoint_ = pickPointMarker(document_, query, query.tolerancePixels);
     if (hoveredPoint_ >= 0) return;
 
     // Edges are picked before the faces they bound. Without that, the only way

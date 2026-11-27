@@ -148,8 +148,10 @@ zero-length line is a point rather than an edge. The dot appears only while the 
 speckled; the amber colour keeps it distinct from the green endpoint and blue midpoint markers that
 appear while drawing.
 Select it with the pointer (the Properties panel shows its coordinates), move it with the Move
-tool, and remove it with the Eraser or Delete. A point is not part of the mesh: moving or erasing
-one leaves the faces and edges around it exactly as they were.
+tool, and remove it with the Eraser or Delete. While drawing, inference snaps to a point exactly as
+it does to a vertex, so a line or shape can start or end on one; the snap marker is amber, like the
+point itself. A point is not part of the mesh: moving or erasing one leaves the faces and edges
+around it exactly as they were.
 
 ### Eraser
 
@@ -182,8 +184,10 @@ that is itself part of an opening's boundary is still refused.
   Colour and the group actions apply to everything selected. The menu header reports how many
   faces, edges or vertices are selected. Right-clicking unselected geometry replaces the selection
   with it, as before.
-- Press Delete to remove the selected faces, edges or vertices as one undo step. Deleting a vertex
-  takes the faces around it with it.
+- Press Delete to remove the selected faces, edges or vertices as one undo step. Deleting the
+  endpoint of a line drawn across a face dissolves that line: the two faces heal back into one and
+  the boundary closes up. A vertex with no line through it is a corner, and deleting it takes the
+  faces around it with it.
 - Select first, then press M to move the selection.
 - With nothing selected, Move selects the entity under the first click.
 - A move is a ground-plane operation. The cursor chooses where the selection goes in plan, and it

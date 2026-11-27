@@ -14,6 +14,7 @@ namespace wb {
 enum class SnapKind {
     None,
     Endpoint,
+    Point,
     Midpoint,
     OnEdge,
     Parallel,
@@ -31,6 +32,8 @@ struct SnapHit {
     int edge = -1;
     int segment = -1;
     int face = -1;
+    /// Index into InferQuery::points when this is a stand-alone point snap.
+    int marker = -1;
     Vec3 axis{0.0};
     double pixelDistance = 0.0;
 };
@@ -51,6 +54,9 @@ struct InferQuery {
     /// Tape measure guides: reference lines, not geometry, but points along them
     /// have to be snappable or a guide cannot be used to line anything up.
     const std::vector<Segment>* guides = nullptr;
+    /// Stand-alone points: markers the user placed, snappable like endpoints so
+    /// a line can be drawn exactly to one.
+    const std::vector<PointMarker>* points = nullptr;
     const Camera* camera = nullptr;
     glm::dvec2 screen{0.0};  // cursor, pixels from the top-left corner
     const Vec3* anchor = nullptr;

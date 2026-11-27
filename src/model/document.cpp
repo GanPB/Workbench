@@ -989,12 +989,60 @@ bool Document::deleteSelection()
     const Snapshot before = snapshot();
     bool changed = false;
 
-    // A vertex has no existence of its own: deleting it removes the faces that
-    // use it, which is what SketchUp does and what keeps the mesh consistent.
+    // An endpoint of a drawn line is a vertex with a face on both sides of an
+    // edge. Deleting it dissolves that line: the edge goes, the two faces heal
+    // back into one, and the boundary the endpoint split closes up again. This
+    // is the whole point of being able to delete the endpoint — the faces are
+    // not the thing the user asked to remove.
+    // Two faces are coplanar when their normals agree and both lie on the same
+    // plane; that is what makes an edge between them a seam rather than a crease.
+    const auto coplanarFaces = [this](int faceA, int faceB) {
+        if (faceA < 0 || faceB < 0) return false;
+        const Vec3 normalA = mesh_.faceNormal(faceA);
+        const Vec3 normalB = mesh_.faceNormal(faceB);
+        if (glm::dot(normalA, normalB) <= 1.0 - 1e-9) return false;
+        const std::vector<int> loopA = mesh_.faceLoop(faceA);
+        const std::vector<int> loopB = mesh_.faceLoop(faceB);
+        if (loopA.empty() || loopB.empty()) return false;
+        const Vec3 originA = mesh_.vertices()[loopA.front()].position;
+        const Vec3 originB = mesh_.vertices()[loopB.front()].position;
+        return std::abs(glm::dot(normalA, originB - originA)) <= 1e-7;
+    };
+
     for (int vertexId : ids.vertices) {
+        bool dissolved = false;
+        // Every erase rebuilds the mesh, so the incident seam is found again by
+        // the vertex rather than kept by index or id.
+        for (int guard = 0; guard < 64; ++guard) {
+            const int vertex = mesh_.vertexIndexById(vertexId);
+            if (vertex < 0) {
+                dissolved = true;
+                break;
+            }
+
+            int halfEdge = -1;
+            for (int h = 0; h < mesh_.halfEdgeCount(); ++h) {
+                const HalfEdge& edge = mesh_.halfEdges()[h];
+                if (edge.next < 0 || edge.twin < 0) continue;
+                const int other = mesh_.halfEdges()[edge.next].origin;
+                if (edge.origin != vertex && other != vertex) continue;
+                if (!coplanarFaces(edge.face, mesh_.halfEdges()[edge.twin].face)) continue;
+                halfEdge = h;
+                break;
+            }
+            if (halfEdge < 0) break;
+            if (!mesh_.eraseEdge(halfEdge)) break;
+            changed = true;
+            dissolved = true;
+        }
+        // A line was dissolved. Whatever remains of the vertex is boundary
+        // another face still needs, so it stays instead of taking faces along.
+        if (dissolved) continue;
+
+        // No seam runs through this vertex, so it is a corner of the surface:
+        // deleting it removes the faces around it, as before.
         const int vertex = mesh_.vertexIndexById(vertexId);
         if (vertex < 0) continue;
-
         std::vector<int> around;
         for (int face = 0; face < mesh_.faceCount(); ++face) {
             const std::vector<int> loop = mesh_.faceLoop(face);

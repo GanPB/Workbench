@@ -36,13 +36,6 @@ struct TextLabel {
     std::string text;
 };
 
-/// A point drawn on its own: a marker the user can select, move and erase. It
-/// is not part of the mesh, so it never splits, cuts or pushes anything; it
-/// exists to hold a location the user cares about.
-struct PointMarker {
-    Vec3 position{0.0};
-};
-
 /// A flat group: a named set of faces that select, move, rotate and scale as
 /// one. Faces stay in the shared mesh (so sticky geometry still works across
 /// group boundaries); membership is held by stable face id, not index.
@@ -142,8 +135,9 @@ public:
     bool scaleVertices(const std::vector<int>& vertices, const Vec3& pivot,
                        const Vec3& factors);
 
-    /// Eraser on the current selection, as one undo step. Deleting a vertex
-    /// removes the faces around it, the way SketchUp's Delete does.
+    /// Eraser on the current selection, as one undo step. Deleting the endpoint
+    /// of a line drawn across a face dissolves that line and heals the faces; a
+    /// vertex with no seam through it is a corner, and takes its faces with it.
     bool deleteSelection();
 
     /// Copies selected faces by `delta` in one undoable edit. The copies are

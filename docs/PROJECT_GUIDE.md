@@ -232,9 +232,10 @@ geometry so they can carry per-vertex colors and be extended.
 
 `infer(sceneSnapshot, cursorPixels, camera, activeTool, anchor) → SnapHit`, with a **pixel-space**
 snap tolerance. Pixel-space is what makes snapping feel identical at every zoom level. The scene
-snapshot is the mesh **plus the loose edges**, because a line drawn in empty space is not in the
-mesh yet but must still offer endpoints and midpoints — without that, a triangle can never be
-closed. Keep it free of Qt widgets so it can be unit-tested.
+snapshot is the mesh **plus the loose edges plus the stand-alone points**, because a line drawn in
+empty space is not in the mesh yet but must still offer endpoints and midpoints — without that, a
+triangle can never be closed — and a point the user placed has to be a snap target like a vertex,
+or it could not be used as a drawing reference. Keep it free of Qt widgets so it can be unit-tested.
 
 A closed loop of loose edges becomes a face (`Document::closeLoops`): three lines make a triangle.
 Axis inference outranks plain ground placement, so a click that lines up with an axis through the

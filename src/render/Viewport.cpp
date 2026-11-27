@@ -137,6 +137,7 @@ glm::vec3 snapColor(wb::SnapKind kind, const wb::Vec3& axis)
 {
     switch (kind) {
         case wb::SnapKind::Endpoint: return {0.06f, 0.62f, 0.24f};
+        case wb::SnapKind::Point: return {0.76f, 0.43f, 0.06f};
         case wb::SnapKind::Midpoint: return {0.02f, 0.62f, 0.72f};
         case wb::SnapKind::OnEdge: return {0.72f, 0.16f, 0.16f};
         case wb::SnapKind::Parallel:
@@ -369,6 +370,7 @@ void Viewport::paintGL()
     const bool showLineMeasurement = tool_ == ToolKind::Line && lineTool_.hasAnchor();
     const bool showSnapName = snapLabelVisible_ && snap.valid &&
                               (snap.kind == wb::SnapKind::Endpoint ||
+                               snap.kind == wb::SnapKind::Point ||
                                snap.kind == wb::SnapKind::Midpoint ||
                                snap.kind == wb::SnapKind::OnEdge ||
                                snap.kind == wb::SnapKind::Parallel ||
@@ -967,6 +969,7 @@ wb::InferQuery Viewport::inferQueryAt(const QPointF& position) const
     query.mesh = &document_.mesh();
     query.segments = &document_.looseEdges();
     query.guides = &document_.guides();
+    query.points = &document_.points();
     query.camera = &camera_;
 
     // Mouse events are in logical pixels; the camera works in its own pixel
@@ -1036,6 +1039,7 @@ void Viewport::scheduleSnapLabel()
 
     const wb::SnapHit& snap = activeSnap();
     if (snap.valid && (snap.kind == wb::SnapKind::Endpoint ||
+                       snap.kind == wb::SnapKind::Point ||
                        snap.kind == wb::SnapKind::Midpoint ||
                        snap.kind == wb::SnapKind::OnEdge ||
                        snap.kind == wb::SnapKind::Parallel ||
@@ -1355,8 +1359,9 @@ void Viewport::updateOverlay()
             const glm::vec3 marker = snapColor(snap.kind, snap.axis);
             const wb::Vec3 point = snap.point;
             const bool pointSnap =
-                snap.kind == wb::SnapKind::Endpoint || snap.kind == wb::SnapKind::Midpoint ||
-                snap.kind == wb::SnapKind::OnEdge || snap.kind == wb::SnapKind::OnGuide ||
+                snap.kind == wb::SnapKind::Endpoint || snap.kind == wb::SnapKind::Point ||
+                snap.kind == wb::SnapKind::Midpoint || snap.kind == wb::SnapKind::OnEdge ||
+                snap.kind == wb::SnapKind::OnGuide ||
                 (snap.kind == wb::SnapKind::Parallel && snap.edge >= 0);
             if (pointSnap) {
                 const wb::Vec3 normal = glm::normalize(camera_.eye() - camera_.target());
@@ -2004,7 +2009,23 @@ void Viewport::contextMenuEvent(QContextMenuEvent* event)
                                                          query.screen)))
         edgeHit = -1;
     const int faceHit = wb::pickFace(document_.mesh(), camera_, query.screen);
-    if (contains(current.vertices, vertexHit)) {
+    // The pointer's own pick, so the menu agrees with what a click would take.
+    selectTool_.hover(query);
+    const wb::SelectionKind hoveredKind = selectTool_.hoveredKind();
+    const int hoveredIndex = hoveredKind == wb::SelectionKind::Face
+                                 ? selectTool_.hoveredFace()
+                             : hoveredKind == wb::SelectionKind::Edge
+                                 ? selectTool_.hoveredEdge()
+                             : hoveredKind == wb::SelectionKind::Point
+                                 ? selectTool_.hoveredPoint()
+                                 : selectTool_.hoveredVertex();
+    // A point is a dot drawn on top of everything, so a point already in the
+    // selection wins over the edge or vertex underneath it. Without this, Delete
+    // on a selected point lying on an edge removed the edge instead.
+    if (hoveredKind == wb::SelectionKind::Point && contains(current.points, hoveredIndex)) {
+        kind = wb::SelectionKind::Point;
+        index = hoveredIndex;
+    } else if (contains(current.vertices, vertexHit)) {
         kind = wb::SelectionKind::Vertex;
         index = vertexHit;
     } else if (contains(current.edges, edgeHit)) {
@@ -2014,12 +2035,8 @@ void Viewport::contextMenuEvent(QContextMenuEvent* event)
         kind = wb::SelectionKind::Face;
         index = faceHit;
     } else {
-        selectTool_.hover(query);
-        kind = selectTool_.hoveredKind();
-        index = kind == wb::SelectionKind::Face    ? selectTool_.hoveredFace()
-                : kind == wb::SelectionKind::Edge  ? selectTool_.hoveredEdge()
-                : kind == wb::SelectionKind::Point ? selectTool_.hoveredPoint()
-                                                   : selectTool_.hoveredVertex();
+        kind = hoveredKind;
+        index = hoveredIndex;
     }
     // A face inside a component offers to open that component for editing,
     // instead of offering to make a new one out of it.
