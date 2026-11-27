@@ -3336,6 +3336,199 @@ void objectToolsTakeTheWholeComponent()
               std::to_string(editing.faces().size()));
 }
 
+/// A point left with the line tool is an entity of its own: drawn, selectable,
+/// movable and erasable, unlike a point along an edge or a snap marker.
+void pointsFromTheLineToolAreTheirOwnEntity()
+{
+    wb::Document document;
+    Camera camera = testCamera();
+
+    wb::LineTool line(document);
+    line.activate();
+    check(!line.click(queryAt(camera, document, wb::Vec3(1.0, 1.0, 0.0))),
+          "the first line click only anchors");
+    check(document.points().empty(), "an anchor alone leaves no point behind");
+    check(line.click(queryAt(camera, document, wb::Vec3(1.0, 1.0, 0.0))),
+          "clicking the anchor again leaves a point");
+    check(document.points().size() == 1, "one point exists, got " +
+                                             std::to_string(document.points().size()));
+    if (!document.points().empty()) {
+        check(near(document.points().front().position.x, 1.0, 1e-9) &&
+                  near(document.points().front().position.y, 1.0, 1e-9),
+              "the point sits where it was clicked");
+    }
+    check(!line.click(queryAt(camera, document, wb::Vec3(1.0, 1.0, 0.0))),
+          "the same point is not left twice");
+    check(document.points().size() == 1, "still one point");
+
+    wb::SelectTool select(document);
+    select.activate();
+    check(select.click(queryAt(camera, document, wb::Vec3(1.0, 1.0, 0.0)), false),
+          "the point is clickable");
+    check(select.pointSelection().size() == 1 && select.selection().empty(),
+          "the click selects the point, not a face");
+
+    // The move picks the point up on its own when nothing is selected.
+    wb::MoveTool move(document);
+    move.activate();
+    check(!move.click(queryAt(camera, document, wb::Vec3(1.0, 1.0, 0.0))),
+          "the move takes the point as its base");
+    check(move.points().size() == 1, "the move picked the point, got " +
+                                         std::to_string(move.points().size()));
+    check(move.click(queryAt(camera, document, wb::Vec3(2.5, 1.0, 0.0))),
+          "the point moves");
+    check(near(document.points().front().position.x, 2.5, 1e-6),
+          "the point landed at 2.5, at " +
+              std::to_string(document.points().front().position.x));
+
+    check(document.undo(), "the move can be undone");
+    check(near(document.points().front().position.x, 1.0, 1e-6), "undo puts the point back");
+
+    wb::EraserTool eraser(document);
+    eraser.activate();
+    eraser.hover(queryAt(camera, document, wb::Vec3(1.0, 1.0, 0.0)));
+    check(eraser.hoveredPoint() == 0, "the eraser sees the point, got " +
+                                          std::to_string(eraser.hoveredPoint()));
+    check(eraser.click(queryAt(camera, document, wb::Vec3(1.0, 1.0, 0.0))),
+          "the eraser removes the point");
+    check(document.points().empty(), "the point is gone");
+    check(document.undo(), "the erase can be undone");
+    check(document.points().size() == 1, "undo brings the point back");
+
+    // Delete works with a selected point as well.
+    select.activate();
+    select.click(queryAt(camera, document, wb::Vec3(1.0, 1.0, 0.0)), false);
+    check(document.deleteSelection(), "Delete removes a selected point");
+    check(document.points().empty(), "the selected point is gone");
+    check(document.undo(), "the delete can be undone");
+    check(document.points().size() == 1, "undo brings the deleted point back");
+
+    // A single click that never becomes a segment leaves a point when the
+    // action ends: the user marked a spot with the line tool and stopped there.
+    wb::LineTool lone(document);
+    lone.activate();
+    check(!lone.click(queryAt(camera, document, wb::Vec3(4.0, 1.0, 0.0))),
+          "the line anchors without drawing");
+    check(document.points().size() == 1, "a pending click adds nothing yet");
+    check(lone.commitPendingPoint(), "finishing after one click leaves a point");
+    check(document.points().size() == 2, "the point is there, got " +
+                                             std::to_string(document.points().size()));
+    check(!lone.commitPendingPoint(), "the point is only left once");
+
+    // A click that became a segment leaves nothing extra behind.
+    lone.activate();
+    check(!lone.click(queryAt(camera, document, wb::Vec3(6.0, 1.0, 0.0))),
+          "the next line anchors");
+    check(lone.click(queryAt(camera, document, wb::Vec3(7.0, 1.0, 0.0))),
+          "the second click draws the segment");
+    check(!lone.commitPendingPoint(), "a drawn segment leaves no point");
+    check(document.points().size() == 2, "still two points, got " +
+                                             std::to_string(document.points().size()));
+}
+
+/// Erasing a cube edge takes the two faces that meet there. Drawing that edge
+/// back must put both faces back, not leave a loose edge and no walls.
+void redrawingADeletedEdgeRestoresBothFaces()
+{
+    int lineCases = 0;
+    for (int erased = 0; erased < 12; ++erased) {
+        wb::Document document;
+        document.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(2.0, 0.0, 0.0),
+                          wb::Vec3(2.0, 2.0, 0.0), wb::Vec3(0.0, 2.0, 0.0)});
+        check(document.extrudeFace(0, 2.0) >= 0, "the cube is built");
+        check(document.mesh().faceCount() == 6, "the cube has six faces");
+
+        // Every cube edge, in the order the half-edge table lists them.
+        std::vector<int> edges;
+        std::vector<std::pair<wb::Vec3, wb::Vec3>> ends;
+        for (int halfEdge = 0; halfEdge < document.mesh().halfEdgeCount(); ++halfEdge) {
+            const wb::HalfEdge& edge = document.mesh().halfEdges()[halfEdge];
+            if (edge.next < 0 || edge.twin < 0) continue;
+            if (std::find(edges.begin(), edges.end(), edge.edgeId) != edges.end()) continue;
+            edges.push_back(edge.edgeId);
+            ends.emplace_back(
+                document.mesh().vertices()[edge.origin].position,
+                document.mesh().vertices()[document.mesh().halfEdges()[edge.next].origin]
+                    .position);
+        }
+        check(edges.size() == 12,
+              "the cube has twelve edges, got " + std::to_string(edges.size()));
+
+        const int halfEdge = document.mesh().halfEdgeByEdgeId(edges[erased]);
+        const std::string which = "edge " + std::to_string(erased);
+        check(document.eraseEdge(halfEdge), which + " is erased");
+        check(document.mesh().faceCount() == 4, which + ": its two faces are gone, got " +
+                                                   std::to_string(document.mesh().faceCount()));
+
+        // Through the line tool the corners have to be reachable: a corner
+        // hidden behind a face is not a snap target, so those edges are redrawn
+        // through the document's own path instead.
+        Camera camera = testCamera();
+        const bool visible =
+            !wb::hiddenBehindFaces(document.mesh(), camera, ends[erased].first) &&
+            !wb::hiddenBehindFaces(document.mesh(), camera, ends[erased].second);
+        if (visible) {
+            wb::LineTool line(document);
+            line.activate();
+            check(!line.click(queryAt(camera, document, ends[erased].first)),
+                  which + ": the line starts on one end");
+            check(line.click(queryAt(camera, document, ends[erased].second)),
+                  which + ": the line is drawn to the other end");
+            ++lineCases;
+        } else {
+            check(document.addEdge(ends[erased].first, ends[erased].second),
+                  which + ": the edge is drawn again");
+        }
+
+        check(document.mesh().faceCount() == 6, which + ": both faces are restored, got " +
+                                                   std::to_string(document.mesh().faceCount()));
+        check(document.looseEdges().empty(), which + ": the edge became mesh geometry");
+        checkValid(document, "after redrawing a deleted cube edge");
+
+        double volume = 0.0;
+        for (int face = 0; face < document.mesh().faceCount(); ++face) {
+            const std::vector<int> loop = document.mesh().faceLoop(face);
+            for (std::size_t i = 1; i + 1 < loop.size(); ++i) {
+                const wb::Vec3 a = document.mesh().vertices()[loop[0]].position;
+                const wb::Vec3 b = document.mesh().vertices()[loop[i]].position;
+                const wb::Vec3 c = document.mesh().vertices()[loop[i + 1]].position;
+                volume += glm::dot(a, glm::cross(b, c)) / 6.0;
+            }
+        }
+        check(near(std::abs(volume), 8.0, 1e-6),
+              which + ": the cube is closed again, volume " + std::to_string(volume));
+    }
+    check(lineCases >= 2, "the line tool redrew at least two of the edges, got " +
+                              std::to_string(lineCases));
+
+    // The same recovery through Select + Delete, the other way an edge goes.
+    {
+        wb::Document document;
+        document.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(2.0, 0.0, 0.0),
+                          wb::Vec3(2.0, 2.0, 0.0), wb::Vec3(0.0, 2.0, 0.0)});
+        document.extrudeFace(0, 2.0);
+        Camera camera = testCamera();
+
+        wb::SelectTool select(document);
+        select.activate();
+        check(select.click(queryAt(camera, document, wb::Vec3(0.0, 0.0, 1.0)), false),
+              "the visible corner edge is selected");
+        check(select.edgeSelection().size() == 1, "one edge is selected");
+        check(document.deleteSelection(), "Delete removes the selected edge");
+        check(document.mesh().faceCount() == 4, "its two faces go with it, got " +
+                                                    std::to_string(document.mesh().faceCount()));
+
+        wb::LineTool line(document);
+        line.activate();
+        line.click(queryAt(camera, document, wb::Vec3(0.0, 0.0, 0.0)));
+        check(line.click(queryAt(camera, document, wb::Vec3(0.0, 0.0, 2.0))),
+              "the edge is drawn back with the line tool");
+        check(document.mesh().faceCount() == 6, "Select + Delete recovers too, got " +
+                                                    std::to_string(document.mesh().faceCount()));
+        checkValid(document, "after Delete and redrawing the edge");
+    }
+}
+
 }  // namespace
 
 int main()
@@ -3385,8 +3578,10 @@ int main()
     groupingMovesFacesBetweenGroups();
     componentEditScopesSelection();
     objectToolsTakeTheWholeComponent();
+    pointsFromTheLineToolAreTheirOwnEntity();
     editingAComponentCapturesNewFaces();
     lineSpansSeamsToTheFarEdge();
+    redrawingADeletedEdgeRestoresBothFaces();
     lineAcrossAStackedSeamReachesTheTopEdge();
     lineIgnoresAHiddenSeamOnTheFarWall();
     linesCutEveryStackedWallBand();

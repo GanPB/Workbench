@@ -12,7 +12,7 @@
 namespace wb {
 namespace {
 
-constexpr int kFormatVersion = 4;
+constexpr int kFormatVersion = 5;
 
 std::string cleanText(const std::string& text)
 {
@@ -135,6 +135,12 @@ bool saveDocument(const Document& document, std::ostream& out, std::string* erro
     for (const TextLabel& label : document.texts())
         out << "text " << label.position.x << ' ' << label.position.y << ' ' << label.position.z
             << ' ' << cleanText(label.text) << "\n";
+
+    // Points drawn on their own are coordinates and nothing else: no topology
+    // refers to them, so they need no vertex table of their own.
+    for (const PointMarker& point : document.points())
+        out << "point " << point.position.x << ' ' << point.position.y << ' '
+            << point.position.z << "\n";
 
     // Groups refer to faces by their position in this file (0-based, the order
     // the faces were written), because ids are reassigned when the file is
@@ -282,6 +288,12 @@ bool loadDocument(Document& document, std::istream& in, std::string* error)
                 return bad("malformed line coordinates.");
             const bool added = kind == "edge" ? loaded.addEdge(a, b) : loaded.addGuide(a, b);
             if (!added) return bad("a zero-length or duplicate line.");
+        } else if (kind == "point") {
+            if (version < 5) return bad("a point entry in an older file.");
+            Vec3 position;
+            if (!parsePoint(stream, &position) || !atEnd(stream))
+                return bad("malformed point coordinates.");
+            if (loaded.addPoint(position) < 0) return bad("a duplicate point.");
         } else if (kind == "text") {
             Vec3 position;
             if (!parsePoint(stream, &position)) return bad("malformed text position.");

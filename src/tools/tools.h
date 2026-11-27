@@ -31,6 +31,12 @@ public:
     /// drawing from the new point, as SketchUp's line tool does.
     bool click(const InferQuery& query);
 
+    /// Leaves a point where the line was started when the action is abandoned
+    /// without drawing a segment. Called when the user finishes with the tool
+    /// (Escape, a right click, or another tool); returns true when a point was
+    /// added. A click that became a segment leaves nothing behind.
+    bool commitPendingPoint();
+
     /// Commits a segment of exactly `length` along the current direction.
     bool applyLength(double length);
     /// Shows a segment of exactly `length` without committing it, so the
@@ -75,6 +81,9 @@ private:
     std::vector<Vec3> anchorReferences_;
     Vec3 anchor_{0.0};
     bool hasAnchor_ = false;
+    /// True while the anchor came from a click that has drawn nothing yet, so
+    /// abandoning the line leaves a point there.
+    bool pendingPoint_ = false;
     std::vector<Vec3> reference_;
     bool lockRequested_ = false;
     bool lockValid_ = false;
@@ -256,7 +265,7 @@ private:
     std::vector<Vec3> preview_;
 };
 
-enum class SelectionKind { None, Face, Edge, Vertex };
+enum class SelectionKind { None, Face, Edge, Vertex, Point };
 
 /// Selection: click a face, edge, or vertex; drag a box to select faces;
 /// Shift adds or removes an entity.
@@ -273,20 +282,23 @@ public:
     void clearSelection() { document_.selection().clear(); }
     void setSelection(const std::vector<int>& faces)
     {
-        document_.selection() = Selection{faces, {}, {}};
+        document_.selection() = Selection{faces, {}, {}, {}};
     }
     void setSelection(const std::vector<int>& faces, const std::vector<int>& edges,
-                      const std::vector<int>& vertices)
+                      const std::vector<int>& vertices,
+                      const std::vector<int>& points = {})
     {
-        document_.selection() = Selection{faces, edges, vertices};
+        document_.selection() = Selection{faces, edges, vertices, points};
     }
 
     const std::vector<int>& selection() const { return document_.selection().faces; }
     const std::vector<int>& edgeSelection() const { return document_.selection().edges; }
     const std::vector<int>& vertexSelection() const { return document_.selection().vertices; }
+    const std::vector<int>& pointSelection() const { return document_.selection().points; }
     int hoveredFace() const { return hoveredFace_; }
     int hoveredEdge() const { return hoveredEdge_; }
     int hoveredVertex() const { return hoveredVertex_; }
+    int hoveredPoint() const { return hoveredPoint_; }
     SelectionKind hoveredKind() const { return hoveredKind_; }
     bool isSelected(int face) const;
     bool isSelected(SelectionKind kind, int index) const;
@@ -314,7 +326,8 @@ public:
 
 private:
     bool sameSelection(const std::vector<int>& faces, const std::vector<int>& edges,
-                       const std::vector<int>& vertices) const;
+                       const std::vector<int>& vertices,
+                       const std::vector<int>& points = {}) const;
     void setHovered(SelectionKind kind, int index);
     /// Whether an edge or vertex is part of the geometry being edited. Uses the
     /// faces it belongs to, so a component boundary edge stays pickable.
@@ -326,6 +339,7 @@ private:
     int hoveredFace_ = -1;
     int hoveredEdge_ = -1;
     int hoveredVertex_ = -1;
+    int hoveredPoint_ = -1;
     SelectionKind hoveredKind_ = SelectionKind::None;
 };
 
@@ -343,10 +357,12 @@ public:
 
     void setSelection(const std::vector<int>& faces) { setSelection(faces, {}, {}); }
     void setSelection(const std::vector<int>& faces, const std::vector<int>& edges,
-                      const std::vector<int>& vertices);
+                      const std::vector<int>& vertices,
+                      const std::vector<int>& points = {});
     const std::vector<int>& faces() const { return faces_; }
     const std::vector<int>& edges() const { return edges_; }
     const std::vector<int>& vertices() const { return vertexIndices_; }
+    const std::vector<int>& points() const { return pointIndices_; }
 
     bool hasBase() const { return hasBase_; }
     const Vec3& base() const { return base_; }
@@ -362,6 +378,7 @@ public:
     int hoveredFace() const { return hoveredFace_; }
     int hoveredEdge() const { return hoveredEdge_; }
     int hoveredVertex() const { return hoveredVertex_; }
+    int hoveredPoint() const { return hoveredPoint_; }
     SelectionKind hoveredKind() const { return hoveredKind_; }
     double distance() const { return glm::length(target_ - base_); }
 
@@ -375,11 +392,14 @@ public:
 
 private:
     void updatePreview();
+    /// Moves whatever the selection holds by `delta`, as one gesture.
+    bool commit(const Vec3& delta);
 
     Document& document_;
     std::vector<int> faces_;
     std::vector<int> edges_;
     std::vector<int> vertexIndices_;
+    std::vector<int> pointIndices_;
     std::vector<int> movingVertexIndices_;
     std::vector<Vec3> boundary_;
     Vec3 base_{0.0};
@@ -391,6 +411,7 @@ private:
     int hoveredFace_ = -1;
     int hoveredEdge_ = -1;
     int hoveredVertex_ = -1;
+    int hoveredPoint_ = -1;
     SelectionKind hoveredKind_ = SelectionKind::None;
     std::vector<Vec3> preview_;
 };
@@ -670,6 +691,7 @@ public:
     int hoveredMeshEdge() const { return hoveredMeshEdge_; }
     int hoveredGuide() const { return hoveredGuide_; }
     int hoveredText() const { return hoveredText_; }
+    int hoveredPoint() const { return hoveredPoint_; }
     /// The edge the eraser would remove, drawn like a tool preview so the user
     /// can see what is about to go before clicking.
     const std::vector<Vec3>& previewLines() const { return preview_; }
@@ -684,6 +706,7 @@ private:
     int hoveredLooseEdge_ = -1;
     int hoveredGuide_ = -1;
     int hoveredText_ = -1;
+    int hoveredPoint_ = -1;
     std::vector<Vec3> preview_;
 };
 

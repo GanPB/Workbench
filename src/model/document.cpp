@@ -403,6 +403,8 @@ Document::SelectionIds Document::selectionIds() const
     for (int face : selection_.faces) ids.faces.push_back(mesh_.faceId(face));
     for (int edge : selection_.edges) ids.edges.push_back(mesh_.edgeId(edge));
     for (int vertex : selection_.vertices) ids.vertices.push_back(mesh_.vertexId(vertex));
+    // Points have no topology to survive: their index is their identity.
+    ids.points = selection_.points;
     return ids;
 }
 
@@ -420,6 +422,9 @@ void Document::reconcileEntities(const SelectionIds& ids)
     for (int id : ids.vertices) {
         const int vertex = mesh_.vertexIndexById(id);
         if (vertex >= 0) remapped.vertices.push_back(vertex);
+    }
+    for (int id : ids.points) {
+        if (id >= 0 && id < static_cast<int>(points_.size())) remapped.points.push_back(id);
     }
     selection_ = remapped;
 
@@ -873,6 +878,60 @@ bool Document::eraseGuide(int index)
     return true;
 }
 
+int Document::addPoint(const Vec3& position)
+{
+    if (!std::isfinite(position.x) || !std::isfinite(position.y) ||
+        !std::isfinite(position.z))
+        return -1;
+    for (std::size_t i = 0; i < points_.size(); ++i) {
+        if (glm::distance(points_[i].position, position) <= kWeldTolerance)
+            return -1;
+    }
+
+    const Snapshot before = snapshot();
+    points_.push_back(PointMarker{position});
+    record(before);
+    touch();
+    return static_cast<int>(points_.size()) - 1;
+}
+
+bool Document::movePoints(const std::vector<int>& points, const Vec3& delta)
+{
+    if (points.empty() || glm::length(delta) <= kGeometryEpsilon) return false;
+
+    std::vector<int> valid;
+    for (int index : points) {
+        if (index < 0 || index >= static_cast<int>(points_.size())) continue;
+        if (std::find(valid.begin(), valid.end(), index) == valid.end()) valid.push_back(index);
+    }
+    if (valid.empty()) return false;
+
+    const Snapshot before = snapshot();
+    for (int index : valid) points_[index].position += delta;
+    record(before);
+    touch();
+    return true;
+}
+
+bool Document::erasePoint(int index)
+{
+    if (index < 0 || index >= static_cast<int>(points_.size())) return false;
+
+    const Snapshot before = snapshot();
+    points_.erase(points_.begin() + index);
+    // The points after the one erased move down by one, so a selection that
+    // referred to them has to follow.
+    std::vector<int> kept;
+    for (int selected : selection_.points) {
+        if (selected == index) continue;
+        kept.push_back(selected > index ? selected - 1 : selected);
+    }
+    selection_.points = kept;
+    record(before);
+    touch();
+    return true;
+}
+
 bool Document::addText(const Vec3& position, const std::string& text)
 {
     if (text.empty()) return false;
@@ -924,7 +983,8 @@ bool Document::deleteSelection()
     if (selection_.empty()) return false;
 
     const SelectionIds ids = selectionIds();
-    if (ids.faces.empty() && ids.edges.empty() && ids.vertices.empty()) return false;
+    if (ids.faces.empty() && ids.edges.empty() && ids.vertices.empty() && ids.points.empty())
+        return false;
 
     const Snapshot before = snapshot();
     bool changed = false;
@@ -959,9 +1019,24 @@ bool Document::deleteSelection()
         if (halfEdge >= 0 && mesh_.eraseEdge(halfEdge)) changed = true;
     }
 
+    // Points are removed from the back, so the remaining indices stay valid
+    // while the list shrinks.
+    std::vector<int> pointIds = ids.points;
+    std::sort(pointIds.begin(), pointIds.end());
+    for (auto it = pointIds.rbegin(); it != pointIds.rend(); ++it) {
+        const int index = *it;
+        if (index < 0 || index >= static_cast<int>(points_.size())) continue;
+        points_.erase(points_.begin() + index);
+        changed = true;
+    }
+
     if (!changed) return false;
 
-    reconcileEntities(ids);
+    // Points are gone by now, so they are not part of the remap: passing the
+    // old indices through would select whatever moved into their place.
+    SelectionIds surviving = ids;
+    surviving.points.clear();
+    reconcileEntities(surviving);
     record(before);
     touch();
     return true;
@@ -1111,8 +1186,116 @@ bool Document::addEdgeInternal(const Vec3& a, const Vec3& b)
     }
 
     looseEdges_.push_back(Segment{start, end});
+    // Drawing the edge of an open shell back can close faces that already have
+    // every edge but that one. Filling them comes first: what it restores is
+    // solid geometry, not a line.
+    if (healLoops(start, end) > 0) {
+        // The segment is an edge of the restored faces now, so the drawn copy
+        // would draw it a second time.
+        looseEdges_.pop_back();
+        return true;
+    }
+
     closeLoops();
     return true;
+}
+
+int Document::healLoops(const Vec3& a, const Vec3& b)
+{
+    // Erasing a hard edge (a box corner) takes both faces that met there. When
+    // the user draws that edge back, both faces have to return. Each is a flat
+    // loop of existing edges closed by the new segment, and the region inside
+    // the loop is empty: the face that used to fill it is gone.
+    const auto vertexAt = [this](const Vec3& point) {
+        for (int vertex = 0; vertex < mesh_.vertexCount(); ++vertex) {
+            if (glm::distance(mesh_.vertices()[vertex].position, point) <= kWeldTolerance)
+                return vertex;
+        }
+        return -1;
+    };
+
+    const int start = vertexAt(a);
+    const int end = vertexAt(b);
+    if (start < 0 || end < 0 || start == end) return 0;
+
+    const std::vector<HalfEdge>& halfEdges = mesh_.halfEdges();
+    std::vector<std::vector<int>> adjacent(static_cast<std::size_t>(mesh_.vertexCount()));
+    for (const HalfEdge& edge : halfEdges) {
+        if (edge.next < 0) continue;
+        const int other = halfEdges[edge.next].origin;
+        adjacent[edge.origin].push_back(other);
+        adjacent[other].push_back(edge.origin);
+    }
+
+    const Vec3 direction = b - a;
+    int created = 0;
+    // Each edge leaving the start point lies in a plane of its own with the new
+    // segment; a face to restore lives in one of those planes.
+    for (int neighbour : adjacent[static_cast<std::size_t>(start)]) {
+        if (neighbour == end) continue;
+        const Vec3 cross = glm::cross(direction, mesh_.vertices()[neighbour].position - a);
+        if (glm::length(cross) <= kGeometryEpsilon) continue;
+        const Vec3 normal = glm::normalize(cross);
+
+        const auto inPlane = [&](int vertex) {
+            return std::abs(glm::dot(mesh_.vertices()[vertex].position - a, normal)) <=
+                   kOnEdgeTolerance;
+        };
+
+        // The shortest walk from the end of the segment back to its start along
+        // edges in the plane closes the smallest loop through the new segment,
+        // which is the face that was lost.
+        std::vector<int> parent(static_cast<std::size_t>(mesh_.vertexCount()), -1);
+        std::queue<int> frontier;
+        parent[end] = end;
+        frontier.push(end);
+        while (!frontier.empty() && parent[start] < 0) {
+            const int vertex = frontier.front();
+            frontier.pop();
+            for (int next : adjacent[static_cast<std::size_t>(vertex)]) {
+                if (parent[next] >= 0 || !inPlane(next)) continue;
+                parent[next] = vertex;
+                frontier.push(next);
+            }
+        }
+        if (parent[start] < 0) continue;
+
+        std::vector<int> loop;
+        for (int vertex = start; vertex != end; vertex = parent[vertex]) {
+            loop.push_back(vertex);
+            if (parent[vertex] == vertex) break;
+        }
+        if (loop.size() < 2) continue;
+        loop.push_back(end);
+        if (loop.size() < 3) continue;
+
+        // Only an empty region gets a face. A loop that lies on a face that is
+        // still there is a duplicate, not a hole.
+        Vec3 centroid(0.0);
+        for (int vertex : loop) centroid += mesh_.vertices()[vertex].position;
+        centroid /= static_cast<double>(loop.size());
+        bool occupied = false;
+        for (int face = 0; face < mesh_.faceCount() && !occupied; ++face) {
+            const std::vector<int> faceLoop = mesh_.faceLoop(face);
+            if (faceLoop.size() < 3) continue;
+            if (std::abs(glm::dot(centroid - mesh_.vertices()[faceLoop.front()].position,
+                                  mesh_.faceNormal(face))) > kOnEdgeTolerance)
+                continue;
+            occupied = pointInFace(face, centroid);
+        }
+        if (occupied) continue;
+
+        // Only one winding is free: the edges around the hole already belong to
+        // a face on their other side, and a face may not use a directed edge
+        // twice. So try both and keep whichever the mesh accepts.
+        if (mesh_.addFace(loop) < 0) {
+            std::reverse(loop.begin(), loop.end());
+            if (mesh_.addFace(loop) < 0) continue;
+        }
+        ++created;
+    }
+
+    return created;
 }
 
 bool Document::addPolyline(const std::vector<Vec3>& points)
@@ -1317,6 +1500,7 @@ void Document::clear()
     looseEdges_.clear();
     guides_.clear();
     texts_.clear();
+    points_.clear();
     groups_.clear();
     components_.clear();
     selection_.clear();
@@ -1381,6 +1565,7 @@ bool Document::undo()
     looseEdges_ = std::move(state.looseEdges);
     guides_ = std::move(state.guides);
     texts_ = std::move(state.texts);
+    points_ = std::move(state.points);
     groups_ = std::move(state.groups);
     components_ = std::move(state.components);
     selection_ = std::move(state.selection);
@@ -1402,6 +1587,7 @@ bool Document::redo()
     looseEdges_ = std::move(state.looseEdges);
     guides_ = std::move(state.guides);
     texts_ = std::move(state.texts);
+    points_ = std::move(state.points);
     groups_ = std::move(state.groups);
     components_ = std::move(state.components);
     selection_ = std::move(state.selection);
@@ -1462,6 +1648,15 @@ void Document::bounds(Vec3& min, Vec3& max) const
         } else {
             min = glm::min(min, label.position);
             max = glm::max(max, label.position);
+        }
+    }
+    for (const PointMarker& point : points_) {
+        if (!any) {
+            min = max = point.position;
+            any = true;
+        } else {
+            min = glm::min(min, point.position);
+            max = glm::max(max, point.position);
         }
     }
     if (!any) min = max = Vec3(0.0);
