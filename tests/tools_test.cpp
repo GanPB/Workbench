@@ -1753,6 +1753,39 @@ void theFaceUnderTheCursorBeatsHiddenGeometry()
     checkValid(document, "after a circle drawn at the middle of a face");
 }
 
+/// A shape drawn across the edge of a solid is cut at the edge: hanging the
+/// overhang off the wall would need a third face on that edge, which the
+/// half-edge mesh cannot hold, so the box used to be left open by the draw.
+void shapeOverASolidEdgeKeepsTheSolidClosed()
+{
+    wb::Document document;
+    const Camera camera = testCamera();
+    document.addFace({{0, 0, 0}, {2, 0, 0}, {2, 2, 0}, {0, 2, 0}});
+    document.extrudeFace(0, 2.0);
+    const auto freeHalfEdges = [&]() {
+        int count = 0;
+        for (const wb::HalfEdge& edge : document.mesh().halfEdges())
+            if (edge.twin < 0) ++count;
+        return count;
+    };
+    check(freeHalfEdges() == 0, "the box starts closed");
+
+    wb::RectangleTool rectangle(document);
+    rectangle.activate();
+    rectangle.click(queryAt(camera, document, {0.5, 0.5, 2}));
+    check(rectangle.click(queryAt(camera, document, {1.5, 2.5, 2})),
+          "a rectangle drawn over the edge commits");
+    check(document.mesh().faceCount() == 7, "the top is cut in two, got " +
+                                               std::to_string(document.mesh().faceCount()));
+    check(freeHalfEdges() == 0, "the box is still closed, " +
+                                    std::to_string(freeHalfEdges()) + " free half-edges");
+    checkValid(document, "after a rectangle drawn over the box's edge");
+
+    check(document.undo(), "the draw is one step");
+    check(document.mesh().faceCount() == 6 && freeHalfEdges() == 0,
+          "one undo puts the box back");
+}
+
 void pushPullOnHalfADividedTop()
 {
     wb::Document document;
@@ -4229,6 +4262,7 @@ int main()
     lineReferenceLinesShowThePerpendicular();
     lineSplitsTheTopOfABox();
     theFaceUnderTheCursorBeatsHiddenGeometry();
+    shapeOverASolidEdgeKeepsTheSolidClosed();
     hiddenGeometryIsNotPicked();
     toolsAbandonAHalfFinishedAction();
     pushPullOnHalfADividedTop();

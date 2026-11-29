@@ -1353,6 +1353,42 @@ void testShapeTouchingAFaceBoundaryStaysWatertight()
     checkValid(box, "after a rectangle touching a face boundary");
 }
 
+/// A shape drawn across the edge of a solid cannot hang off it: the wall's edge
+/// already has two faces, so an overhanging cell would need a third and the
+/// half-edge structure cannot hold one. Such a cell used to be kept, leaving
+/// the solid torn open at the wall; the shape is cut at the edge instead.
+void testShapeOverASolidEdgeIsCutAtTheEdge()
+{
+    wb::Mesh box = wb::makeBox(wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(2.0, 2.0, 2.0));
+    int top = -1;
+    for (int face = 0; face < box.faceCount(); ++face)
+        if (box.faceNormal(face).z > 0.99) top = face;
+    check(top >= 0, "the box has a top face");
+
+    // Half on the top, half past the +Y edge and in mid-air.
+    const int first = box.splitFaceByPolygon(
+        top, {wb::Vec3(0.5, 0.5, 2.0), wb::Vec3(1.5, 0.5, 2.0), wb::Vec3(1.5, 2.5, 2.0),
+              wb::Vec3(0.5, 2.5, 2.0)});
+    check(first >= 0, "a rectangle over the edge splits the top face");
+    check(box.faceCount() == 7, "the top is cut in two and the overhang is dropped, got " +
+                                    topology(box));
+    check(freeHalfEdges(box) == 0, "the solid is watertight, " +
+                                       std::to_string(freeHalfEdges(box)) + " free half-edges");
+    check(near(areaOf(wb::triangulate(box)), 24.0, 1e-9),
+          "the surface is the box's own, got " +
+              std::to_string(areaOf(wb::triangulate(box))));
+    check(near(volumeOf(wb::triangulate(box)), 8.0, 1e-9),
+          "the solid keeps its volume, got " +
+              std::to_string(volumeOf(wb::triangulate(box))));
+    checkValid(box, "after a rectangle across a solid's edge");
+
+    // What is left of the drawn shape is its own face, so it can be pushed.
+    int patch = -1;
+    for (int face = 0; face < box.faceCount(); ++face)
+        if (box.faceNormal(face).z > 0.99 && box.faceLoop(face).size() == 4) patch = face;
+    check(patch >= 0, "the drawn patch is its own face");
+}
+
 }  // namespace
 
 int main()
@@ -1386,6 +1422,7 @@ int main()
     testMergingCoplanarFacesWithHoles();
     testPushingAFaceDrawnInsideAnother();
     testShapeTouchingAFaceBoundaryStaysWatertight();
+    testShapeOverASolidEdgeIsCutAtTheEdge();
 
     if (g_failures == 0) {
         std::printf("kernel_test: PASS\n");

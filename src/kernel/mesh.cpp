@@ -1413,6 +1413,43 @@ int Mesh::splitFaceByPolygon(int face, const std::vector<Vec3>& polygon)
         return false;
     };
 
+    // A cell outside this face may only be kept where it can attach to an edge
+    // that still has a free side. On a solid every edge already has two faces,
+    // so a cell hanging off it would need a third: the half-edge structure
+    // cannot hold that, the rebuild leaves the extra half-edges unpaired, and
+    // the stitch below falls back to a duplicate vertex rather than making the
+    // edge three-way. The cell is then a flap that tears the solid open. A
+    // sheet (a plate, or any face with a free border) can carry an overhang,
+    // and a face of a solid cannot. Those cells are dropped, so a shape drawn
+    // across the edge of a solid is cut at the edge.
+    const auto liesOnAFullEdge = [&](const std::vector<int>& cycle) {
+        for (std::size_t i = 0; i < cycle.size(); ++i) {
+            const glm::dvec2 a = points[static_cast<std::size_t>(cycle[i])];
+            const glm::dvec2 b = points[static_cast<std::size_t>(cycle[(i + 1) % cycle.size()])];
+            const glm::dvec2 r = b - a;
+            const double length = glm::length(r);
+            if (length <= kPlanarEpsilon) continue;
+            const glm::dvec2 direction = r / length;
+
+            for (const auto& [pair, slot] : edgeSlots_) {
+                if (slot[0] < 0 || slot[1] < 0) continue;
+                const glm::dvec2 c = project(vertices_[pair.first].position);
+                const glm::dvec2 d = project(vertices_[pair.second].position);
+                const double span = glm::dot(d - c, d - c);
+                if (span <= kPlanarEpsilon) continue;
+
+                // The cell's segment has to lie on the edge, not merely cross it.
+                if (std::abs(cross2(direction, c - a)) > 1e-7) continue;
+                if (std::abs(cross2(direction, d - a)) > 1e-7) continue;
+
+                const double t0 = glm::dot(a - c, d - c) / span;
+                const double t1 = glm::dot(b - c, d - c) / span;
+                if (std::min(t0, t1) >= -1e-7 && std::max(t0, t1) <= 1.0 + 1e-7) return true;
+            }
+        }
+        return false;
+    };
+
     std::vector<std::vector<int>> kept;
     for (const std::vector<int>& cycle : cells) {
         const glm::dvec2 first = points[static_cast<std::size_t>(cycle[0])];
@@ -1425,7 +1462,8 @@ int Mesh::splitFaceByPolygon(int face, const std::vector<Vec3>& polygon)
 
         if (pointInFace(probe)) {
             kept.push_back(cycle);
-        } else if (pointInPolygon2(shape2, probe) && !inOtherCoplanarFace(probe)) {
+        } else if (pointInPolygon2(shape2, probe) && !inOtherCoplanarFace(probe) &&
+                   !liesOnAFullEdge(cycle)) {
             kept.push_back(cycle);
         }
     }

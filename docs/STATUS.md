@@ -2,33 +2,30 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
-Last updated: 2026-11-29 (session 88: the face under the cursor blocks hidden snaps)
+Last updated: 2026-11-29 (session 88: hidden snaps, and shapes cut at a solid's edge)
 Current milestone: **M1–M6 — done**, edge fillets and multi-loop holes implemented
 Next milestone: reusable component instances and independent component definitions
 
 ## Next up (not started)
 
-1. **A shape over a face edge leaves the solid open.** A circle or rectangle drawn across the edge
-   of a box top gives free half-edges, and deleting the overhanging part does not close the box.
-   Session 87, defect 2.
-2. **Offset refuses a filled opening.** A plate whose hole was drawn as a rectangle (ring plus fill
+1. **Offset refuses a filled opening.** A plate whose hole was drawn as a rectangle (ring plus fill
    face) refuses to offset; the same ring with an open hole offsets fine. Session 87, defect 3.
-3. **A second fillet at a filleted corner is refused.** Two edges meeting at a corner cannot both
+2. **A second fillet at a filleted corner is refused.** Two edges meeting at a corner cannot both
    be rounded, although each works on its own and every non-adjacent pair works. Session 87,
    defect 4.
-4. **A guide in front of a face cannot be erased.** The eraser picks the face before the guide
+3. **A guide in front of a face cannot be erased.** The eraser picks the face before the guide
    list. Session 87, defect 5.
-5. **A recess under a drawn shape.** A push into a face drawn inside another is still refused:
+4. **A recess under a drawn shape.** A push into a face drawn inside another is still refused:
    only the forward step is built, so the shape can be raised but not sunk. A recess needs walls
    that drop into the solid and a floor that follows.
-6. **A face as a lift target.** A lift now takes vertices, midpoints, edges, points and guides; a
+5. **A face as a lift target.** A lift now takes vertices, midpoints, edges, points and guides; a
    face under the cursor still means the base's vertical axis, so landing a lifted object *onto* a
    face needs a typed distance.
-7. **The below-ground note with no tool.** The sentence is part of the tool prompt, so it appears
+6. **The below-ground note with no tool.** The sentence is part of the tool prompt, so it appears
    while a tool is active and not in navigation mode. Moving it out of the prompt would report it
    for the selection at any time.
 
-## Session 88 — the face under the cursor blocks hidden snaps
+## Session 88 — hidden snaps, and shapes cut at a solid's edge
 
 Fixed defect 1 of the session 87 audit. Inference kept two tiers, visible candidates and geometry
 that a face covers, and let the hidden tier win whenever the best visible candidate was only a
@@ -44,10 +41,32 @@ merely sits near the cursor still lets hidden geometry through. Snapping to cove
 empty space is unchanged, and direction and axis inference still give way to a hidden vertex.
 
 New test `theFaceUnderTheCursorBeatsHiddenGeometry` (`tests/tools_test.cpp`): on a 2 x 2 x 2 box
-the middle of the top face snaps `OnFace` at (1, 1, 2), the far corner is confirmed hidden, and a
+the middle of the top face snaps `OnFace` at (1, 1, 2), the far vertical edge is confirmed hidden,
+and a
 circle started there is centred on the click and cuts the top into 7 faces.
 
-Verified: `cmake --build build` clean, `ctest --output-on-failure` 6/6. The remaining four audit
+### Shapes drawn over the edge of a solid are cut at the edge
+
+Session 87 defect 2. When `splitFaceByPolygon` kept a cell lying outside the face but inside the
+drawn shape, that cell was hung off the solid: on a 2 x 2 x 2 box a rectangle over the +Y edge
+produced a face on the far side of the wall sharing the wall's top edge, so that edge had three
+faces. The mesh holds one face per side of an edge, so the third half-edges stayed unpaired (the
+audit saw 6 free half-edges, and erasing the flap left 4) and the stitch pass fell back to a
+duplicate vertex at (0.5, 2, 2) rather than welding, because welding would have made the edge
+three-way.
+
+A cell outside the face is now kept only where it can attach to an edge with a free side: on a
+sheet (a plate, the 10 x 10 sheet the crossing test uses) the border has one face, so an overhang
+is still kept and the union is unchanged at 175 m². On a solid every edge already has two faces,
+so the overhang cell is dropped and the drawn shape is cut at the edge: the box keeps its 7 faces,
+its 24 m² surface and its 8 m³ volume, with no free half-edges. The clipped piece is still its own
+face, so it can be pushed.
+
+Tests: `testShapeOverASolidEdgeIsCutAtTheEdge` (`tests/kernel_test.cpp`) and
+`shapeOverASolidEdgeKeepsTheSolidClosed` (`tests/tools_test.cpp`, through `RectangleTool`, one undo
+restores the box).
+
+Verified: `cmake --build build` clean, `ctest --output-on-failure` 6/6. The remaining three audit
 defects are untouched and stay at the head of Next up.
 
 ## Session 87 — audit of the other tools (check only, nothing changed)
