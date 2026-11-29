@@ -1718,6 +1718,41 @@ void hiddenGeometryIsNotPicked()
           "x-ray picks the corner the face hides");
 }
 
+/// A cursor in the middle of a visible face used to snap to an edge or corner
+/// behind it: the hidden tier outranked the face, so a circle started on the
+/// far corner of the box instead of where the click was.
+void theFaceUnderTheCursorBeatsHiddenGeometry()
+{
+    wb::Document document;
+    const Camera camera = testCamera();
+    document.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(2.0, 0.0, 0.0), wb::Vec3(2.0, 2.0, 0.0),
+                      wb::Vec3(0.0, 2.0, 0.0)});
+    document.extrudeFace(0, 2.0);
+
+    const wb::Vec3 topCentre(1.0, 1.0, 2.0);
+    const wb::InferQuery query = queryAt(camera, document, topCentre);
+    const wb::SnapHit hit = wb::infer(query);
+    check(hit.valid && hit.kind == wb::SnapKind::OnFace,
+          "the face under the cursor wins over the edges behind it");
+    check(glm::distance(hit.point, topCentre) < 1e-6, "the snap is the point under the cursor");
+
+    // The far vertical edge projects within the snap budget of the top centre
+    // and the box body hides it, which is why it used to take the click.
+    const wb::Vec3 farEdge(0.0, 2.0, 1.0);
+    check(wb::hiddenBehindFaces(document.mesh(), camera, farEdge),
+          "the far vertical edge is hidden behind the box");
+
+    wb::CircleTool circle(document, 24, "Circle");
+    circle.activate();
+    circle.click(query);  // the first click places the centre and returns false
+    check(circle.hasCentre(), "the first click places the centre");
+    check(glm::distance(circle.centre(), topCentre) < 1e-6,
+          "the circle is centred under the cursor, not on the hidden corner");
+    check(circle.applyRadius(0.4), "a typed radius commits the circle");
+    check(document.mesh().faceCount() == 7, "the circle cuts the top face in two");
+    checkValid(document, "after a circle drawn at the middle of a face");
+}
+
 void pushPullOnHalfADividedTop()
 {
     wb::Document document;
@@ -4039,8 +4074,10 @@ void liftSnapsToAnotherCorner()
           "the grab point lands exactly on the corner, bottom at " +
               std::to_string(landing.x) + ", " + std::to_string(landing.y) + ", " +
               std::to_string(landing.z));
-    check(landing.z > 0.05, "the corner is higher than the base, so the box rose, bottom at z " +
-                               std::to_string(landing.z));
+    // The grab point was the middle of the box's top face and the target corner
+    // is at the same height, so the box slides across without rising or sinking.
+    check(near(landing.z, 0.0, 1e-6), "the box stays on the floor, bottom at z " +
+                                           std::to_string(landing.z));
     check(document.mesh().validate(nullptr), "the mesh is valid after a snapped lift");
 }
 
@@ -4191,6 +4228,7 @@ int main()
     lineShiftLocksDirection();
     lineReferenceLinesShowThePerpendicular();
     lineSplitsTheTopOfABox();
+    theFaceUnderTheCursorBeatsHiddenGeometry();
     hiddenGeometryIsNotPicked();
     toolsAbandonAHalfFinishedAction();
     pushPullOnHalfADividedTop();

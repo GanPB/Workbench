@@ -2,35 +2,53 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
-Last updated: 2026-11-29 (session 87: audit of the other tools, five defects found)
+Last updated: 2026-11-29 (session 88: the face under the cursor blocks hidden snaps)
 Current milestone: **M1–M6 — done**, edge fillets and multi-loop holes implemented
 Next milestone: reusable component instances and independent component definitions
 
 ## Next up (not started)
 
-1. **A hidden edge beats the visible face.** Inference lets a hidden edge, midpoint or vertex
-   outrank the face under the cursor, so a click on the middle of a face can land on geometry
-   behind it. This is what makes a circle drawn at the centre of a box top start on the far corner.
-   Session 87, defect 1.
-2. **A shape over a face edge leaves the solid open.** A circle or rectangle drawn across the edge
+1. **A shape over a face edge leaves the solid open.** A circle or rectangle drawn across the edge
    of a box top gives free half-edges, and deleting the overhanging part does not close the box.
    Session 87, defect 2.
-3. **Offset refuses a filled opening.** A plate whose hole was drawn as a rectangle (ring plus fill
+2. **Offset refuses a filled opening.** A plate whose hole was drawn as a rectangle (ring plus fill
    face) refuses to offset; the same ring with an open hole offsets fine. Session 87, defect 3.
-4. **A second fillet at a filleted corner is refused.** Two edges meeting at a corner cannot both
+3. **A second fillet at a filleted corner is refused.** Two edges meeting at a corner cannot both
    be rounded, although each works on its own and every non-adjacent pair works. Session 87,
    defect 4.
-5. **A guide in front of a face cannot be erased.** The eraser picks the face before the guide
+4. **A guide in front of a face cannot be erased.** The eraser picks the face before the guide
    list. Session 87, defect 5.
-6. **A recess under a drawn shape.** A push into a face drawn inside another is still refused:
+5. **A recess under a drawn shape.** A push into a face drawn inside another is still refused:
    only the forward step is built, so the shape can be raised but not sunk. A recess needs walls
    that drop into the solid and a floor that follows.
-7. **A face as a lift target.** A lift now takes vertices, midpoints, edges, points and guides; a
+6. **A face as a lift target.** A lift now takes vertices, midpoints, edges, points and guides; a
    face under the cursor still means the base's vertical axis, so landing a lifted object *onto* a
    face needs a typed distance.
-8. **The below-ground note with no tool.** The sentence is part of the tool prompt, so it appears
+7. **The below-ground note with no tool.** The sentence is part of the tool prompt, so it appears
    while a tool is active and not in navigation mode. Moving it out of the prompt would report it
    for the selection at any time.
+
+## Session 88 — the face under the cursor blocks hidden snaps
+
+Fixed defect 1 of the session 87 audit. Inference kept two tiers, visible candidates and geometry
+that a face covers, and let the hidden tier win whenever the best visible candidate was only a
+face. Since a face ranks below an edge, a cursor resting on the middle of a box top could land on
+the far vertical edge behind the box: its projection was about 4 px away (0.02 m per pixel), well
+inside the 4 px snap budget, so a circle drawn at the centre of the top started on the corner and
+its typed radius produced a different circle.
+
+The handoff from the hidden tier to the visible one now also requires that no face is under the
+cursor (`bestRank != kRankOnFace` in `src/infer/infer.cpp`). A face only reaches that rank when
+the ray really hits it inside its boundary and the hit is within the snap budget, so a face that
+merely sits near the cursor still lets hidden geometry through. Snapping to covered geometry over
+empty space is unchanged, and direction and axis inference still give way to a hidden vertex.
+
+New test `theFaceUnderTheCursorBeatsHiddenGeometry` (`tests/tools_test.cpp`): on a 2 x 2 x 2 box
+the middle of the top face snaps `OnFace` at (1, 1, 2), the far corner is confirmed hidden, and a
+circle started there is centred on the click and cuts the top into 7 faces.
+
+Verified: `cmake --build build` clean, `ctest --output-on-failure` 6/6. The remaining four audit
+defects are untouched and stay at the head of Next up.
 
 ## Session 87 — audit of the other tools (check only, nothing changed)
 

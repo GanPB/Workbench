@@ -841,8 +841,13 @@ SnapHit infer(const InferQuery& query)
     }
 
     // Hidden geometry answers only when the cursor is over nothing visible at
-    // all; every visible snap above it has already won.
-    if (bestRank > kRankOnEdge && hiddenRank <= kRankOnEdge) {
+    // all; every visible snap above it has already won. A face counts as
+    // visible: what it hides cannot be picked, so a click in the middle of a
+    // face must not land on an edge or corner behind the solid, whose
+    // projection can be only a few pixels away. At this point `bestRank` is
+    // only `kRankOnFace` when the face really is under the cursor; a face hit
+    // outside the snap budget never lowered the rank.
+    if (bestRank > kRankOnEdge && bestRank != kRankOnFace && hiddenRank <= kRankOnEdge) {
         bestRank = hiddenRank;
         bestDistance = hiddenDistance;
         result = hiddenResult;
