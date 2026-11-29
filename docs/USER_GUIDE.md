@@ -197,6 +197,12 @@ that is itself part of an opening's boundary is still refused.
   through the base point do **not** capture it, so a piece can be set down between the axes; the
   arrow-key lock is the deliberate way to hold a move to one axis. Snapping to a vertex, an edge,
   a midpoint or a face still applies as before.
+- The selection never snaps to the geometry it is moving. Its own corners and edges sit exactly
+  where the pointer started, so treating them as targets held the object still for the first few
+  pixels and then pulled it onto itself; only the rest of the model is a snap target.
+- The selection keeps following the pointer where the view gives it no ground to stand on. Above
+  the horizon the cursor ray meets neither the ground nor a face, and a move then slides in the
+  plane facing the camera instead of stopping where it was.
 - To move something up or down, press **Up** to lock the blue axis, then drag or type a distance.
   Up-arrow again releases the lock.
 - Hold **Ctrl** while moving for a free move: the cursor's height decides the elevation, so the

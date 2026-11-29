@@ -1177,6 +1177,42 @@ void MoveTool::setSelection(const std::vector<int>& faces, const std::vector<int
     preview_.clear();
 }
 
+bool MoveTool::hitIsMovingGeometry(const SnapHit& snap) const
+{
+    if (!snap.valid) return false;
+
+    const auto moves = [this](int vertex) {
+        return std::find(movingVertexIndices_.begin(), movingVertexIndices_.end(), vertex) !=
+               movingVertexIndices_.end();
+    };
+
+    if (snap.kind == SnapKind::Point)
+        return snap.marker >= 0 &&
+               std::find(pointIndices_.begin(), pointIndices_.end(), snap.marker) !=
+                   pointIndices_.end();
+
+    if (snap.kind == SnapKind::Endpoint) return snap.vertex >= 0 && moves(snap.vertex);
+
+    const Mesh& mesh = document_.mesh();
+    if (snap.kind == SnapKind::Midpoint || snap.kind == SnapKind::OnEdge) {
+        if (snap.edge < 0 || snap.edge >= mesh.halfEdgeCount()) return false;
+        const HalfEdge& edge = mesh.halfEdges()[snap.edge];
+        if (edge.next < 0) return false;
+        const int destination = mesh.halfEdges()[edge.next].origin;
+        return moves(edge.origin) && moves(destination);
+    }
+
+    // A face is moving only when all of it travels with the drag. A neighbour
+    // that merely stretches keeps some of its corners and stays a fair target.
+    if (snap.face >= 0 && snap.face < mesh.faceCount()) {
+        for (const std::vector<int>& loop : mesh.faceLoops(snap.face))
+            for (int vertex : loop)
+                if (!moves(vertex)) return false;
+        return true;
+    }
+    return false;
+}
+
 void MoveTool::hover(const InferQuery& query)
 {
     if (!query.camera || !query.mesh) return;
@@ -1192,6 +1228,17 @@ void MoveTool::hover(const InferQuery& query)
     // constrain it. Edge, vertex, midpoint and face snaps still apply.
     local.allowAxis = false;
     SnapHit hit = infer(local);
+
+    // The drag must not stick to the geometry it is moving. Inference offers the
+    // selection's own corners, midpoints and edges, and the model does not move
+    // until the click, so those targets sit exactly where the object started:
+    // the pointer has to travel the whole snap radius before the object follows,
+    // and then it jumps onto one of its own edges. Treat them as no geometry at
+    // all, so the drag behaves like a move over empty space.
+    if (hasBase_ && hitIsMovingGeometry(hit)) {
+        hit = SnapHit{};
+        hit.kind = SnapKind::None;
+    }
 
     // Ctrl is a free move: empty ground is no longer a floor. The cursor's
     // height along the vertical through the base chooses the elevation, so the
@@ -1225,7 +1272,23 @@ void MoveTool::hover(const InferQuery& query)
             }
         }
     }
-    if (!hit.valid) return;
+    // Nothing to snap to: the cursor ray meets neither the ground nor a face,
+    // because the pointer is at or above the horizon. Freezing the target here
+    // stopped the object dead while the pointer kept travelling. Keep the drag
+    // alive on the plane facing the camera through the base; the height hold
+    // below still keeps an ordinary move level.
+    if (!hit.valid) {
+        if (!hasBase_ || !query.camera) return;
+        const Ray ray = query.camera->rayThrough(query.screen);
+        const Vec3 towardsEye = glm::normalize(query.camera->target() - query.camera->eye());
+        const double denominator = glm::dot(ray.dir, towardsEye);
+        if (std::abs(denominator) <= 1e-12) return;
+        const double t = glm::dot(base_ - ray.origin, towardsEye) / denominator;
+        if (t <= 0.0) return;
+        hit.valid = true;
+        hit.kind = SnapKind::None;
+        hit.point = ray.origin + ray.dir * t;
+    }
 
     // Keep ordinary moves on the horizontal plane through their base point.
     // Inference can hit a wall or the ground while the cursor crosses it; using

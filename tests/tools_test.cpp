@@ -3721,8 +3721,159 @@ void redrawingADeletedEdgeRestoresBothFaces()
 
 }  // namespace
 
+/// A drag follows the pointer from the first pixel and does not stick to the
+/// geometry it is moving. The selection's own corners and edges sit exactly
+/// where the pointer started, so treating them as snap targets held the target
+/// still for the first few pixels and then snapped the object onto itself.
+void moveFollowsThePointerWithoutStickingToItself()
+{
+    wb::Document document;
+    document.addFace({{0, 0, 0}, {2, 0, 0}, {2, 2, 0}, {0, 2, 0}});
+    check(document.extrudeFace(0, 2.0) >= 0, "the box is built");
+    const Camera camera = testCamera();
+
+    std::vector<int> faces;
+    for (int face = 0; face < document.mesh().faceCount(); ++face) faces.push_back(face);
+
+    wb::MoveTool tool(document);
+    tool.activate();
+    tool.setSelection(faces, {}, {});
+
+    glm::dvec2 start{0.0};
+    check(camera.project(wb::Vec3(1.0, 1.0, 2.0), start), "the grab point projects");
+    tool.hover(queryAtScreen(camera, document, start));
+    tool.click(queryAtScreen(camera, document, start));
+    check(tool.hasBase(), "the click picks the box up");
+
+    // One pixel of drag already moves it.
+    tool.hover(queryAtScreen(camera, document, {start.x + 1.0, start.y}));
+    check(glm::length(tool.snap().point - tool.base()) > 1e-6,
+          "one pixel of drag moves the selection, got " +
+              std::to_string(glm::length(tool.snap().point - tool.base())));
+
+    // Every pixel moves it, and no single pixel jumps a long way: landing on one
+    // of the box's own corners moved the target by the better part of a metre.
+    std::vector<double> steps;
+    wb::Vec3 previous = tool.snap().point;
+    bool frozen = false;
+    bool level = true;
+    for (int step = 2; step <= 60; ++step) {
+        tool.hover(queryAtScreen(camera, document, {start.x + step, start.y}));
+        const double moved = glm::length(tool.snap().point - previous);
+        steps.push_back(moved);
+        if (moved <= 1e-9) frozen = true;
+        if (std::abs(tool.snap().point.z - tool.base().z) > 1e-9) level = false;
+        previous = tool.snap().point;
+    }
+    check(level, "the drag keeps the height it started at");
+    check(!frozen, "the selection follows the pointer on every pixel of the drag");
+
+    std::sort(steps.begin(), steps.end());
+    const double median = steps[steps.size() / 2];
+    const double largest = steps.back();
+    check(largest <= 8.0 * median,
+          "the drag does not jump onto its own geometry: largest step " +
+              std::to_string(largest) + " m against a median of " +
+              std::to_string(median) + " m");
+}
+
+/// Above the horizon the cursor ray meets neither the ground nor a face. The
+/// drag has to keep following the pointer instead of freezing where it was.
+void moveKeepsFollowingAboveTheHorizon()
+{
+    wb::Document document;
+    document.addFace({{0, 0, 0}, {2, 0, 0}, {2, 2, 0}, {0, 2, 0}});
+    check(document.extrudeFace(0, 2.0) >= 0, "the box is built");
+    const Camera camera = testCamera();
+
+    std::vector<int> faces;
+    for (int face = 0; face < document.mesh().faceCount(); ++face) faces.push_back(face);
+
+    wb::MoveTool tool(document);
+    tool.activate();
+    tool.setSelection(faces, {}, {});
+
+    glm::dvec2 start{0.0};
+    check(camera.project(wb::Vec3(1.0, 1.0, 2.0), start), "the grab point projects");
+    tool.hover(queryAtScreen(camera, document, start));
+    tool.click(queryAtScreen(camera, document, start));
+    check(tool.hasBase(), "the click picks the box up");
+
+    wb::Vec3 previous = tool.snap().point;
+    int samples = 0;
+    int changed = 0;
+    bool finite = true;
+    for (int step = 2; step <= 200; step += 2) {
+        tool.hover(queryAtScreen(camera, document, {start.x, start.y - step}));
+        const wb::Vec3 point = tool.snap().point;
+        if (!std::isfinite(point.x) || !std::isfinite(point.y) || !std::isfinite(point.z))
+            finite = false;
+        if (glm::length(point - previous) > 1e-9) ++changed;
+        previous = point;
+        ++samples;
+    }
+    check(finite, "the target stays a real point above the horizon");
+    check(changed >= samples - 2,
+          "the selection keeps following the pointer above the horizon: moved on " +
+              std::to_string(changed) + " of " + std::to_string(samples) + " samples");
+}
+
+/// Moving a component drags the whole object, one pixel of drag moves it at
+/// once, and the move is one undo step.
+void movingAComponentFollowsThePointer()
+{
+    wb::Document document;
+    document.addFace({{0, 0, 0}, {2, 0, 0}, {2, 2, 0}, {0, 2, 0}});
+    document.addFace({{4, 0, 0}, {6, 0, 0}, {6, 2, 0}, {4, 2, 0}});
+    const int component = document.createComponent({0, 1}, "Pair");
+    check(component >= 0, "the two plates are a component");
+    check(document.componentFaces(component).size() == 2, "the component holds both plates");
+    const Camera camera = testCamera();
+
+    wb::MoveTool tool(document);
+    tool.activate();
+    tool.setSelection(document.componentFaces(component), {}, {});
+
+    glm::dvec2 start{0.0};
+    check(camera.project(wb::Vec3(1.0, 1.0, 0.0), start), "the grab point projects");
+    tool.hover(queryAtScreen(camera, document, start));
+    tool.click(queryAtScreen(camera, document, start));
+    check(tool.hasBase(), "the component is picked up");
+
+    tool.hover(queryAtScreen(camera, document, {start.x + 1.0, start.y}));
+    check(glm::length(tool.snap().point - tool.base()) > 1e-6,
+          "one pixel of drag moves the component");
+
+    // Drop it three metres to the right, on empty ground.
+    const wb::Vec3 aim(4.0, 1.0, 0.0);
+    glm::dvec2 aimScreen{0.0};
+    check(camera.project(aim, aimScreen), "the target projects");
+    tool.hover(queryAtScreen(camera, document, aimScreen));
+    check(near(tool.snap().point.x, 4.0, 1e-6) && near(tool.snap().point.y, 1.0, 1e-6),
+          "the target point is where the drag aimed");
+    check(tool.click(queryAtScreen(camera, document, aimScreen)), "the drag commits");
+
+    std::vector<double> centres;
+    for (int face : document.componentFaces(component))
+        centres.push_back(document.mesh().faceCenter(face).x);
+    std::sort(centres.begin(), centres.end());
+    check(centres.size() == 2 && near(centres[0], 4.0, 1e-6) && near(centres[1], 8.0, 1e-6),
+          "both plates moved three metres together");
+
+    check(document.undo(), "the move is one undo step");
+    centres.clear();
+    for (int face : document.componentFaces(component))
+        centres.push_back(document.mesh().faceCenter(face).x);
+    std::sort(centres.begin(), centres.end());
+    check(centres.size() == 2 && near(centres[0], 1.0, 1e-6) && near(centres[1], 5.0, 1e-6),
+          "undo puts both plates back");
+}
+
 int main()
 {
+    moveFollowsThePointerWithoutStickingToItself();
+    moveKeepsFollowingAboveTheHorizon();
+    movingAComponentFollowsThePointer();
     rectangleWithTypedSize();
     rectangleByClicks();
     inferenceHits();

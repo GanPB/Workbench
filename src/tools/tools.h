@@ -392,6 +392,10 @@ public:
 
 private:
     void updatePreview();
+    /// True when the snap sits on geometry the drag is about to move. The
+    /// selection's own corners and edges must not be targets, or the object
+    /// sticks to itself instead of following the pointer.
+    bool hitIsMovingGeometry(const SnapHit& snap) const;
     /// Moves whatever the selection holds by `delta`, as one gesture.
     bool commit(const Vec3& delta);
 

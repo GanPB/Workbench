@@ -2,9 +2,160 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
-Last updated: 2026-11-27 (session 81: deleting a line endpoint heals the faces)
+Last updated: 2026-11-28 (session 83: moving follows the pointer without sticking or freezing)
 Current milestone: **M1–M6 — done**, edge fillets and multi-loop holes implemented
 Next milestone: reusable component instances and independent component definitions
+
+## Session 83 — moving follows the pointer
+
+Requested: a smooth experience moving components and objects. A probe drove `MoveTool` through real
+drag paths one pixel at a time, recording the target on every frame, and timed the hover.
+
+### Two defects, both measured
+
+- **The drag stuck to the object it was moving.** `infer()` offers every vertex, midpoint, edge and
+  face under the cursor, including the selection's own geometry, and the model does not move until
+  the click, so those targets sat exactly where the box started. Dragging a box across its own top
+  froze for the first 5 px and then jumped: 0 to 0.223 m in one pixel, and later 1.47 m in a single
+  pixel, against a median step of 0.0216 m.
+- **The drag froze above the horizon.** `MoveTool::hover` returned as soon as inference had no hit,
+  which is what happens when the cursor ray meets neither the ground nor a face. Dragging up the
+  screen left the target where it was for 125 of 160 pixels, then jumped 2.68 m in one pixel.
+
+### Fixed
+
+- New `MoveTool::hitIsMovingGeometry`: a hit on the selection's own geometry (a vertex in the moving
+  set, both endpoints of an edge, every vertex of a face, or a moving point marker) is downgraded to
+  "no geometry". Neighbours that only stretch keep some of their corners and stay legitimate
+  targets, so aligning a moved face to a corner of the same solid still works.
+- `MoveTool::hover` no longer returns when there is no hit while a base is set: it takes the plane
+  facing the camera through the base, the fallback session 75 used for a Ctrl move in a level view.
+  The height hold below still keeps an ordinary move level.
+
+### Measured after
+
+| drag | before | after |
+|---|---|---|
+| right, across its own geometry | 5 px dead, 1.47 m per px, 22 frozen frames | 1 px dead, 0.0216 m per px, 0 frozen |
+| up the screen past the horizon | 19 px dead, 2.68 m per px, 125/160 frozen | 1 px dead, 0.051 m per px, 0 frozen |
+
+- `infer()` now drops a candidate outside the snap budget before its depth test. Such a candidate
+  could not have won either tier, so behaviour is unchanged, but the saving is small at sketch size
+  (1176 faces: 10.3 to 9.1 ms per hover). Most of the cost is the linear vertex, edge and face scan
+  itself (at 1176 faces: `pickFace` 0.26 ms, `pickVertex` 0.53 ms, `pickEdge` 1.63 ms), so a model
+  of many thousands of faces would need a spatial index. That is not attempted here.
+- Component move end to end: two plates in a component, a base click, a 3 m drag. Both plates land
+  together and one undo step puts both back.
+
+### Verification
+
+```
+cmake --build build        -> succeeds, no compiler warnings
+ctest --output-on-failure  -> 6/6 passed (render_smoke included)
+```
+
+New `tools_test::moveFollowsThePointerWithoutStickingToItself` (one pixel of drag moves the
+selection, every pixel moves it, no step exceeds 8x the median, the height is held) and
+`tools_test::moveKeepsFollowingAboveTheHorizon` (200 px up: real points, movement on at least 98 of
+100 samples). Against the previous `tools.cpp` those fail four checks: 0.000 m after one pixel, a
+frozen frame, a 0.964 m step against a 0.0216 m median, and 85 of 100 samples above the horizon.
+New `tools_test::movingAComponentFollowsThePointer` covers the component drag and the single undo.
+
+### Limits
+
+- Not verified on screen (no display server here): the drag is checked through `MoveTool` and the
+  camera projections, not by moving a mouse in the window. The viewport still rebuilds its overlay
+  on every hover; that cost is Qt code and was not measured.
+- The base point may still snap to geometry within the 10 px tolerance (grabbing a box by an edge,
+  for example), so the object shifts by that offset when the drag starts. That is snapping, not
+  sticking, and it is what makes grabbing by a corner possible.
+- There is no geometry above the horizon to snap to: the move slides in the camera-facing plane
+  there, so precise placement up there is still the arrow lock or Ctrl.
+
+## Session 82 — what an ordinary modelling session hits (check only, nothing changed)
+
+Asked to look for bugs a user would run into while modelling. Drove the real tool classes
+(`RectangleTool`, `LineTool`, `CircleTool`, `PushPullTool`, `EraserTool`, `SelectTool`,
+`FilletTool`) through eleven ordinary sessions in a temporary harness under `build/probe/` (not
+committed), checking after every step: `Mesh::validate`, free half-edges, loose edges, signed
+volume from `triangulate`, duplicate coplanar faces, undo/redo and a save/load round trip.
+
+Two defects found. Neither is fixed here.
+
+### 1. A face drawn inside another face cannot be pushed
+
+Reproduced: a 2 x 2 x 2 box, a 1 x 1 square drawn with the rectangle tool strictly inside the top
+face, (0.5, 0.5) to (1.5, 1.5). That gives 7 faces, closed, valid, with the top face carrying the
+square as a hole. `Document::extrudeFace(patch, +0.5)` then returns -1: nothing happens.
+`extrudeFaceStep(patch, 0.5)` on the same mesh returns the correct solid (11 faces, 16 vertices,
+no free half-edges, volume 8.5), so the step builder is right and the **routing** refuses before
+reaching it.
+
+Cause: `neighbourEffect` (mesh.cpp:109) walks `mesh.faceLoop(face)` — the neighbour's outer loop
+only. The face surrounding the patch carries it as a **hole**, so none of that face's outer
+vertices move, `anyMoved` stays false and the neighbour is skipped. With every neighbour read as
+unaffected the routing falls through to `moveFaceAlongNormal`; moving the patch drags the
+surrounding face's hole boundary up, leaves it non-planar, and the planarity guard refuses the
+whole edit. The control case in the notes (half of a divided top) works precisely because there the
+neighbour shares the moved vertices through its *outer* loop, which reports `Tilt` and routes to
+the step.
+
+In the app this is the everyday "draw a rectangle on a box top, press P, pull it up": the preview
+follows the cursor and the click changes nothing, silently. The same holds for a circle. Ctrl is no
+substitute: `extrudeFace(..., asNew)` builds a detached volume with 4 free half-edges (the limit
+session 75 recorded), not a closed one. `extrudeFace(patch, -0.5)` is refused too, which is the
+recess limit session 68 recorded.
+
+### 2. A shape whose corners land on a face boundary tears the solid
+
+Reproduced by drawing a 1 x 1 rectangle on the top of the box in four positions, all strictly
+inside the face:
+
+| placement | faces | free half-edges |
+|---|---|---|
+| interior, touching no edge | 7 | 0 |
+| touching one edge (two corners on it) | 7 | 6 |
+| touching two edges | 7 | 5 |
+| flush into the corner | 7 | 6 |
+
+The free half-edges are T-junctions: the top face gains vertices on its boundary, but the face
+across that boundary keeps the long unsplit edge. `splitFaceByPolygon` (mesh.cpp:1073) builds its
+own vertex set in the plane and rebuilds only that plane's faces; it never calls
+`insertVertexOnEdge`, which is the path `cutFace` uses and the reason every line case stays closed
+(corner-to-corner, midpoint-to-midpoint, midpoint-to-corner all give 0 free half-edges).
+
+Consequence: the solid stops being watertight — a wall and the top no longer share their edges —
+while `Mesh::validate` still reports it valid, so no existing test can catch it. An erase
+afterwards inherits the tear. Undo of the rectangle restores the closed box in one step, so the
+damage is confined to the edit.
+
+### What does behave
+
+- Box from a rectangle plus a push, then a second push on the top: 6 faces, closed, volume 12,
+  identical after save and reload.
+- A line across a face in every corner/midpoint combination: split, closed, no loose edge.
+- A circle drawn inside a face: ring with a hole plus the disc, 7 faces, closed.
+- Move, rotate 30 degrees, non-uniform scale, offset: valid, volume as expected.
+- Undo to empty and redo to the modelled state: identical counts and volume.
+- Group membership survives a push of a member face.
+- Filleting four edges of a box: valid and closed. The loop stopped at 4 of 12 edges, which is
+  untested territory rather than a recorded limit.
+
+### Verification
+
+```
+cmake --build build        -> succeeds (no work to do)
+ctest --output-on-failure  -> 6/6 passed (render_smoke included)
+```
+
+The probing harness was temporary and is not part of the repository; the recipes above are enough
+to reproduce both defects from `kernel_test` or `tools_test`.
+
+### Limits
+
+- Nothing was changed, so nothing was fixed; both defects are still present.
+- No display server here: the symptoms were measured through the tools and the kernel, not seen on
+  screen.
 
 ## Session 81 — deleting a line endpoint dissolves the line
 

@@ -480,9 +480,14 @@ SnapHit infer(const InferQuery& query)
         hiddenResult.pixelDistance = distance;
     };
 
-    // A candidate picks its tier from whether a face covers it.
+    // A candidate picks its tier from whether a face covers it. The depth test
+    // is the expensive part of inference (it casts a ray over every face), and
+    // most candidates are nowhere near the cursor, so a candidate outside the
+    // snap budget is dropped first: it could not have won either tier, and both
+    // `consider` lambdas check the same budget.
     const auto considerSnap = [&](const SnapHit& hit, int rank, double distance,
                                   double allowedTolerance) {
+        if (!(distance <= allowedTolerance)) return;
         if (hiddenUnder(hit)) considerHidden(hit, rank, distance, allowedTolerance);
         else consider(hit, rank, distance, allowedTolerance);
     };
