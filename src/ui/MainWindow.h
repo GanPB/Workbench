@@ -53,6 +53,7 @@ private slots:
     void onUnitsChanged(int index);
     void refreshStatus();
     void refreshProperties();
+    void editPreferences();
     void about();
 
 private:
@@ -69,6 +70,10 @@ private:
     void setCollectionsVisible(bool visible);
     void refreshCollections();
     void updateMeasurementPreview();
+    /// Camera speed and display toggles, saved with QSettings under the
+    /// application's own organisation and name.
+    void loadPreferences();
+    void savePreferences() const;
 
     /// True when the model has changed since it was last saved (or created).
     bool isModified() const;
@@ -122,5 +127,6 @@ private:
     QAction* xrayAct_ = nullptr;
     QAction* referenceLinesAct_ = nullptr;
     QAction* cursorDotAct_ = nullptr;
+    QAction* preferencesAct_ = nullptr;
     QAction* aboutAct_ = nullptr;
 };

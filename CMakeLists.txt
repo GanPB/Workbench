@@ -53,6 +53,8 @@ set(WORKBENCH_SOURCES
     src/ui/PropertiesPanel.cpp
     src/ui/CollectionsPanel.h
     src/ui/CollectionsPanel.cpp
+    src/ui/PreferencesDialog.h
+    src/ui/PreferencesDialog.cpp
     src/render/Camera.h
     src/render/Camera.cpp
     src/render/Grid.h

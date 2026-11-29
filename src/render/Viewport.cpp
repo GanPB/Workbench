@@ -1796,10 +1796,18 @@ void Viewport::mouseMoveEvent(QMouseEvent* event)
         const double dy = now.y() - lastMouse_.y();
         lastMouse_ = now;
 
+        // The camera measures in its own pixel space, which on a scaled display
+        // is the widget's logical pixels times the device ratio. Converting the
+        // drag keeps the orbit and pan rate the same at any scale; without it an
+        // orbit turns faster (and a pan slides slower) by that ratio.
+        const glm::dvec2 cameraPixels = camera_.viewportSize();
+        const double sx = cameraPixels.x / std::max(1.0, static_cast<double>(width()));
+        const double sy = cameraPixels.y / std::max(1.0, static_cast<double>(height()));
+
         if (panning_)
-            camera_.pan(dx, dy);
+            camera_.pan(dx * sx, dy * sy);
         else
-            camera_.orbit(dx, dy);
+            camera_.orbit(dx * sx, dy * sy);
 
         // Snap markers are sized in world units for a constant screen size and
         // circles face the camera, so a camera move invalidates the overlay.

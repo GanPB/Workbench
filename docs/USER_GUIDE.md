@@ -37,6 +37,7 @@ checks use a separate offscreen harness.
 | Perspective/parallel | View menu |
 | Frame model | View -> Zoom Extents |
 | X-ray on/off | Settings -> X-Ray, or Ctrl+Shift+X |
+| Preferences (camera speed, display) | Settings -> Preferences..., or Ctrl+, |
 | Context menu | Right-click an object or empty ground |
 | Cancel the current tool action | Esc, or choose Cancel Current Tool from the context menu |
 | Leave a component being edited | Esc (once nothing is in progress), or Finish Component Edit |
@@ -56,6 +57,13 @@ The closest zoom keeps roughly 5 mm of world height visible. This is intentional
 1 mm edit is large and precise on screen, while the camera still has enough depth and picking range
 to draw and push/pull thin geometry reliably. Shift + wheel remains useful for approaching that
 limit in smaller steps.
+
+How fast the view moves is adjustable in **Settings -> Preferences** (Ctrl+,). Orbit speed is given
+in degrees of turn per pixel of drag, pan and zoom are multipliers on their natural behaviour, and
+all three are saved for the next session; Restore Defaults in the dialog brings back the shipped
+values. The defaults are calm, about a quarter of a degree per pixel, and the mouse distance is
+measured in screen pixels, so an orbit turns at the same rate on a scaled display as on an ordinary
+one.
 
 ## Tools
 

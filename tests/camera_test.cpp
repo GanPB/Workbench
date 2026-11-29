@@ -349,11 +349,67 @@ void testFrameFitsTheRadius()
     check(top.y > 0.0 && top.y < kHeight, "frame keeps the bounding sphere on screen");
 }
 
+/// The Preferences speeds are real rates, not decoration: each one scales the
+/// mouse behaviour the user feels.
+void testCameraSpeedsScaleTheDrag()
+{
+    Camera camera;
+    camera.setViewport(kWidth, kHeight);
+    check(near(camera.orbitDegreesPerPixel(), Camera::kDefaultOrbitDegreesPerPixel, 1e-12),
+          "orbit starts at its default rate");
+    check(near(camera.panSpeed(), Camera::kDefaultPanSpeed, 1e-12), "pan starts at 1x");
+    check(near(camera.zoomSpeed(), Camera::kDefaultZoomSpeed, 1e-12), "zoom starts at 1x");
+
+    // Yaw, not the angle between eye directions: orbiting at a pitch shortens
+    // the apparent turn, while the yaw change is exactly the orbit rate.
+    const auto yawOf = [](const Camera& subject) {
+        const glm::dvec3 direction = subject.eye() - subject.target();
+        return std::atan2(direction.y, direction.x);
+    };
+    const auto turn = [&](const Camera& start, double pixels) {
+        Camera turned = start;
+        const double before = yawOf(turned);
+        turned.orbit(pixels, 0.0);
+        constexpr double kTwoPi = 6.28318530717958647693;
+        double delta = yawOf(turned) - before;
+        while (delta > 3.14159265358979323846) delta -= kTwoPi;
+        while (delta < -3.14159265358979323846) delta += kTwoPi;
+        return std::abs(delta);
+    };
+    const double full = turn(camera, 100.0);
+    Camera half = camera;
+    half.setOrbitDegreesPerPixel(camera.orbitDegreesPerPixel() * 0.5);
+    check(near(turn(half, 100.0), full * 0.5, 1e-9), "half the orbit speed turns half as far");
+    check(near(full, 100.0 * Camera::kDefaultOrbitDegreesPerPixel * 3.14159265358979323846 / 180.0,
+               1e-9),
+          "orbit turns the configured number of degrees per pixel");
+
+    const auto panDistance = [](Camera start, double speed) {
+        start.setPanSpeed(speed);
+        const glm::dvec3 from = start.target();
+        start.pan(100.0, 0.0);
+        return glm::length(start.target() - from);
+    };
+    check(near(panDistance(camera, 0.5), panDistance(camera, 1.0) * 0.5, 1e-12),
+          "half the pan speed slides half as far");
+
+    const auto zoomFactor = [](Camera start, double speed) {
+        start.setZoomSpeed(speed);
+        const double before = start.distance();
+        start.zoom(1.0, glm::dvec2(kWidth * 0.5, kHeight * 0.5));
+        return start.distance() / before;
+    };
+    const double once = zoomFactor(camera, 1.0);
+    const double twice = zoomFactor(camera, 2.0);
+    check(near(twice, once * once, 1e-12), "double the zoom speed squares the notch factor");
+}
+
 }  // namespace
 
 int main()
 {
     testDefaults();
+    testCameraSpeedsScaleTheDrag();
     testOrbitKeepsTheTarget();
     testPanMovesExactlyByPixels();
     testZoomKeepsTheCursorAnchored(false);

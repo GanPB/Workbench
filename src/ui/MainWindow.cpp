@@ -25,6 +25,7 @@
 #include <QPainterPath>
 #include <QPixmap>
 #include <QPolygonF>
+#include <QSettings>
 #include <QShowEvent>
 #include <QStatusBar>
 #include <QTimer>
@@ -39,6 +40,7 @@
 #include "io/document_io.h"
 #include "render/Viewport.h"
 #include "ui/CollectionsPanel.h"
+#include "ui/PreferencesDialog.h"
 #include "ui/PropertiesPanel.h"
 #include "units/units.h"
 
@@ -290,6 +292,7 @@ MainWindow::MainWindow(QWidget* parent)
 
     createActions();
     createMenus();
+    loadPreferences();
     createToolBar();
     createBottomBar();
     createSidePanels();
@@ -530,8 +533,80 @@ void MainWindow::createMenus()
         statusBar()->showMessage(on ? tr("Cursor dot on") : tr("Cursor dot off"), 2000);
     });
 
+    settingsMenu->addSeparator();
+    preferencesAct_ = settingsMenu->addAction(tr("&Preferences..."));
+    preferencesAct_->setShortcut(QKeySequence::Preferences);
+    preferencesAct_->setStatusTip(
+        tr("Camera speed and display options, saved for the next session."));
+    connect(preferencesAct_, &QAction::triggered, this, &MainWindow::editPreferences);
+
     QMenu* helpMenu = menuBar()->addMenu(tr("&Help"));
     helpMenu->addAction(aboutAct_);
+}
+
+void MainWindow::loadPreferences()
+{
+    QSettings settings;
+    Camera& camera = viewport_->camera();
+    camera.setOrbitDegreesPerPixel(
+        settings
+            .value(QStringLiteral("camera/orbitDegreesPerPixel"),
+                   Camera::kDefaultOrbitDegreesPerPixel)
+            .toDouble());
+    camera.setPanSpeed(
+        settings.value(QStringLiteral("camera/panSpeed"), Camera::kDefaultPanSpeed).toDouble());
+    camera.setZoomSpeed(
+        settings.value(QStringLiteral("camera/zoomSpeed"), Camera::kDefaultZoomSpeed).toDouble());
+
+    // The display toggles keep their menu items, so a saved state still shows
+    // there and the menu and the dialog never disagree.
+    xrayAct_->setChecked(settings.value(QStringLiteral("display/xray"), false).toBool());
+    referenceLinesAct_->setChecked(
+        settings.value(QStringLiteral("display/referenceLines"), false).toBool());
+    cursorDotAct_->setChecked(
+        settings.value(QStringLiteral("display/cursorDot"), false).toBool());
+}
+
+void MainWindow::savePreferences() const
+{
+    const Camera& camera = viewport_->camera();
+    QSettings settings;
+    settings.setValue(QStringLiteral("camera/orbitDegreesPerPixel"),
+                      camera.orbitDegreesPerPixel());
+    settings.setValue(QStringLiteral("camera/panSpeed"), camera.panSpeed());
+    settings.setValue(QStringLiteral("camera/zoomSpeed"), camera.zoomSpeed());
+    settings.setValue(QStringLiteral("display/xray"), xrayAct_->isChecked());
+    settings.setValue(QStringLiteral("display/referenceLines"), referenceLinesAct_->isChecked());
+    settings.setValue(QStringLiteral("display/cursorDot"), cursorDotAct_->isChecked());
+}
+
+void MainWindow::editPreferences()
+{
+    const Camera& camera = viewport_->camera();
+    PreferencesDialog::Settings current;
+    current.orbitDegreesPerPixel = camera.orbitDegreesPerPixel();
+    current.panSpeed = camera.panSpeed();
+    current.zoomSpeed = camera.zoomSpeed();
+    current.xray = xrayAct_->isChecked();
+    current.referenceLines = referenceLinesAct_->isChecked();
+    current.cursorDot = cursorDotAct_->isChecked();
+
+    PreferencesDialog dialog(current, this);
+    if (dialog.exec() != QDialog::Accepted) return;
+
+    const PreferencesDialog::Settings chosen = dialog.settings();
+    Camera& live = viewport_->camera();
+    live.setOrbitDegreesPerPixel(chosen.orbitDegreesPerPixel);
+    live.setPanSpeed(chosen.panSpeed);
+    live.setZoomSpeed(chosen.zoomSpeed);
+
+    // Going through the actions keeps the Settings menu check marks in step.
+    xrayAct_->setChecked(chosen.xray);
+    referenceLinesAct_->setChecked(chosen.referenceLines);
+    cursorDotAct_->setChecked(chosen.cursorDot);
+
+    savePreferences();
+    statusBar()->showMessage(tr("Preferences saved."), 2000);
 }
 
 void MainWindow::showEvent(QShowEvent* event)

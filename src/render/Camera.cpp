@@ -9,7 +9,6 @@
 namespace {
 
 constexpr double kPi = std::numbers::pi;
-constexpr double kOrbitRadiansPerPixel = 0.006;
 constexpr double kZoomFactorPerNotch = 0.88;
 constexpr double kMaxPitch = 89.0 * kPi / 180.0;
 // Keep a few millimetres visible at the closest zoom. At the default 800-pixel
@@ -59,10 +58,19 @@ glm::dvec3 Camera::right() const
 
 glm::dvec3 Camera::up() const { return glm::cross(right(), forward()); }
 
+void Camera::setOrbitDegreesPerPixel(double degrees)
+{
+    orbitRadiansPerPixel_ = std::clamp(degrees, 0.05, 1.5) * kPi / 180.0;
+}
+
+void Camera::setPanSpeed(double speed) { panSpeed_ = std::clamp(speed, 0.2, 3.0); }
+
+void Camera::setZoomSpeed(double speed) { zoomSpeed_ = std::clamp(speed, 0.2, 3.0); }
+
 void Camera::orbit(double dxPixels, double dyPixels)
 {
-    yaw_ -= dxPixels * kOrbitRadiansPerPixel;
-    pitch_ = std::clamp(pitch_ + dyPixels * kOrbitRadiansPerPixel, -kMaxPitch, kMaxPitch);
+    yaw_ -= dxPixels * orbitRadiansPerPixel_;
+    pitch_ = std::clamp(pitch_ + dyPixels * orbitRadiansPerPixel_, -kMaxPitch, kMaxPitch);
 
     while (yaw_ > kPi) yaw_ -= 2.0 * kPi;
     while (yaw_ < -kPi) yaw_ += 2.0 * kPi;
@@ -70,7 +78,7 @@ void Camera::orbit(double dxPixels, double dyPixels)
 
 void Camera::pan(double dxPixels, double dyPixels)
 {
-    const double scale = worldPerPixel();
+    const double scale = worldPerPixel() * panSpeed_;
     target_ += (-right() * dxPixels + up() * dyPixels) * scale;
 }
 
@@ -79,7 +87,7 @@ void Camera::zoom(double steps, const glm::dvec2& cursorPixels,
 {
     if (steps == 0.0) return;
 
-    const double factor = std::pow(kZoomFactorPerNotch, steps);
+    const double factor = std::pow(kZoomFactorPerNotch, steps * zoomSpeed_);
 
     if (ortho_) {
         // Parallel projection: scaling about the cursor is exactly a translation

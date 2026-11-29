@@ -2,9 +2,56 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
-Last updated: 2026-11-28 (session 83: moving follows the pointer without sticking or freezing)
+Last updated: 2026-11-28 (session 84: camera speed settings and a Preferences dialog)
 Current milestone: **M1–M6 — done**, edge fillets and multi-loop holes implemented
 Next milestone: reusable component instances and independent component definitions
+
+## Session 84 — camera feel, and a Preferences dialog
+
+Requested: orbiting with the middle mouse button felt far too sensitive, and Settings should offer a
+Preferences entry for that kind of general option.
+
+### What was wrong
+
+- Orbit was a fixed 0.006 rad per pixel (0.34 degrees), a brisk turntable, and nothing in the
+  program could change it.
+- The drag was measured in widget (logical) pixels while the camera works in its own pixel space
+  (`camera_.viewportSize()`, device pixels on a scaled display). On a 2x display that turned an
+  orbit twice as fast as on a 1x display, and slid a pan half as far.
+
+### Changed
+
+- `Camera` gained the three speeds: `setOrbitDegreesPerPixel` (default 0.23 degrees, down from
+  0.34), `setPanSpeed` and `setZoomSpeed` (multipliers, default 1.0). `Camera::kDefault*` are the
+  single source for the shipped values, so the dialog's Restore Defaults cannot drift from them.
+- `Viewport::mouseMoveEvent` converts the middle-drag delta into camera pixels before orbiting or
+  panning, so both feel the same at any display scale.
+- New `PreferencesDialog` (Settings -> Preferences..., Ctrl+,): orbit speed in degrees per pixel,
+  pan and zoom as multipliers, the three display toggles (X-ray, Reference Lines, Cursor Dot) and
+  Restore Defaults. Accepting it sets the live camera, keeps the Settings menu check marks in step,
+  and saves the values with QSettings; `MainWindow::loadPreferences` restores them at start.
+
+### Verification
+
+```
+cmake --build build --clean-first  -> succeeds, no compiler warnings
+ctest --output-on-failure          -> 6/6 passed (render_smoke included)
+```
+
+New `camera_test::testCameraSpeedsScaleTheDrag`: the defaults are in place, half the orbit speed
+turns half as far and the full rate is exactly the configured degrees per pixel, half the pan speed
+slides half as far, and doubling the zoom speed squares the one-notch factor. The dialog itself was
+built in an offscreen Qt probe (throwaway, not committed): the three controls with the right ranges
+and labels, its values round-trip unchanged, and the X-ray box reflects the state it was given.
+
+### Limits
+
+- Not seen on a graphical display (none here): the menu entry, the dialog's layout and a save and
+  restore across a restart are compiled and constructed offscreen, not looked at.
+- The display toggles now persist across restarts, which they did not before. The Settings menu and
+  the dialog share the same actions, so the two cannot disagree.
+- The ranges are fixed rather than free numbers: orbit 0.05 to 1.5 degrees per pixel, pan and zoom
+  0.2x to 3.0x.
 
 ## Session 83 — moving follows the pointer
 

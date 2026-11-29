@@ -17,6 +17,21 @@ public:
 
     void setViewport(int width, int height);
 
+    /// Mouse feel, set from Preferences. Orbit is degrees of rotation per pixel
+    /// of drag; pan and zoom are multipliers on the natural 1:1 behaviour.
+    static constexpr double kDefaultOrbitDegreesPerPixel = 0.23;
+    static constexpr double kDefaultPanSpeed = 1.0;
+    static constexpr double kDefaultZoomSpeed = 1.0;
+
+    static constexpr double kDegreesPerRadian = 57.2957795130823208768;
+
+    void setOrbitDegreesPerPixel(double degrees);
+    double orbitDegreesPerPixel() const { return orbitRadiansPerPixel_ * kDegreesPerRadian; }
+    void setPanSpeed(double speed);
+    double panSpeed() const { return panSpeed_; }
+    void setZoomSpeed(double speed);
+    double zoomSpeed() const { return zoomSpeed_; }
+
     void setOrthographic(bool on);
     bool orthographic() const { return ortho_; }
 
@@ -99,4 +114,8 @@ private:
     bool ortho_ = false;
     int width_ = 1;
     int height_ = 1;
+
+    double orbitRadiansPerPixel_ = kDefaultOrbitDegreesPerPixel / kDegreesPerRadian;
+    double panSpeed_ = kDefaultPanSpeed;
+    double zoomSpeed_ = kDefaultZoomSpeed;
 };
