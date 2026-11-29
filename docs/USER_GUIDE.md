@@ -211,14 +211,19 @@ that is itself part of an opening's boundary is still refused.
 - The selection keeps following the pointer where the view gives it no ground to stand on. Above
   the horizon the cursor ray meets neither the ground nor a face, and a move then slides in the
   plane facing the camera instead of stopping where it was.
-- To move something up or down, press **Up** to lock the blue axis, then drag or type a distance.
-  Up-arrow again releases the lock.
-- Hold **Ctrl** while moving for a free move: the cursor's height decides the elevation, so the
-  selection can be taken below the ground. Over empty ground the vertical position of the cursor
-  sets the height; a snap on real geometry still wins, so a Ctrl move lands exactly on a face,
-  edge, or vertex at any height. When the view is level enough that the cursor never meets the
+- **Drag up** from where you grabbed and the selection lifts straight up, no key needed: the drag
+  leaves the grab point steeply upward, so it runs along the blue axis through that point. Keep
+  dragging back down the same column and the selection comes down again. The blue axis is drawn
+  while the lift is active, and the status bar reads how far up or down it has gone. A sideways or
+  diagonal drag still slides the selection across the ground at the height it started at.
+- A plain lift stops when the lowest part of the selection reaches the ground. Hold **Ctrl** for
+  that: it is the free move, and the only way below the ground. Over empty ground the cursor's
+  height sets the elevation; a snap on real geometry still wins, so a Ctrl move lands exactly on a
+  face, edge, or vertex at any height. When the view is level enough that the cursor never meets the
   ground, the selection travels in the plane facing the camera instead, so a free move still goes
   sideways and up together. Release Ctrl to return to moving along the ground.
+- **Up** locks the blue axis explicitly, for a vertical move that does not start with an upward
+  drag, and typing a distance then applies to it; Up-arrow again releases the lock.
 - Move preserves planar faces. A move that would bend a connected face is refused and leaves the
   document unchanged.
 

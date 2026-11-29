@@ -3869,8 +3869,124 @@ void movingAComponentFollowsThePointer()
           "undo puts both plates back");
 }
 
+/// The vertical axis through the base is the way up: dragging up that column
+/// lifts the selection with no modifier, while a sideways drag still slides it
+/// across the ground at the height it started at.
+void moveLiftsAlongTheVerticalAxis()
+{
+    wb::Document document;
+    document.addFace({{0, 0, 0}, {2, 0, 0}, {2, 2, 0}, {0, 2, 0}});
+    check(document.extrudeFace(0, 2.0) >= 0, "the box is built");
+    const Camera camera = testCamera();
+
+    std::vector<int> faces;
+    for (int face = 0; face < document.mesh().faceCount(); ++face) faces.push_back(face);
+
+    wb::MoveTool tool(document);
+    tool.activate();
+    tool.setSelection(faces, {}, {});
+
+    glm::dvec2 start{0.0};
+    check(camera.project(wb::Vec3(1.0, 1.0, 2.0), start), "the grab point projects");
+    tool.hover(queryAtScreen(camera, document, start));
+    tool.click(queryAtScreen(camera, document, start));
+    check(tool.hasBase(), "the box is picked up");
+    check(!tool.lifting(), "a move starts on the ground plane");
+
+    // Sideways stays a ground move: the height is held, as before.
+    tool.hover(queryAtScreen(camera, document, {start.x + 14.0, start.y}));
+    check(!tool.lifting(), "a sideways drag does not lift");
+    check(near(tool.snap().point.z, tool.base().z, 1e-9),
+          "a sideways drag keeps the height it started at");
+
+    // Straight up the grab point's column: the drag lifts, along +Z.
+    tool.hover(queryAtScreen(camera, document, {start.x, start.y - 90.0}));
+    check(tool.lifting(), "dragging up the column lifts the selection");
+    check(near(tool.snap().point.x, tool.base().x, 1e-9) &&
+              near(tool.snap().point.y, tool.base().y, 1e-9),
+          "the lift stays on the vertical axis through the base");
+    check(tool.snap().point.z > tool.base().z + 0.05,
+          "the lift goes up, z " + std::to_string(tool.snap().point.z));
+
+    // Halfway back down the column is still a lift, and lower than before.
+    const double raised = tool.snap().point.z;
+    tool.hover(queryAtScreen(camera, document, {start.x, start.y - 40.0}));
+    check(tool.lifting(), "the lift stays on the axis for the rest of the drag");
+    check(tool.snap().point.z < raised, "coming back down lowers the selection");
+
+    tool.hover(queryAtScreen(camera, document, {start.x, start.y - 90.0}));
+    const wb::Vec3 target = tool.snap().point;
+    // The click may snap the base to geometry a few pixels away, so the lift is
+    // measured from where the base actually landed.
+    const wb::Vec3 base = tool.base();
+    check(tool.click(queryAtScreen(camera, document, {start.x, start.y - 90.0})),
+          "the lift commits");
+    // Face 0 is the bottom cap, which starts on the ground.
+    check(near(document.mesh().faceCenter(0).z, target.z - base.z, 1e-6),
+          "the box moved up by the lift distance, bottom at z " +
+              std::to_string(document.mesh().faceCenter(0).z));
+    check(document.mesh().validate(nullptr), "the mesh is valid after a lift");
+    check(document.undo(), "the lift is one undo step");
+    check(near(document.mesh().faceCenter(0).z, 0.0, 1e-6), "undo puts the box back down");
+
+    // A typed distance follows the lift, so it can be made exact.
+    wb::MoveTool typed(document);
+    typed.activate();
+    typed.setSelection(faces, {}, {});
+    typed.hover(queryAtScreen(camera, document, start));
+    typed.click(queryAtScreen(camera, document, start));
+    typed.hover(queryAtScreen(camera, document, {start.x, start.y - 90.0}));
+    check(typed.lifting(), "the typed lift is on the vertical axis");
+    check(typed.applyDistance(1.0), "a typed distance commits the lift");
+    check(near(document.mesh().faceCenter(0).z, 1.0, 1e-6),
+          "one metre up, bottom at z 1, got " +
+              std::to_string(document.mesh().faceCenter(0).z));
+}
+
+/// A plain lift stops at the ground; Ctrl is the way below it.
+void liftStopsAtTheGroundAndCtrlGoesBelow()
+{
+    wb::Document document;
+    document.addFace({{0, 0, 0}, {2, 0, 0}, {2, 2, 0}, {0, 2, 0}});
+    check(document.extrudeFace(0, 2.0) >= 0, "the box is built");
+    const Camera camera = testCamera();
+
+    std::vector<int> faces;
+    for (int face = 0; face < document.mesh().faceCount(); ++face) faces.push_back(face);
+
+    wb::MoveTool tool(document);
+    tool.activate();
+    tool.setSelection(faces, {}, {});
+
+    glm::dvec2 start{0.0};
+    check(camera.project(wb::Vec3(1.0, 1.0, 2.0), start), "the grab point projects");
+    tool.hover(queryAtScreen(camera, document, start));
+    tool.click(queryAtScreen(camera, document, start));
+
+    // Lift first, so the drag is on the axis, then pull it far below the floor.
+    tool.hover(queryAtScreen(camera, document, {start.x, start.y - 60.0}));
+    check(tool.lifting(), "the drag is lifting");
+    tool.hover(queryAtScreen(camera, document, {start.x, start.y + 500.0}));
+    check(tool.lifting(), "the drag is still lifting on the way down");
+    check(near(tool.snap().point.z, tool.base().z, 1e-9),
+          "the ground stops the box sinking, z " + std::to_string(tool.snap().point.z));
+
+    // Ctrl takes the same drag below the ground.
+    wb::MoveTool free(document);
+    free.activate();
+    free.setSelection(faces, {}, {});
+    free.hover(queryAtScreen(camera, document, start));
+    free.click(queryAtScreen(camera, document, start));
+    free.setFreeHeight(true);
+    free.hover(queryAtScreen(camera, document, {start.x, start.y + 200.0}));
+    check(free.snap().point.z < free.base().z - 0.05,
+          "Ctrl still goes below the ground, z " + std::to_string(free.snap().point.z));
+}
+
 int main()
 {
+    moveLiftsAlongTheVerticalAxis();
+    liftStopsAtTheGroundAndCtrlGoesBelow();
     moveFollowsThePointerWithoutStickingToItself();
     moveKeepsFollowingAboveTheHorizon();
     movingAComponentFollowsThePointer();

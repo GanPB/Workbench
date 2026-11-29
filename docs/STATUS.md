@@ -2,9 +2,61 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
-Last updated: 2026-11-28 (session 84: camera speed settings and a Preferences dialog)
+Last updated: 2026-11-28 (session 85: the move tool lifts without a modifier)
 Current milestone: **M1–M6 — done**, edge fillets and multi-loop holes implemented
 Next milestone: reusable component instances and independent component definitions
+
+## Session 85 — the move tool lifts without a modifier
+
+Requested: raising an object was only possible by holding Ctrl, and Ctrl also means going below the
+ground. Moving up and down should always be available and the gesture should feel natural.
+
+### Behaviour now
+
+- A drag that leaves the grab point steeply upward runs along the **vertical axis through the base**:
+  two pixels of travel, at least twice as vertical as sideways, and the selection lifts, then follows
+  the same axis back down when the pointer returns. A sideways or diagonal drag still slides across
+  the ground at the height it started at, exactly as before.
+- Nothing had to be drawn for it: the overlay already shows a dotted guide whenever the snap is an
+  axis hit, so the blue axis appears on its own while a lift is active, and the prompt reads
+  `Move: 1.24 m up`. The snap marker sits on the axis point.
+- A plain lift stops when the lowest point of the selection reaches the ground, measured from the
+  selection as it was when it was picked up. Ctrl stays the free move and is the only way below the
+  ground; an object already under it keeps the depth it has rather than being pushed back up.
+- The lift is the same single move step for undo, and typed distances follow it, so an exact height
+  is `Up` plus a number or simply `2,5` on the keyboard.
+
+### Measured
+
+A drag up the column, one pixel at a time, on a 2 x 2 x 2 box: plan for the first pixel, lift from
+the second, then 0.0235 m of height per pixel with no further discontinuity. A 45 degree drag and a
+20 degree drag both stay on the ground. The base point, undo and typed distances behave as before.
+
+### Verification
+
+```
+cmake --build build        -> succeeds, no compiler warnings
+ctest --output-on-failure  -> 6/6 passed (render_smoke included)
+```
+
+New `tools_test::moveLiftsAlongTheVerticalAxis`: a sideways drag keeps the height and does not lift;
+a drag up the column lifts, stays on the base's vertical axis and goes up; coming back down lowers
+it; the click commits the lift, undo restores it, and a typed distance while lifting moves exactly
+one metre. New `tools_test::liftStopsAtTheGroundAndCtrlGoesBelow`: dragging far below the floor
+clamps at the ground, while the same drag with Ctrl goes below it.
+
+### Limits
+
+- The switch to the axis at the second pixel moves the target by up to about 0.13 m when the grab is
+  far from the view centre, because the first pixel ran on the ground plane. That is the same order
+  as a snap jump and nothing moves afterwards, but it is a small visible step at the start of a lift.
+- Once a drag has lifted it stays vertical until it is dropped: veering sideways does not return it
+  to the ground plane, since that would jump the object vertically. Escape and start the move again.
+- Geometry snaps are ignored while lifting, so landing a lifted object exactly on another corner
+  needs a typed distance rather than aiming.
+- In a view that looks straight along a ground direction, an upward drag could also have meant a
+  ground move; it is read as a lift. The arrow keys and Ctrl remain the explicit ways around it.
+- Not seen on a screen (no display server here): measured through the tool and the camera.
 
 ## Session 84 — camera feel, and a Preferences dialog
 

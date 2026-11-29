@@ -366,6 +366,10 @@ public:
 
     bool hasBase() const { return hasBase_; }
     const Vec3& base() const { return base_; }
+    /// True while the drag is running along the vertical axis through the base:
+    /// the selection is being lifted or lowered rather than slid across the
+    /// ground. A plain drag lifts; Ctrl is the way below the ground.
+    bool lifting() const;
     /// Ctrl: follow the cursor in height as well, so the selection can be taken
     /// below the ground. The tool has no Qt, so the viewport sets this.
     void setFreeHeight(bool on) { freeHeight_ = on; }
@@ -417,6 +421,16 @@ private:
     int hoveredVertex_ = -1;
     int hoveredPoint_ = -1;
     SelectionKind hoveredKind_ = SelectionKind::None;
+    /// Screen point the base was taken from. The lift is recognised by the
+    /// pointer travelling up in that point's own column.
+    glm::dvec2 grabScreen_{0.0};
+    /// Once a drag has lifted, it stays on the vertical axis for the rest of
+    /// the drag, so coming back down lowers the selection instead of snapping
+    /// it back to the ground plane.
+    bool liftLocked_ = false;
+    /// Lowest point of the selection as it stands, so a plain lift stops at the
+    /// ground instead of sinking the object through it.
+    double selectionLowestZ_ = 0.0;
     std::vector<Vec3> preview_;
 };
 

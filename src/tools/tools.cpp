@@ -1128,6 +1128,9 @@ void MoveTool::activate()
     vertexIndices_.clear();
     pointIndices_.clear();
     movingVertexIndices_.clear();
+    liftLocked_ = false;
+    grabScreen_ = glm::dvec2(0.0);
+    selectionLowestZ_ = 0.0;
 }
 
 void MoveTool::setSelection(const std::vector<int>& faces, const std::vector<int>& edges,
@@ -1174,7 +1177,65 @@ void MoveTool::setSelection(const std::vector<int>& faces, const std::vector<int
         addVertex(vertex);
     }
 
+    // The selection's lowest point, so a plain lift can stop at the ground
+    // rather than sinking the object through it.
+    bool haveLowest = false;
+    selectionLowestZ_ = 0.0;
+    for (int vertex : movingVertexIndices_) {
+        if (vertex < 0 || vertex >= mesh.vertexCount()) continue;
+        const double z = mesh.vertices()[vertex].position.z;
+        if (!haveLowest || z < selectionLowestZ_) selectionLowestZ_ = z;
+        haveLowest = true;
+    }
+    for (int index : pointIndices_) {
+        if (index < 0 || index >= static_cast<int>(document_.points().size())) continue;
+        const double z = document_.points()[index].position.z;
+        if (!haveLowest || z < selectionLowestZ_) selectionLowestZ_ = z;
+        haveLowest = true;
+    }
+
     preview_.clear();
+}
+
+namespace {
+
+/// Closest point on the vertical line through `base` to the cursor ray: the
+/// lift axis. False when the view looks straight along that line, where no one
+/// point is nearest.
+bool closestOnVerticalAxis(const Camera& camera, const glm::dvec2& screen, const Vec3& base,
+                           Vec3* point, double* pixelDistance)
+{
+    const Ray ray = camera.rayThrough(screen);
+    const Vec3 up(0.0, 0.0, 1.0);
+    const Vec3 gap = base - ray.origin;
+
+    const double along = glm::dot(up, ray.dir);
+    const double squared = glm::dot(ray.dir, ray.dir);
+    const double denominator = squared - along * along;
+    if (denominator <= 1e-9) return false;
+
+    const double distance = (along * glm::dot(ray.dir, gap) - squared * glm::dot(up, gap)) /
+                            denominator;
+    const Vec3 nearest = base + up * distance;
+
+    // Only a point in front of the eye can be aimed at.
+    if (glm::dot(nearest - ray.origin, ray.dir) <= 0.0) return false;
+
+    glm::dvec2 projected{0.0};
+    if (!camera.project(nearest, projected)) return false;
+
+    *point = nearest;
+    *pixelDistance = glm::distance(projected, screen);
+    return true;
+}
+
+}  // namespace
+
+bool MoveTool::lifting() const
+{
+    if (!hasBase_ || !snap_.valid || snap_.kind != SnapKind::Axis) return false;
+    const double length = glm::length(snap_.axis);
+    return length > 1e-9 && std::abs(snap_.axis.z / length) > 0.9;
 }
 
 bool MoveTool::hitIsMovingGeometry(const SnapHit& snap) const
@@ -1290,6 +1351,43 @@ void MoveTool::hover(const InferQuery& query)
         hit.point = ray.origin + ray.dir * t;
     }
 
+    // Lifting is not a modifier gesture: the vertical line through the base is
+    // the way up. A drag that leaves the grab point steeply upward runs along
+    // that axis, so an upward drag raises the object while a sideways or
+    // diagonal one still slides it across the ground.
+    //
+    // The gate is the drag's own angle rather than a distance: two pixels of
+    // travel that are more than twice as vertical as sideways. Waiting for a
+    // longer distance first would let the object slide across the ground and
+    // then jump back to the base's column when the lift engaged, so the gate is
+    // as early as it can be while still rejecting a diagonal drag. A drag that
+    // has lifted stays vertical until it is dropped, so coming back down lowers
+    // the object instead of snapping it onto the ground plane.
+    bool onVerticalAxis = false;
+    if (hasBase_ && !freeHeight_ && query.lockedAxis < 0) {
+        constexpr double kLiftStartPixels = 2.0;
+        constexpr double kLiftSidewaysShare = 0.45;
+        const double travelledUp = grabScreen_.y - query.screen.y;
+        const double sideways = std::abs(query.screen.x - grabScreen_.x);
+        if (!liftLocked_ && travelledUp >= kLiftStartPixels &&
+            sideways <= travelledUp * kLiftSidewaysShare)
+            liftLocked_ = true;
+
+        if (liftLocked_) {
+            Vec3 axisPoint(0.0);
+            double axisPixels = 0.0;
+            if (closestOnVerticalAxis(*query.camera, query.screen, base_, &axisPoint, &axisPixels)) {
+                hit = SnapHit{};
+                hit.valid = true;
+                hit.kind = SnapKind::Axis;
+                hit.axis = Vec3(0.0, 0.0, 1.0);
+                hit.point = axisPoint;
+                hit.pixelDistance = axisPixels;
+                onVerticalAxis = true;
+            }
+        }
+    }
+
     // Keep ordinary moves on the horizontal plane through their base point.
     // Inference can hit a wall or the ground while the cursor crosses it; using
     // that face's ray intersection and then merely replacing Z makes the cursor
@@ -1314,7 +1412,18 @@ void MoveTool::hover(const InferQuery& query)
     // the ground would drop it through the floor whenever the cursor moved off
     // its top. Ctrl and the blue axis lock are the explicit ways to move
     // vertically.
-    if (hasBase_ && !freeHeight_ && query.lockedAxis != 2) hit.point.z = base_.z;
+    if (hasBase_ && !freeHeight_ && query.lockedAxis != 2 && !onVerticalAxis)
+        hit.point.z = base_.z;
+
+    // The floor. A plain lift raises the selection as far as it likes and stops
+    // once its lowest point reaches the ground; Ctrl is the deliberate way under
+    // it. An object already below the ground keeps the depth it has instead of
+    // being lifted back up.
+    if (onVerticalAxis || (hasBase_ && !freeHeight_ && query.lockedAxis == 2)) {
+        const double floorZ = std::min(selectionLowestZ_, 0.0);
+        if (selectionLowestZ_ + (hit.point.z - base_.z) < floorZ)
+            hit.point.z = base_.z + (floorZ - selectionLowestZ_);
+    }
 
     snap_ = hit;
     target_ = hit.point;
@@ -1383,6 +1492,8 @@ bool MoveTool::click(const InferQuery& query)
         }
         base_ = target_;
         hasBase_ = true;
+        grabScreen_ = query.screen;
+        liftLocked_ = false;
         preview_.clear();
         return false;
     }
@@ -1418,6 +1529,7 @@ bool MoveTool::commit(const Vec3& delta)
             changed = document_.movePoints(pointIndices_, delta) || changed;
     }
     hasBase_ = false;
+    liftLocked_ = false;
     preview_.clear();
     if (changed) {
         if (copyMode_)
@@ -1452,9 +1564,12 @@ std::string MoveTool::prompt(Unit unit) const
     const std::string verb = copyMode_ ? "Copy: " : "Move: ";
     if (freeHeight_)
         return verb + amount + " freely - click the target point, or type a distance";
+    if (lifting())
+        return verb + amount + (snap_.point.z >= base_.z ? " up" : " down") +
+               " - click to drop it, type a distance, or hold Ctrl to go below the ground";
     return verb + amount +
-           " along the ground - click the target, type a distance, press Up to move up, or hold "
-           "Ctrl to move freely";
+           " along the ground - drag up the blue axis to lift, click the target, type a "
+           "distance, or hold Ctrl to move freely";
 }
 
 // ---------------------------------------------------------------------------
