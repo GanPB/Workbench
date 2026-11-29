@@ -112,40 +112,80 @@ NeighbourEffect neighbourEffect(const Mesh& mesh, const std::vector<int>& loop, 
     for (int vertex : loop) moved[static_cast<std::size_t>(vertex)] = 1;
 
     for (int face = 0; face < mesh.faceCount(); ++face) {
-        const std::vector<int> other = mesh.faceLoop(face);
-        const std::size_t count = other.size();
-        if (count < 3) continue;
+        const std::vector<std::vector<int>> loops = mesh.faceLoops(face);
+        if (loops.empty() || loops.front().size() < 3) continue;
 
+        // Every loop of the neighbour counts, not just its outer one. A shape
+        // drawn inside another face is carried by that face as a hole, so a
+        // push on the shape touches the surrounding face through its inner
+        // boundary and nowhere else. Reading only the outer loop took that
+        // face for unaffected, which sent the push down the "stretch" path:
+        // the hole boundary was dragged out of the plane and the planarity
+        // guard refused the whole edit.
         bool anyMoved = false;
-        bool allMoved = true;
-        for (int vertex : other) {
-            if (moved[static_cast<std::size_t>(vertex)])
-                anyMoved = true;
-            else
-                allMoved = false;
-        }
-        if (!anyMoved || allMoved) continue;
+        for (const std::vector<int>& cycle : loops)
+            for (int vertex : cycle)
+                if (moved[static_cast<std::size_t>(vertex)]) anyMoved = true;
+        if (!anyMoved) continue;
 
-        Vec3 normal(0.0);
-        for (std::size_t i = 0; i < count; ++i) {
-            const int a = other[i];
-            const int b = other[(i + 1) % count];
-            const Vec3 current = mesh.vertices()[a].position +
-                                 (moved[static_cast<std::size_t>(a)] ? delta : Vec3(0.0));
-            const Vec3 next = mesh.vertices()[b].position +
-                              (moved[static_cast<std::size_t>(b)] ? delta : Vec3(0.0));
-            normal.x += (current.y - next.y) * (current.z + next.z);
-            normal.y += (current.z - next.z) * (current.x + next.x);
-            normal.z += (current.x - next.x) * (current.y + next.y);
+        // A vertex that stays behind is a point of the face's plane, which is
+        // what the coplanarity test measures from. No such vertex means the
+        // whole face travels rigidly, and a translation bends nothing.
+        Vec3 anchor(0.0);
+        bool haveAnchor = false;
+        for (const std::vector<int>& cycle : loops) {
+            for (int vertex : cycle) {
+                if (moved[static_cast<std::size_t>(vertex)]) continue;
+                anchor = mesh.vertices()[vertex].position;
+                haveAnchor = true;
+                break;
+            }
+            if (haveAnchor) break;
         }
+        if (!haveAnchor) continue;
 
         const Vec3 before = mesh.faceNormal(face);
-        const double scale = glm::length(normal) * glm::length(before);
-        if (scale <= kGeometryEpsilon) return NeighbourEffect::Flip;  // collapsed
 
-        const double alignment = glm::dot(normal, before) / scale;
-        if (alignment <= 0.0) return NeighbourEffect::Flip;
-        if (alignment < 1.0 - 1e-9) return NeighbourEffect::Tilt;
+        for (const std::vector<int>& cycle : loops) {
+            const std::size_t count = cycle.size();
+            bool loopMoved = false;
+            for (int vertex : cycle)
+                if (moved[static_cast<std::size_t>(vertex)]) loopMoved = true;
+            if (!loopMoved) continue;
+
+            // A travelling vertex that leaves the face's plane bends the face
+            // out of that plane, which stretching cannot represent: the push
+            // has to stand walls on the face instead.
+            for (int vertex : cycle) {
+                if (!moved[static_cast<std::size_t>(vertex)]) continue;
+                const Vec3 target = mesh.vertices()[vertex].position + delta;
+                if (std::abs(glm::dot(target - anchor, before)) > 1e-7)
+                    return NeighbourEffect::Tilt;
+            }
+
+            Vec3 normal(0.0);
+            for (std::size_t i = 0; i < count; ++i) {
+                const int a = cycle[i];
+                const int b = cycle[(i + 1) % count];
+                const Vec3 current = mesh.vertices()[a].position +
+                                     (moved[static_cast<std::size_t>(a)] ? delta : Vec3(0.0));
+                const Vec3 next = mesh.vertices()[b].position +
+                                  (moved[static_cast<std::size_t>(b)] ? delta : Vec3(0.0));
+                normal.x += (current.y - next.y) * (current.z + next.z);
+                normal.y += (current.z - next.z) * (current.x + next.x);
+                normal.z += (current.x - next.x) * (current.y + next.y);
+            }
+
+            // Each loop against itself, because a hole winds the other way and
+            // its own normal is the only fair comparison.
+            const Vec3 loopBefore = loopNormal(mesh.vertices(), cycle);
+            const double scale = glm::length(normal) * glm::length(loopBefore);
+            if (scale <= kGeometryEpsilon) return NeighbourEffect::Flip;  // collapsed
+
+            const double alignment = glm::dot(normal, loopBefore) / scale;
+            if (alignment <= 0.0) return NeighbourEffect::Flip;
+            if (alignment < 1.0 - 1e-9) return NeighbourEffect::Tilt;
+        }
     }
     return NeighbourEffect::None;
 }
@@ -1146,6 +1186,7 @@ int Mesh::splitFaceByPolygon(int face, const std::vector<Vec3>& polygon)
         }
     };
     for (const std::vector<glm::dvec2>& loop : face2) addLoop(loop);
+    const std::size_t faceSegmentCount = segments.size();
     addLoop(shape2);
 
     std::vector<std::vector<double>> splits(segments.size());
@@ -1211,6 +1252,42 @@ int Mesh::splitFaceByPolygon(int face, const std::vector<Vec3>& polygon)
             if (previous >= 0 && previous != point)
                 undirectedEdges.emplace(std::min(previous, point), std::max(previous, point));
             previous = point;
+        }
+    }
+
+    // Vertices this split puts in the middle of an edge the face shares with a
+    // neighbour. The neighbour keeps its long edge unless it is told about the
+    // new point, which leaves a T-junction: the two faces stop meeting along
+    // the same edges and the solid is no longer watertight, while every
+    // structural check still passes. Remember them here, while the boundary
+    // edges are known, and split those edges once the face is rebuilt.
+    struct Stitch {
+        int fromId = -1;
+        int toId = -1;
+        Vec3 position{0.0};
+    };
+    std::vector<Stitch> stitches;
+    {
+        std::size_t segment = 0;
+        for (std::size_t li = 0; li < faceLoops3.size(); ++li) {
+            const std::vector<int>& cycle = faceLoops3[li];
+            for (std::size_t i = 0; i < cycle.size() && segment < faceSegmentCount; ++i) {
+                const int from = cycle[i];
+                const int to = cycle[(i + 1) % cycle.size()];
+                const std::vector<double>& cuts = splits[segment++];
+
+                const auto slot = edgeSlots_.find({std::min(from, to), std::max(from, to)});
+                if (slot == edgeSlots_.end() || slot->second[0] < 0 || slot->second[1] < 0)
+                    continue;  // a border edge has no second face to keep in step
+
+                const Vec3 a = vertices_[from].position;
+                const Vec3 b = vertices_[to].position;
+                for (double value : cuts) {
+                    if (value <= 1e-9 || value >= 1.0 - 1e-9) continue;
+                    stitches.push_back({vertices_[from].id, vertices_[to].id,
+                                        a + (b - a) * value});
+                }
+            }
         }
     }
 
@@ -1400,6 +1477,45 @@ int Mesh::splitFaceByPolygon(int face, const std::vector<Vec3>& polygon)
         vertices_.resize(vertexMark);
         rebuildSpatialHash();
         return -1;
+    }
+
+    // Every face on a boundary edge has to know about the new vertex, or the
+    // wall across that edge keeps the old long segment: a T-junction that no
+    // validation reports but that stops the solid being a closed surface.
+    //
+    // An edge can receive more than one vertex (a shape sharing two corners
+    // with it), so group the points per edge and split what is left each time:
+    // after the first split the original segment no longer exists.
+    for (std::size_t i = 0; i < stitches.size(); ++i) {
+        if (stitches[i].fromId < 0) continue;
+        const int fromId = stitches[i].fromId;
+        const int toId = stitches[i].toId;
+
+        std::vector<Vec3> edgePoints;
+        for (std::size_t j = i; j < stitches.size(); ++j) {
+            if (stitches[j].fromId != fromId || stitches[j].toId != toId) continue;
+            edgePoints.push_back(stitches[j].position);
+            stitches[j].fromId = -1;  // handled with this group
+        }
+
+        int from = vertexIndexById(fromId);
+        const int to = vertexIndexById(toId);
+        if (from < 0 || to < 0) continue;
+
+        const Vec3 start = vertices_[from].position;
+        const Vec3 ab = vertices_[to].position - start;
+        if (glm::dot(ab, ab) <= kGeometryEpsilon) continue;
+        std::sort(edgePoints.begin(), edgePoints.end(), [&](const Vec3& left, const Vec3& right) {
+            return glm::dot(left - start, ab) < glm::dot(right - start, ab);
+        });
+
+        for (const Vec3& point : edgePoints) {
+            const int inserted = insertVertexOnEdge(from, to, point);
+            if (inserted < 0 || inserted == to) break;
+            // The split rebuilds the mesh, so re-find the new vertex by id.
+            from = vertexIndexById(vertexId(inserted));
+            if (from < 0) break;
+        }
     }
 
     if (hadColor) {

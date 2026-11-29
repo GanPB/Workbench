@@ -46,6 +46,17 @@ void checkValid(const wb::Mesh& mesh, const char* when)
         check(false, std::string("mesh is invalid ") + when + ": " + error);
 }
 
+/// Half-edges with no twin: the rim of an opening, or a T-junction left behind
+/// by a split that only one of the two faces on an edge was told about. A
+/// closed solid has none, and `validate` cannot see them.
+int freeHalfEdges(const wb::Mesh& mesh)
+{
+    int count = 0;
+    for (const wb::HalfEdge& edge : mesh.halfEdges())
+        if (edge.twin < 0) ++count;
+    return count;
+}
+
 /// Signed volume of a closed, outward-wound triangle soup.
 double volumeOf(const wb::RenderMesh& renderMesh)
 {
@@ -1285,6 +1296,63 @@ void testMergingCoplanarFacesWithHoles()
     checkValid(filled, "after merging a filled opening");
 }
 
+/// A shape drawn inside a face is carried by the surrounding face as a hole, so
+/// a push on the shape reaches that neighbour only through its inner boundary.
+/// It has to stand a step on the shape instead of trying to drag the hole.
+void testPushingAFaceDrawnInsideAnother()
+{
+    wb::Mesh box = wb::makeBox(wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(2.0, 2.0, 2.0));
+    int top = -1;
+    for (int face = 0; face < box.faceCount(); ++face)
+        if (box.faceNormal(face).z > 0.99) top = face;
+    check(top >= 0, "the box has a top face");
+
+    const int patch = box.splitFaceByInnerLoop(
+        top, {wb::Vec3(0.5, 0.5, 2.0), wb::Vec3(1.5, 0.5, 2.0), wb::Vec3(1.5, 1.5, 2.0),
+              wb::Vec3(0.5, 1.5, 2.0)});
+    check(patch >= 0, "a 1 x 1 square is drawn inside the top face");
+    check(box.faceCount() == 7, "the top becomes a ring plus the square, got " +
+                                    topology(box));
+    check(box.faceHasHoles(top), "the ring carries the square as an opening");
+    check(freeHalfEdges(box) == 0, "the box is closed after the drawing, " +
+                                       std::to_string(freeHalfEdges(box)) + " free half-edges");
+
+    check(box.extrudeFace(patch, 0.5) >= 0,
+          "the square drawn inside the top face can be pushed");
+    check(box.faceCount() == 11, "the push stands four walls and a cap, got " +
+                                     topology(box));
+    check(freeHalfEdges(box) == 0, "the pushed figure is closed");
+    check(near(volumeOf(wb::triangulate(box)), 8.5, 1e-9),
+          "the box plus a 1 x 1 x 0.5 step, got " +
+              std::to_string(volumeOf(wb::triangulate(box))));
+    checkValid(box, "after pushing a face drawn inside another");
+}
+
+/// A shape whose corners land on the face's boundary has to split the wall
+/// across that boundary at the same points; otherwise the solid keeps a
+/// T-junction where the two faces no longer share their edges.
+void testShapeTouchingAFaceBoundaryStaysWatertight()
+{
+    wb::Mesh box = wb::makeBox(wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(2.0, 2.0, 2.0));
+    int top = -1;
+    for (int face = 0; face < box.faceCount(); ++face)
+        if (box.faceNormal(face).z > 0.99) top = face;
+    check(top >= 0, "the box has a top face");
+
+    // Both right-hand corners of the rectangle sit on the top face's +X edge.
+    const int first = box.splitFaceByPolygon(
+        top, {wb::Vec3(1.0, 0.5, 2.0), wb::Vec3(2.0, 0.5, 2.0), wb::Vec3(2.0, 1.5, 2.0),
+              wb::Vec3(1.0, 1.5, 2.0)});
+    check(first >= 0, "a rectangle touching the top edge splits the top face");
+    check(box.faceCount() == 7, "the top becomes two faces, got " + topology(box));
+    check(freeHalfEdges(box) == 0, "the wall is split with the top, " +
+                                       std::to_string(freeHalfEdges(box)) + " free half-edges");
+    check(near(volumeOf(wb::triangulate(box)), 8.0, 1e-9),
+          "the solid keeps its volume, got " +
+              std::to_string(volumeOf(wb::triangulate(box))));
+    checkValid(box, "after a rectangle touching a face boundary");
+}
+
 }  // namespace
 
 int main()
@@ -1316,6 +1384,8 @@ int main()
     testSplittingAndErasingHoleBoundaries();
     testFilletingAHoledFace();
     testMergingCoplanarFacesWithHoles();
+    testPushingAFaceDrawnInsideAnother();
+    testShapeTouchingAFaceBoundaryStaysWatertight();
 
     if (g_failures == 0) {
         std::printf("kernel_test: PASS\n");

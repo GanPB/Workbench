@@ -2,9 +2,130 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
-Last updated: 2026-11-28 (session 85: the move tool lifts without a modifier)
+Last updated: 2026-11-29 (session 86: the session 82 defects, and the three recorded follow-ups)
 Current milestone: **M1–M6 — done**, edge fillets and multi-loop holes implemented
 Next milestone: reusable component instances and independent component definitions
+
+## Next up (not started)
+
+1. **A recess under a drawn shape.** A push into a face drawn inside another is still refused:
+   only the forward step is built, so the shape can be raised but not sunk. A recess needs walls
+   that drop into the solid and a floor that follows.
+2. **A face as a lift target.** A lift now takes vertices, midpoints, edges, points and guides; a
+   face under the cursor still means the base's vertical axis, so landing a lifted object *onto* a
+   face needs a typed distance.
+3. **The below-ground note with no tool.** The sentence is part of the tool prompt, so it appears
+   while a tool is active and not in navigation mode. Moving it out of the prompt would report it
+   for the selection at any time.
+
+## Session 86 — the two modelling defects, and three follow-ups
+
+Asked to fix the two defects session 82 found and then work through the recorded next steps.
+
+### 1. A face drawn inside another face can be pushed
+
+Cause confirmed: `neighbourEffect` walked `mesh.faceLoop(face)` — the neighbour's outer loop only.
+The face surrounding a shape drawn inside it carries that shape as a **hole**, so none of its outer
+vertices move; it was read as unaffected, the push took the "stretch" path, the hole boundary was
+dragged out of the plane and the planarity guard refused the whole edit.
+
+`neighbourEffect` now considers every loop of the neighbour, outer loop and holes alike, and adds
+one test the old code lacked: a vertex that travels with the push must stay in the face's plane.
+Leaving it means the face bends, which is a step (or a refusal), never a stretch. The per-loop
+Newell comparison against each loop's own previous normal is kept, because a hole winds the other
+way and only its own normal is a fair comparison.
+
+Measured: a 2 x 2 x 2 box with a 1 x 1 square drawn strictly inside the top face (7 faces, the ring
+carries the square as a hole) now accepts `extrudeFace(patch, +0.5)`, giving 11 faces, 0 free
+half-edges, volume 8.5, valid. Against the previous `mesh.cpp` the new test reports four failures:
+the push is refused, the figure stays at 7 faces, the volume stays 8.0, and the same path leaves
+the square unpushable.
+
+### 2. A shape touching a face boundary no longer tears the solid
+
+Cause confirmed: `splitFaceByPolygon` builds its own vertex set in the plane and rebuilds only the
+faces in that plane; the wall across a boundary edge kept its long segment wherever the drawn shape
+put a corner (or crossed the boundary) on it. That is a T-junction: the two faces no longer meet
+along the same edges, yet `Mesh::validate` still passes.
+
+While the planar arrangement is being built, the split now records every cut point that falls
+strictly inside a boundary edge which has a face on the other side. After the rebuild it inserts
+these vertices into the neighbour with `insertVertexOnEdge`. The points are grouped per edge and
+applied in order along it, splitting what is left each time, because a shape can share two corners
+with one edge and after the first split the original segment no longer exists.
+
+Measured: a 2 x 2 x 2 box with a 1 x 1 rectangle on the top whose two corners sit on the top face's
++X edge now gives 7 faces and 0 free half-edges, volume 8.0, valid. Against the previous `mesh.cpp`
+the same test reports 4 free half-edges; a partial fix that inserted only one of the two shared
+corners still left 3.
+
+### 3. A lift snaps to geometry
+
+While a lift is running, inference's result is now taken when it is a vertex, midpoint, on-edge,
+point or guide hit, and that point's own height is kept instead of being flattened to the base
+plane. The base's vertical axis remains the fallback when nothing is within the snap budget, so a
+plain upward drag still lifts. The ground clamp still applies to the axis only: a snap is an aim at
+real geometry. `MoveTool::lifting()` now means "this drag is a lift" rather than "the snap is the
+vertical axis", so the prompt wording survives a geometry target.
+
+New `tools_test::liftSnapsToAnotherCorner`: two 2 x 2 x 2 boxes, one lifted toward the other's top
+corner; the snap is `Endpoint` at exactly that corner, the target keeps the corner's height, and
+the grab point lands on the corner (the box rises by the corner minus the base). Against the
+previous `tools.cpp` the test reports six failures: the snap is `On Axis`, the target is the base's
+column, the height is the base's, and the click does not commit a move.
+
+### 4. A selection below the ground is reported
+
+New `Document::selectionLowestZ` measures the lowest point of the selection, faces, edges, vertices
+and points alike. `Viewport::emitToolStatus` appends "selection is N below the ground" through
+`formatLength` whenever that value is negative, so the unit rule still applies.
+
+New `tools_test::selectionBelowTheGroundIsMeasured`: an empty selection reports nothing; a box on
+the ground reports 0; after a Ctrl move down the same box reports below -0.5 m.
+
+### 5. Push/pull feel: measured, no defect found
+
+A probe drove `PushPullTool` through one-pixel drags, as session 83 did for the move tool, on a
+2 x 2 x 2 box at camera distances of 4, 8, 20 and 60 m and five elevations, 120 frames each:
+
+| drag | median step | largest step | frames that did not move |
+|---|---|---|---|
+| up the normal's screen direction, 20 m | 0.0217 m | 0.0217 m | 0 of 120 |
+| the same at every other distance and angle | 0.004–0.26 m | = median | 0, except on a snap band |
+| push in the opposite direction | 0.0217 m | 0.0217 m | 0, except on a snap band |
+| across a taller neighbour | 0.0009 m | 0.886 m (onto its face) | 70, on that face |
+
+The pull follows the pointer at a constant rate from the first pixel: there is no dead zone and no
+per-pixel jump of the kind session 83 fixed. The only frozen frames are the designed snaps — the
+8-pixel parallel-plane band (11 frames at 20 m, the step out of it is the band's width) and pointing
+at a face, which by design sets the distance to that face's plane ("push/pull to here"). A first
+run seemed to show a pull that never followed at close zoom; that was a probe clicking outside the
+viewport, not a defect. Nothing in the tool was changed; the behaviour is now pinned by
+`tools_test::pushPullFollowsThePointer` (first pixel moves the pull, no frozen frames, no backwards
+step, largest step within 4x the median).
+
+### Verification
+
+```
+cmake --build build        -> succeeds, no compiler warnings
+ctest --output-on-failure  -> 6/6 passed (render_smoke included)
+```
+
+### Limits
+
+- Not seen on a screen (no display server here): the status-bar sentence and the lift's overlay are
+  Qt code, compiled only. The geometry, the snap and the lifted target are checked through the tools,
+  the document and the camera.
+- A face drawn inside another can now be raised, not recessed: the push into the solid is still
+  refused, which is the first item in Next up.
+- A lift treats a face as scenery, not as a landing surface, so going *onto* a face is still Ctrl or
+  a typed distance.
+- While a push/pull points at a face, the pointer's own distance is overridden on purpose, which is
+  what freezes the offset for those frames; the reset when the cursor leaves is the same snap seen
+  from the other side.
+- The stitch pass in `splitFaceByPolygon` runs after the rebuild, one edge at a time, so a shape
+  touching many boundary edges rebuilds the mesh once per cut point. That is fine at sketch size and
+  not measured at a large one.
 
 ## Session 85 — the move tool lifts without a modifier
 

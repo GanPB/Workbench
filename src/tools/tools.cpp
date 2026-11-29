@@ -1231,12 +1231,7 @@ bool closestOnVerticalAxis(const Camera& camera, const glm::dvec2& screen, const
 
 }  // namespace
 
-bool MoveTool::lifting() const
-{
-    if (!hasBase_ || !snap_.valid || snap_.kind != SnapKind::Axis) return false;
-    const double length = glm::length(snap_.axis);
-    return length > 1e-9 && std::abs(snap_.axis.z / length) > 0.9;
-}
+bool MoveTool::lifting() const { return hasBase_ && liftLocked_; }
 
 bool MoveTool::hitIsMovingGeometry(const SnapHit& snap) const
 {
@@ -1364,6 +1359,9 @@ void MoveTool::hover(const InferQuery& query)
     // has lifted stays vertical until it is dropped, so coming back down lowers
     // the object instead of snapping it onto the ground plane.
     bool onVerticalAxis = false;
+    // A lift that lands on another object's corner or edge: the point carries
+    // its own height, so the ground-plane height hold must not flatten it.
+    bool geometryTarget = false;
     if (hasBase_ && !freeHeight_ && query.lockedAxis < 0) {
         constexpr double kLiftStartPixels = 2.0;
         constexpr double kLiftSidewaysShare = 0.45;
@@ -1374,9 +1372,23 @@ void MoveTool::hover(const InferQuery& query)
             liftLocked_ = true;
 
         if (liftLocked_) {
+            // Once the lift is running it gets the same geometry snaps as a
+            // ground move: a corner, midpoint or edge of another object is an
+            // exact place to put the selection down, and the point's own height
+            // is the height it lands at. Only when nothing is within the snap
+            // budget does the base's vertical axis take over, so a plain upward
+            // drag still lifts.
+            const bool onGeometry =
+                hit.valid && (hit.kind == SnapKind::Endpoint ||
+                              hit.kind == SnapKind::Midpoint || hit.kind == SnapKind::OnEdge ||
+                              hit.kind == SnapKind::Point || hit.kind == SnapKind::OnGuide);
+
             Vec3 axisPoint(0.0);
             double axisPixels = 0.0;
-            if (closestOnVerticalAxis(*query.camera, query.screen, base_, &axisPoint, &axisPixels)) {
+            if (onGeometry) {
+                geometryTarget = true;
+            } else if (closestOnVerticalAxis(*query.camera, query.screen, base_, &axisPoint,
+                                             &axisPixels)) {
                 hit = SnapHit{};
                 hit.valid = true;
                 hit.kind = SnapKind::Axis;
@@ -1412,7 +1424,7 @@ void MoveTool::hover(const InferQuery& query)
     // the ground would drop it through the floor whenever the cursor moved off
     // its top. Ctrl and the blue axis lock are the explicit ways to move
     // vertically.
-    if (hasBase_ && !freeHeight_ && query.lockedAxis != 2 && !onVerticalAxis)
+    if (hasBase_ && !freeHeight_ && query.lockedAxis != 2 && !onVerticalAxis && !geometryTarget)
         hit.point.z = base_.z;
 
     // The floor. A plain lift raises the selection as far as it likes and stops

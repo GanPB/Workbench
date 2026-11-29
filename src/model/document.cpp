@@ -1710,4 +1710,42 @@ void Document::bounds(Vec3& min, Vec3& max) const
     if (!any) min = max = Vec3(0.0);
 }
 
+bool Document::selectionLowestZ(double* lowest) const
+{
+    if (!lowest) return false;
+
+    bool found = false;
+    const auto consider = [&](const Vec3& position) {
+        if (!found || position.z < *lowest) *lowest = position.z;
+        found = true;
+    };
+
+    for (int face : selection_.faces) {
+        if (face < 0 || face >= mesh_.faceCount()) continue;
+        for (const std::vector<int>& loop : mesh_.faceLoops(face)) {
+            for (int vertex : loop) {
+                if (vertex < 0 || vertex >= mesh_.vertexCount()) continue;
+                consider(mesh_.vertices()[vertex].position);
+            }
+        }
+    }
+    for (int edge : selection_.edges) {
+        if (edge < 0 || edge >= mesh_.halfEdgeCount()) continue;
+        const HalfEdge& half = mesh_.halfEdges()[edge];
+        if (half.next < 0) continue;
+        const int destination = mesh_.halfEdges()[half.next].origin;
+        consider(mesh_.vertices()[half.origin].position);
+        consider(mesh_.vertices()[destination].position);
+    }
+    for (int vertex : selection_.vertices) {
+        if (vertex < 0 || vertex >= mesh_.vertexCount()) continue;
+        consider(mesh_.vertices()[vertex].position);
+    }
+    for (int point : selection_.points) {
+        if (point < 0 || point >= static_cast<int>(points_.size())) continue;
+        consider(points_[static_cast<std::size_t>(point)].position);
+    }
+    return found;
+}
+
 }  // namespace wb

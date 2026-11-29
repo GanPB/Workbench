@@ -3983,10 +3983,178 @@ void liftStopsAtTheGroundAndCtrlGoesBelow()
           "Ctrl still goes below the ground, z " + std::to_string(free.snap().point.z));
 }
 
+/// Once a lift is off the floor it is a move like any other: another object's
+/// corner is a target, and the selection lands exactly on it at that corner's
+/// own height rather than being pulled back to the ground plane.
+void liftSnapsToAnotherCorner()
+{
+    wb::Document document;
+    document.addFace({{0, 0, 0}, {2, 0, 0}, {2, 2, 0}, {0, 2, 0}});
+    check(document.extrudeFace(0, 2.0) >= 0, "the box to lift is built");
+    const int second = document.mesh().faceCount();
+    document.addFace({{6, 0, 0}, {8, 0, 0}, {8, 2, 0}, {6, 2, 0}});
+    check(document.extrudeFace(second, 2.0) >= 0, "the target box is built");
+    check(document.mesh().faceCount() == 12, "two boxes, twelve faces, got " +
+                                                 std::to_string(document.mesh().faceCount()));
+
+    const Camera camera = testCamera();
+    std::vector<int> faces;
+    for (int face = 0; face < 6; ++face) faces.push_back(face);
+
+    wb::MoveTool tool(document);
+    tool.activate();
+    tool.setSelection(faces, {}, {});
+
+    glm::dvec2 start{0.0};
+    glm::dvec2 corner{0.0};
+    check(camera.project(wb::Vec3(1.0, 1.0, 2.0), start), "the grab point projects");
+    check(camera.project(wb::Vec3(6.0, 2.0, 2.0), corner), "the far corner projects");
+
+    tool.hover(queryAtScreen(camera, document, start));
+    tool.click(queryAtScreen(camera, document, start));
+    check(tool.hasBase(), "the box is picked up");
+
+    tool.hover(queryAtScreen(camera, document, {start.x, start.y - 60.0}));
+    check(tool.lifting(), "the drag lifts first");
+
+    tool.hover(queryAtScreen(camera, document, corner));
+    check(tool.lifting(), "a lift that snaps to geometry is still a lift");
+    check(tool.snap().kind == wb::SnapKind::Endpoint,
+          "the lift takes the corner as its target, got " +
+              std::string(wb::snapLabel(tool.snap().kind)));
+    check(near(tool.snap().point.x, 6.0, 1e-6) && near(tool.snap().point.y, 2.0, 1e-6),
+          "the target is the corner, not the base's column");
+    check(near(tool.snap().point.z, 2.0, 1e-6),
+          "the corner carries its own height, z " + std::to_string(tool.snap().point.z));
+
+    // The base may itself have snapped to geometry a few pixels away when the
+    // box was picked up, so the landing is measured from where it actually is:
+    // the whole selection has to travel by the corner minus the base.
+    const wb::Vec3 base = tool.base();
+    check(tool.click(queryAtScreen(camera, document, corner)), "the snapped lift commits");
+    const wb::Vec3 landing = document.mesh().faceCenter(0);
+    const wb::Vec3 expected = wb::Vec3(1.0, 1.0, 0.0) + (wb::Vec3(6.0, 2.0, 2.0) - base);
+    check(near(landing.x, expected.x, 1e-6) && near(landing.y, expected.y, 1e-6) &&
+              near(landing.z, expected.z, 1e-6),
+          "the grab point lands exactly on the corner, bottom at " +
+              std::to_string(landing.x) + ", " + std::to_string(landing.y) + ", " +
+              std::to_string(landing.z));
+    check(landing.z > 0.05, "the corner is higher than the base, so the box rose, bottom at z " +
+                               std::to_string(landing.z));
+    check(document.mesh().validate(nullptr), "the mesh is valid after a snapped lift");
+}
+
+/// The selection's lowest point is measured for the status bar, so a move under
+/// the floor can be reported instead of looking like any other object.
+void selectionBelowTheGroundIsMeasured()
+{
+    wb::Document document;
+    double lowest = 0.0;
+    check(!document.selectionLowestZ(&lowest), "an empty selection has no lowest point");
+
+    document.addFace({{0, 0, 0}, {2, 0, 0}, {2, 2, 0}, {0, 2, 0}});
+    check(document.extrudeFace(0, 2.0) >= 0, "the box is built");
+
+    std::vector<int> faces;
+    for (int face = 0; face < document.mesh().faceCount(); ++face) faces.push_back(face);
+    document.selection() = wb::Selection{faces, {}, {}, {}};
+    check(document.selectionLowestZ(&lowest) && near(lowest, 0.0, 1e-9),
+          "a box standing on the ground is at z 0, got " + std::to_string(lowest));
+
+    const Camera camera = testCamera();
+    wb::MoveTool tool(document);
+    tool.activate();
+    tool.setSelection(faces, {}, {});
+
+    glm::dvec2 start{0.0};
+    check(camera.project(wb::Vec3(1.0, 1.0, 2.0), start), "the grab point projects");
+    tool.hover(queryAtScreen(camera, document, start));
+    tool.click(queryAtScreen(camera, document, start));
+    tool.setFreeHeight(true);
+    const glm::dvec2 below{start.x, start.y + 200.0};
+    tool.hover(queryAtScreen(camera, document, below));
+    check(tool.snap().point.z < tool.base().z - 0.5, "Ctrl takes the box under the floor");
+    check(tool.click(queryAtScreen(camera, document, below)), "the move down commits");
+
+    document.selection() = wb::Selection{faces, {}, {}, {}};
+    check(document.selectionLowestZ(&lowest) && lowest < -0.5,
+          "the moved box is below the ground, z " + std::to_string(lowest));
+}
+
+/// Push/pull follows the pointer at a constant rate: every pixel of drag moves
+/// the pull, and no frame jumps by more than a small multiple of the median
+/// step. That is the property session 83 had to restore for the move tool, so
+/// it is pinned for the pull as well.
+void pushPullFollowsThePointer()
+{
+    wb::Document document;
+    document.addFace({{0, 0, 0}, {2, 0, 0}, {2, 2, 0}, {0, 2, 0}});
+    check(document.extrudeFace(0, 2.0) >= 0, "the box is built");
+    const Camera camera = testCamera();
+
+    int top = -1;
+    for (int face = 0; face < document.mesh().faceCount(); ++face)
+        if (document.mesh().faceNormal(face).z > 0.99) top = face;
+    check(top >= 0, "the box has a top face");
+
+    const wb::Vec3 centre = document.mesh().faceCenter(top);
+    const wb::Vec3 normal = document.mesh().faceNormal(top);
+    glm::dvec2 start{0.0};
+    glm::dvec2 lifted{0.0};
+    check(camera.project(centre, start), "the face centre projects");
+    check(camera.project(centre + normal, lifted), "one metre along the normal projects");
+
+    wb::PushPullTool tool(document);
+    tool.activate();
+    tool.hover(queryAtScreen(camera, document, start));
+    check(!tool.click(queryAtScreen(camera, document, start)),
+          "the first click selects the face");
+    check(tool.hasFace(), "a face is active for pulling");
+
+    glm::dvec2 axis = lifted - start;
+    const double length = glm::length(axis);
+    check(length > 5.0, "the normal has a screen direction to drag along");
+    axis /= length;
+
+    std::vector<double> offsets;
+    for (int px = 1; px <= 120; ++px) {
+        tool.hover(queryAtScreen(camera, document, start + axis * static_cast<double>(px)));
+        offsets.push_back(tool.offset());
+    }
+
+    check(offsets.front() > 1e-6,
+          "the first pixel already moves the pull, at " + std::to_string(offsets.front()));
+
+    int dead = 0;
+    int backwards = 0;
+    double largest = 0.0;
+    std::vector<double> steps;
+    for (std::size_t i = 1; i < offsets.size(); ++i) {
+        const double step = offsets[i] - offsets[i - 1];
+        if (std::abs(step) < 1e-9) ++dead;
+        if (step < -1e-9) ++backwards;
+        largest = std::max(largest, std::abs(step));
+        steps.push_back(std::abs(step));
+    }
+    std::sort(steps.begin(), steps.end());
+    const double median = steps[steps.size() / 2];
+
+    check(dead == 0, std::to_string(dead) + " of 120 frames did not move");
+    check(backwards == 0, "the pull never runs backwards on a straight drag");
+    check(largest <= median * 4.0,
+          "no frame jumps: largest " + std::to_string(largest) + " against a median " +
+              std::to_string(median));
+    check(offsets.back() > 0.5,
+          "the pull travels with the pointer, at " + std::to_string(offsets.back()));
+}
+
 int main()
 {
     moveLiftsAlongTheVerticalAxis();
     liftStopsAtTheGroundAndCtrlGoesBelow();
+    liftSnapsToAnotherCorner();
+    selectionBelowTheGroundIsMeasured();
+    pushPullFollowsThePointer();
     moveFollowsThePointerWithoutStickingToItself();
     moveKeepsFollowingAboveTheHorizon();
     movingAComponentFollowsThePointer();

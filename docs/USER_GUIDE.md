@@ -216,6 +216,12 @@ that is itself part of an opening's boundary is still refused.
   dragging back down the same column and the selection comes down again. The blue axis is drawn
   while the lift is active, and the status bar reads how far up or down it has gone. A sideways or
   diagonal drag still slides the selection across the ground at the height it started at.
+- Once it is off the floor a lift snaps like any other move: another object's corner, midpoint,
+  edge or point within reach under the cursor becomes the landing point, at that point's own
+  height, so an object can be set down exactly on another one without typing a distance. Away from
+  geometry the lift stays on the blue axis through the grab point.
+- While a selection is below the ground the status bar says how far below it is, so an object
+  under the floor is never mistaken for one standing on it.
 - A plain lift stops when the lowest part of the selection reaches the ground. Hold **Ctrl** for
   that: it is the free move, and the only way below the ground. Over empty ground the cursor's
   height sets the elevation; a snap on real geometry still wins, so a Ctrl move lands exactly on a

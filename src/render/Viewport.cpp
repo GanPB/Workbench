@@ -1438,6 +1438,15 @@ void Viewport::emitToolStatus()
         status += tr("  ·  %1 axis locked, press the arrow again to release")
                       .arg(QString::fromLatin1(names[axisLock_]));
     }
+
+    // Nothing on screen tells a selection under the floor from one standing on
+    // it: both look like an object. Say how far below the ground it is, so a
+    // Ctrl move under it is deliberate rather than a surprise.
+    double lowest = 0.0;
+    if (document_.selectionLowestZ(&lowest) && lowest < -1e-9) {
+        status += tr("  ·  selection is %1 below the ground")
+                      .arg(QString::fromStdString(wb::formatLength(-lowest, unit_)));
+    }
     emit toolStatusChanged(status);
 }
 
