@@ -2,21 +2,127 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
-Last updated: 2026-11-29 (session 86: the session 82 defects, and the three recorded follow-ups)
+Last updated: 2026-11-29 (session 87: audit of the other tools, five defects found)
 Current milestone: **M1–M6 — done**, edge fillets and multi-loop holes implemented
 Next milestone: reusable component instances and independent component definitions
 
 ## Next up (not started)
 
-1. **A recess under a drawn shape.** A push into a face drawn inside another is still refused:
+1. **A hidden edge beats the visible face.** Inference lets a hidden edge, midpoint or vertex
+   outrank the face under the cursor, so a click on the middle of a face can land on geometry
+   behind it. This is what makes a circle drawn at the centre of a box top start on the far corner.
+   Session 87, defect 1.
+2. **A shape over a face edge leaves the solid open.** A circle or rectangle drawn across the edge
+   of a box top gives free half-edges, and deleting the overhanging part does not close the box.
+   Session 87, defect 2.
+3. **Offset refuses a filled opening.** A plate whose hole was drawn as a rectangle (ring plus fill
+   face) refuses to offset; the same ring with an open hole offsets fine. Session 87, defect 3.
+4. **A second fillet at a filleted corner is refused.** Two edges meeting at a corner cannot both
+   be rounded, although each works on its own and every non-adjacent pair works. Session 87,
+   defect 4.
+5. **A guide in front of a face cannot be erased.** The eraser picks the face before the guide
+   list. Session 87, defect 5.
+6. **A recess under a drawn shape.** A push into a face drawn inside another is still refused:
    only the forward step is built, so the shape can be raised but not sunk. A recess needs walls
    that drop into the solid and a floor that follows.
-2. **A face as a lift target.** A lift now takes vertices, midpoints, edges, points and guides; a
+7. **A face as a lift target.** A lift now takes vertices, midpoints, edges, points and guides; a
    face under the cursor still means the base's vertical axis, so landing a lifted object *onto* a
    face needs a typed distance.
-3. **The below-ground note with no tool.** The sentence is part of the tool prompt, so it appears
+8. **The below-ground note with no tool.** The sentence is part of the tool prompt, so it appears
    while a tool is active and not in navigation mode. Moving it out of the prompt would report it
    for the selection at any time.
+
+## Session 87 — audit of the other tools (check only, nothing changed)
+
+Asked to look for defects in the tools the last sessions did not touch. The real tool classes were
+driven from a temporary harness under `build/probe/` (not committed): Line, Rectangle, Circle,
+Polygon, Arc, Select, Eraser, Offset, Fillet, Rotate, Scale, Tape Measure, Text and Copy, on a
+2 x 2 x 2 box and on plates, through ordinary modelling sessions. After every step: `Mesh::validate`,
+free half-edges, face and vertex counts, area/volume, undo/redo, and one save/load round trip.
+The camera is the app's default 3/4 view (`setDistance(20)`, 0.02 m per pixel).
+
+Five defects. None is fixed here.
+
+### 1. A hidden edge or vertex beats the visible face under the cursor
+
+On the middle of a 2 x 2 box top, `infer()` returns `On Edge` at (0, 2, 1.352): a point on the far
+vertical edge, hidden behind the box, whose projection is about 4 px from the top face's centre.
+X-ray makes no difference. Cause is the hidden-candidate rule at the end of `infer.cpp`: a hidden
+candidate wins whenever the best visible one is only a face (`bestRank > kRankOnEdge`), and a face
+ranks below an edge.
+
+Consequence, measured: a circle whose first click was the projected centre of the box top was
+centred on the far corner at (0, 2, 2), so its second click half a metre to the right read a radius
+of 1.8028 m and the circle ran off the face. The Move tool's base snapped to the same hidden edge
+(`base z 1.352`) in session 85's own test, where it was read as ordinary snapping. Anything that
+starts from a click is affected: shapes, move base, rotate pivot, scale pivot.
+
+### 2. A shape drawn over a face edge leaves the solid open
+
+A 2 x 2 x 2 box, a circle centred at (1, 0.5, 2) with a typed 0.8 m radius, so it crosses the
+near top edge: 8 faces and 11 free half-edges; a rectangle from (0.5, 0.5, 2) to (1.5, 2.5, 2) over
+the +Y edge gives 6. The overhang itself is an open flap, which is defensible, but erasing it
+leaves **4** free half-edges: the box never closes again. Both splits do cut the wall (its loop
+goes from 4 to 6 vertices), so the tear is in the top face's boundary rather than in the wall.
+
+### 3. Offset refuses a face whose opening has a fill face
+
+A 10 x 10 plate with a 2 x 2 rectangle drawn inside it (ring + fill, 2 faces): the offset tool
+selects the ring, and `applyDistance(0.5)` is refused (`Mesh::offsetFace` returns -1). The same
+10 x 10 ring with an *open* hole offsets outward to 120 m² (11 x 11 minus the shrunk 1 x 1 opening)
+and inward back to 100. Every plate-with-a-hole made the normal way is the first case.
+
+### 4. A second fillet at a filleted corner is refused
+
+From a fresh box each of the 12 edges fillets at radius 0.1. Two opposite edges, two parallel
+edges on one face, and edges on opposite faces all fillet in sequence. Two edges **meeting at a
+corner** do not: the first rounds (volume 8 → 7.9953 m³), the second `applyRadius(0.1)` returns
+false and the tool says nothing. The end cap of the second fillet would have to follow the first
+one's rounded corner.
+
+### 5. A guide in front of a face cannot be erased
+
+`EraserTool::findTarget` picks mesh edges, text, then the face, and only then walks the loose
+edges and guides. A guide lying over a plate is therefore unreachable: hovering it reports the
+plate's edge instead. The same guide extended over empty space erases normally (hover (2, 5, 1)
+with no face behind gives guide 1). Guides are usually laid over faces, so this is the common case.
+
+### What behaves
+
+- A rectangle across two coplanar halves of a box top: closed, volume 8, valid (the session 86
+  stitch pass).
+- A 24-gon disc drawn inside a box top and pushed 0.5 m: 11 faces, closed, volume 8.2485 (box plus
+  a 0.497 m² disc prism), valid.
+- A three-point arc: 13 loose segments, area unchanged, one undo removes the whole arc.
+- Four lines closing a square: one face, area 4.
+- Erasing a box's top face and drawing it back from the opening's rim: closed again.
+- Offset of an open ring: 120 m² outward, 100 m² back inward, valid both times.
+- Rotate 45° about the vertical axis and scale by 2: volume preserved and eightfold, valid, one
+  undo each.
+- Copy of a box top: 7 faces, the copy adds its own area, one undo.
+- Tape and text: one guide, the measured length, a label that moves and erases.
+- Box selection replacing and adding, and a typed resize on a face that keeps the box closed.
+- Save and reload of a filleted box: same faces, vertices and volume.
+
+### Verification
+
+```
+cmake --build build        -> succeeds (no work to do; nothing changed)
+ctest --output-on-failure  -> 6/6 passed (render_smoke included)
+```
+
+The probe is temporary and not part of the repository; the recipes above are enough to reproduce
+each defect from `kernel_test` or `tools_test`.
+
+### Limits
+
+- Nothing was changed, so nothing is fixed; all five defects are still present.
+- No display server here: every symptom was measured through the tools, the kernel and the camera,
+  not seen on screen.
+- The audit is a sample, not a proof: the scenarios above are the ordinary sessions I could think
+  of, and a defect outside them would not have been found.
+- Two early findings were probe mistakes and are not defects: a push whose volume I had computed
+  against the wrong area, and a click outside the viewport at close zoom.
 
 ## Session 86 — the two modelling defects, and three follow-ups
 
