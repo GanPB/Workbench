@@ -2,9 +2,27 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
-Last updated: 2026-11-27 (session 81: deleting a line endpoint heals the faces)
+Last updated: 2026-11-27 (session 82: reconcile local and upstream history)
 Current milestone: **M1–M6 — done**, edge fillets and multi-loop holes implemented
 Next milestone: reusable component instances and independent component definitions
+
+## Session 82 — reconcile local and upstream history
+
+Merged the three commits from `origin/main` with the local documentation commit. Git resolved the
+documentation overlap automatically; no conflict markers or unmerged paths remain. The merged
+changes add standalone-point snapping, line-endpoint healing, and whole-component selection for
+Move, Rotate and Scale.
+
+### Verification
+
+```
+cmake --build build        -> succeeds, no compiler warnings
+ctest --output-on-failure -> 6/6 passed (render_smoke included)
+```
+
+`render_smoke`, `camera_test`, `kernel_test`, `tools_test`, `io_test` and `units_test` all pass. An
+earlier pass on the same tree could not get a GL context and reported 5/6; re-run on this machine
+the render check builds its offscreen FBO as usual.
 
 ## Session 81 — deleting a line endpoint dissolves the line
 
