@@ -480,9 +480,14 @@ SnapHit infer(const InferQuery& query)
         hiddenResult.pixelDistance = distance;
     };
 
-    // A candidate picks its tier from whether a face covers it.
+    // A candidate picks its tier from whether a face covers it. The depth test
+    // is the expensive part of inference (it casts a ray over every face), and
+    // most candidates are nowhere near the cursor, so a candidate outside the
+    // snap budget is dropped first: it could not have won either tier, and both
+    // `consider` lambdas check the same budget.
     const auto considerSnap = [&](const SnapHit& hit, int rank, double distance,
                                   double allowedTolerance) {
+        if (!(distance <= allowedTolerance)) return;
         if (hiddenUnder(hit)) considerHidden(hit, rank, distance, allowedTolerance);
         else consider(hit, rank, distance, allowedTolerance);
     };
@@ -836,8 +841,13 @@ SnapHit infer(const InferQuery& query)
     }
 
     // Hidden geometry answers only when the cursor is over nothing visible at
-    // all; every visible snap above it has already won.
-    if (bestRank > kRankOnEdge && hiddenRank <= kRankOnEdge) {
+    // all; every visible snap above it has already won. A face counts as
+    // visible: what it hides cannot be picked, so a click in the middle of a
+    // face must not land on an edge or corner behind the solid, whose
+    // projection can be only a few pixels away. At this point `bestRank` is
+    // only `kRankOnFace` when the face really is under the cursor; a face hit
+    // outside the snap budget never lowered the rank.
+    if (bestRank > kRankOnEdge && bestRank != kRankOnFace && hiddenRank <= kRankOnEdge) {
         bestRank = hiddenRank;
         bestDistance = hiddenDistance;
         result = hiddenResult;

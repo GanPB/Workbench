@@ -1307,6 +1307,34 @@ void offsetKeepsThePlaneTiled()
               "undo restores the single face");
     }
 
+    // A plate with a rectangle drawn inside it is a ring plus the fill face.
+    // That opening is covered, so it is not an outline of the surface: the
+    // offset grows the plate and leaves the drawn face where it is.
+    {
+        wb::Document document;
+        Camera camera = testCamera();
+        document.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(10.0, 0.0, 0.0),
+                          wb::Vec3(10.0, 10.0, 0.0), wb::Vec3(0.0, 10.0, 0.0)});
+        check(document.addFace({wb::Vec3(4.0, 4.0, 0.0), wb::Vec3(6.0, 4.0, 0.0),
+                                wb::Vec3(6.0, 6.0, 0.0), wb::Vec3(4.0, 6.0, 0.0)}),
+              "a rectangle is drawn inside the plate");
+        check(document.mesh().faceCount() == 2 && document.mesh().faceHasHoles(0),
+              "the plate is a ring with the drawn fill");
+
+        wb::OffsetTool offset(document);
+        offset.activate();
+        offset.hover(queryAt(camera, document, wb::Vec3(1.0, 1.0, 0.0)));
+        check(offset.hoveredFace() == 0, "the ring is the face under the cursor");
+        offset.click(queryAt(camera, document, wb::Vec3(1.0, 1.0, 0.0)));
+        check(offset.applyDistance(0.5), "a plate with a filled opening offsets outward");
+        check(document.mesh().faceCount() == 6, "four ring quads are added, got " +
+                                                    std::to_string(document.mesh().faceCount()));
+        check(near(area(document), 121.0, 1e-9),
+              "the plate covers 11x11 with the drawn square in place, got " +
+                  std::to_string(area(document)));
+        checkValid(document, "after offsetting a plate with a filled opening");
+    }
+
     {
         wb::Document document;
         Camera camera = testCamera();
@@ -1718,6 +1746,74 @@ void hiddenGeometryIsNotPicked()
           "x-ray picks the corner the face hides");
 }
 
+/// A cursor in the middle of a visible face used to snap to an edge or corner
+/// behind it: the hidden tier outranked the face, so a circle started on the
+/// far corner of the box instead of where the click was.
+void theFaceUnderTheCursorBeatsHiddenGeometry()
+{
+    wb::Document document;
+    const Camera camera = testCamera();
+    document.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(2.0, 0.0, 0.0), wb::Vec3(2.0, 2.0, 0.0),
+                      wb::Vec3(0.0, 2.0, 0.0)});
+    document.extrudeFace(0, 2.0);
+
+    const wb::Vec3 topCentre(1.0, 1.0, 2.0);
+    const wb::InferQuery query = queryAt(camera, document, topCentre);
+    const wb::SnapHit hit = wb::infer(query);
+    check(hit.valid && hit.kind == wb::SnapKind::OnFace,
+          "the face under the cursor wins over the edges behind it");
+    check(glm::distance(hit.point, topCentre) < 1e-6, "the snap is the point under the cursor");
+
+    // The far vertical edge projects within the snap budget of the top centre
+    // and the box body hides it, which is why it used to take the click.
+    const wb::Vec3 farEdge(0.0, 2.0, 1.0);
+    check(wb::hiddenBehindFaces(document.mesh(), camera, farEdge),
+          "the far vertical edge is hidden behind the box");
+
+    wb::CircleTool circle(document, 24, "Circle");
+    circle.activate();
+    circle.click(query);  // the first click places the centre and returns false
+    check(circle.hasCentre(), "the first click places the centre");
+    check(glm::distance(circle.centre(), topCentre) < 1e-6,
+          "the circle is centred under the cursor, not on the hidden corner");
+    check(circle.applyRadius(0.4), "a typed radius commits the circle");
+    check(document.mesh().faceCount() == 7, "the circle cuts the top face in two");
+    checkValid(document, "after a circle drawn at the middle of a face");
+}
+
+/// A shape drawn across the edge of a solid is cut at the edge: hanging the
+/// overhang off the wall would need a third face on that edge, which the
+/// half-edge mesh cannot hold, so the box used to be left open by the draw.
+void shapeOverASolidEdgeKeepsTheSolidClosed()
+{
+    wb::Document document;
+    const Camera camera = testCamera();
+    document.addFace({{0, 0, 0}, {2, 0, 0}, {2, 2, 0}, {0, 2, 0}});
+    document.extrudeFace(0, 2.0);
+    const auto freeHalfEdges = [&]() {
+        int count = 0;
+        for (const wb::HalfEdge& edge : document.mesh().halfEdges())
+            if (edge.twin < 0) ++count;
+        return count;
+    };
+    check(freeHalfEdges() == 0, "the box starts closed");
+
+    wb::RectangleTool rectangle(document);
+    rectangle.activate();
+    rectangle.click(queryAt(camera, document, {0.5, 0.5, 2}));
+    check(rectangle.click(queryAt(camera, document, {1.5, 2.5, 2})),
+          "a rectangle drawn over the edge commits");
+    check(document.mesh().faceCount() == 7, "the top is cut in two, got " +
+                                               std::to_string(document.mesh().faceCount()));
+    check(freeHalfEdges() == 0, "the box is still closed, " +
+                                    std::to_string(freeHalfEdges()) + " free half-edges");
+    checkValid(document, "after a rectangle drawn over the box's edge");
+
+    check(document.undo(), "the draw is one step");
+    check(document.mesh().faceCount() == 6 && freeHalfEdges() == 0,
+          "one undo puts the box back");
+}
+
 void pushPullOnHalfADividedTop()
 {
     wb::Document document;
@@ -1990,7 +2086,7 @@ void pushPullSnapsToAParallelPlane()
     check(tool.targetFace() < 0, "no face is highlighted away from the plane");
 }
 
-void lineAlongAnEdgeChangesNothing()
+void lineAlongAnEdgeDoesNotDuplicateIt()
 {
     wb::Document document;
     document.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(2.0, 0.0, 0.0),
@@ -2001,15 +2097,77 @@ void lineAlongAnEdgeChangesNothing()
     // second line on top of the boundary.
     check(!document.addEdge(wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(2.0, 0.0, 0.0)),
           "a line along an existing edge is refused");
-    check(!document.addEdge(wb::Vec3(0.5, 0.0, 0.0), wb::Vec3(1.5, 0.0, 0.0)),
-          "a piece of a boundary edge is refused");
-    check(document.revision() == revision, "neither click changes the document");
-    check(document.looseEdges().empty(), "no duplicate loose edge is stored");
+    check(document.revision() == revision, "tracing a whole edge changes nothing");
     check(document.mesh().vertexCount() == 4, "no duplicate vertices are inserted");
+
+    // A piece of a boundary edge stores no line either, but its two ends are
+    // points the user aimed at, so the edge is split under them: they become
+    // vertices that can be selected, moved and deleted.
+    check(document.addEdge(wb::Vec3(0.5, 0.0, 0.0), wb::Vec3(1.5, 0.0, 0.0)),
+          "a piece of a boundary edge still leaves its two points");
+    check(document.looseEdges().empty(), "no duplicate loose edge is stored");
+    check(document.mesh().vertexCount() == 6, "the boundary edge is split at both ends");
+    check(document.mesh().faceCount() == 1, "splitting does not cut the face");
+    checkValid(document, "the split plate is valid");
+    check(document.undo(), "the split can be undone");
+    check(document.mesh().vertexCount() == 4, "undo removes the split points");
 
     check(document.addEdge(wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(2.0, 2.0, 0.0)),
           "a real line still cuts the face");
     check(document.mesh().faceCount() == 2, "the face is split in two");
+}
+
+/// A point a line leaves on an edge is a vertex of the mesh, so it survives the
+/// tool and can be picked and deleted on its own.
+void pointOnAnEdgeSurvivesAndDeletes()
+{
+    wb::Document document;
+    Camera camera = testCamera();
+    document.addFace({{0.0, 0.0, 0.0}, {2.0, 0.0, 0.0}, {2.0, 2.0, 0.0}, {0.0, 2.0, 0.0}});
+    document.extrudeFace(0, 2.0);
+    check(document.mesh().vertexCount() == 8, "the box starts with 8 vertices");
+
+    wb::LineTool line(document);
+    line.activate();
+    line.click(queryAt(camera, document, wb::Vec3(0.0, 0.0, 2.0)));
+    check(line.click(queryAt(camera, document, wb::Vec3(2.0, 1.0, 2.0))),
+          "a line from a corner to a point on an edge is drawn");
+    line.cancel();
+    check(document.mesh().vertexCount() == 9, "the point on the edge is a vertex");
+    check(document.mesh().faceCount() == 7, "the line cuts the face it lies in");
+    checkValid(document, "the cut box is valid");
+
+    wb::SelectTool select(document);
+    select.activate();
+    select.click(queryAt(camera, document, wb::Vec3(2.0, 1.0, 2.0)), false);
+    check(select.vertexSelection().size() == 1, "the point on the edge can be selected");
+
+    check(document.deleteSelection(), "the point can be deleted");
+    check(document.mesh().vertexCount() == 8, "deleting the point removes the split vertex");
+    check(document.mesh().faceCount() == 6, "the faces heal back together");
+    checkValid(document, "the healed box is valid");
+
+    // A point on an edge with no line through it: the split is the only thing
+    // there, and deleting it must leave every face alone.
+    wb::Document edgeOnly;
+    edgeOnly.addFace({{0.0, 0.0, 0.0}, {2.0, 0.0, 0.0}, {2.0, 2.0, 0.0}, {0.0, 2.0, 0.0}});
+    edgeOnly.extrudeFace(0, 2.0);
+    wb::LineTool line2(edgeOnly);
+    line2.activate();
+    line2.click(queryAt(camera, edgeOnly, wb::Vec3(0.0, 0.0, 2.0)));
+    line2.click(queryAt(camera, edgeOnly, wb::Vec3(1.0, 0.0, 2.0)));
+    line2.cancel();
+    check(edgeOnly.mesh().vertexCount() == 9, "the collinear click still leaves the point");
+    check(edgeOnly.mesh().faceCount() == 6, "it draws no second line along the edge");
+
+    wb::SelectTool select2(edgeOnly);
+    select2.activate();
+    select2.click(queryAt(camera, edgeOnly, wb::Vec3(1.0, 0.0, 2.0)), false);
+    check(select2.vertexSelection().size() == 1, "the split point can be selected");
+    check(edgeOnly.deleteSelection(), "the split point can be deleted");
+    check(edgeOnly.mesh().vertexCount() == 8, "the edge joins back up");
+    check(edgeOnly.mesh().faceCount() == 6, "no face is lost with the point");
+    checkValid(edgeOnly, "the rejoined box is valid");
 }
 
 void eraserErasesMeshEdges()
@@ -3103,6 +3261,17 @@ void filletToolRoundsAnEdge()
     check(document.redo(), "fillet can be redone");
     check(document.mesh().faceCount() == 10, "redo restores 10-face filleted box");
     checkValid(document, "redone mesh validates");
+
+    // A refused commit explains itself, so the tool does not look broken.
+    tool.activate();
+    tool.hover(query);
+    tool.click(query);
+    check(tool.hasEdge(), "an edge is selected again");
+    check(!tool.applyRadius(5.0), "an over-large radius is refused");
+    const std::string refused = tool.prompt(wb::Unit::Millimeter);
+    check(refused.find("refused") != std::string::npos,
+          "the status line explains the refusal, got: " + refused);
+    checkValid(document, "a refused fillet leaves the mesh valid");
 }
 
 /// A transform with no effect must not be recorded as an undo step or bump the
@@ -3721,8 +3890,445 @@ void redrawingADeletedEdgeRestoresBothFaces()
 
 }  // namespace
 
+/// A drag follows the pointer from the first pixel and does not stick to the
+/// geometry it is moving. The selection's own corners and edges sit exactly
+/// where the pointer started, so treating them as snap targets held the target
+/// still for the first few pixels and then snapped the object onto itself.
+void moveFollowsThePointerWithoutStickingToItself()
+{
+    wb::Document document;
+    document.addFace({{0, 0, 0}, {2, 0, 0}, {2, 2, 0}, {0, 2, 0}});
+    check(document.extrudeFace(0, 2.0) >= 0, "the box is built");
+    const Camera camera = testCamera();
+
+    std::vector<int> faces;
+    for (int face = 0; face < document.mesh().faceCount(); ++face) faces.push_back(face);
+
+    wb::MoveTool tool(document);
+    tool.activate();
+    tool.setSelection(faces, {}, {});
+
+    glm::dvec2 start{0.0};
+    check(camera.project(wb::Vec3(1.0, 1.0, 2.0), start), "the grab point projects");
+    tool.hover(queryAtScreen(camera, document, start));
+    tool.click(queryAtScreen(camera, document, start));
+    check(tool.hasBase(), "the click picks the box up");
+
+    // One pixel of drag already moves it.
+    tool.hover(queryAtScreen(camera, document, {start.x + 1.0, start.y}));
+    check(glm::length(tool.snap().point - tool.base()) > 1e-6,
+          "one pixel of drag moves the selection, got " +
+              std::to_string(glm::length(tool.snap().point - tool.base())));
+
+    // Every pixel moves it, and no single pixel jumps a long way: landing on one
+    // of the box's own corners moved the target by the better part of a metre.
+    std::vector<double> steps;
+    wb::Vec3 previous = tool.snap().point;
+    bool frozen = false;
+    bool level = true;
+    for (int step = 2; step <= 60; ++step) {
+        tool.hover(queryAtScreen(camera, document, {start.x + step, start.y}));
+        const double moved = glm::length(tool.snap().point - previous);
+        steps.push_back(moved);
+        if (moved <= 1e-9) frozen = true;
+        if (std::abs(tool.snap().point.z - tool.base().z) > 1e-9) level = false;
+        previous = tool.snap().point;
+    }
+    check(level, "the drag keeps the height it started at");
+    check(!frozen, "the selection follows the pointer on every pixel of the drag");
+
+    std::sort(steps.begin(), steps.end());
+    const double median = steps[steps.size() / 2];
+    const double largest = steps.back();
+    check(largest <= 8.0 * median,
+          "the drag does not jump onto its own geometry: largest step " +
+              std::to_string(largest) + " m against a median of " +
+              std::to_string(median) + " m");
+}
+
+/// Above the horizon the cursor ray meets neither the ground nor a face. The
+/// drag has to keep following the pointer instead of freezing where it was.
+void moveKeepsFollowingAboveTheHorizon()
+{
+    wb::Document document;
+    document.addFace({{0, 0, 0}, {2, 0, 0}, {2, 2, 0}, {0, 2, 0}});
+    check(document.extrudeFace(0, 2.0) >= 0, "the box is built");
+    const Camera camera = testCamera();
+
+    std::vector<int> faces;
+    for (int face = 0; face < document.mesh().faceCount(); ++face) faces.push_back(face);
+
+    wb::MoveTool tool(document);
+    tool.activate();
+    tool.setSelection(faces, {}, {});
+
+    glm::dvec2 start{0.0};
+    check(camera.project(wb::Vec3(1.0, 1.0, 2.0), start), "the grab point projects");
+    tool.hover(queryAtScreen(camera, document, start));
+    tool.click(queryAtScreen(camera, document, start));
+    check(tool.hasBase(), "the click picks the box up");
+
+    wb::Vec3 previous = tool.snap().point;
+    int samples = 0;
+    int changed = 0;
+    bool finite = true;
+    for (int step = 2; step <= 200; step += 2) {
+        tool.hover(queryAtScreen(camera, document, {start.x, start.y - step}));
+        const wb::Vec3 point = tool.snap().point;
+        if (!std::isfinite(point.x) || !std::isfinite(point.y) || !std::isfinite(point.z))
+            finite = false;
+        if (glm::length(point - previous) > 1e-9) ++changed;
+        previous = point;
+        ++samples;
+    }
+    check(finite, "the target stays a real point above the horizon");
+    check(changed >= samples - 2,
+          "the selection keeps following the pointer above the horizon: moved on " +
+              std::to_string(changed) + " of " + std::to_string(samples) + " samples");
+}
+
+/// Moving a component drags the whole object, one pixel of drag moves it at
+/// once, and the move is one undo step.
+void movingAComponentFollowsThePointer()
+{
+    wb::Document document;
+    document.addFace({{0, 0, 0}, {2, 0, 0}, {2, 2, 0}, {0, 2, 0}});
+    document.addFace({{4, 0, 0}, {6, 0, 0}, {6, 2, 0}, {4, 2, 0}});
+    const int component = document.createComponent({0, 1}, "Pair");
+    check(component >= 0, "the two plates are a component");
+    check(document.componentFaces(component).size() == 2, "the component holds both plates");
+    const Camera camera = testCamera();
+
+    wb::MoveTool tool(document);
+    tool.activate();
+    tool.setSelection(document.componentFaces(component), {}, {});
+
+    glm::dvec2 start{0.0};
+    check(camera.project(wb::Vec3(1.0, 1.0, 0.0), start), "the grab point projects");
+    tool.hover(queryAtScreen(camera, document, start));
+    tool.click(queryAtScreen(camera, document, start));
+    check(tool.hasBase(), "the component is picked up");
+
+    tool.hover(queryAtScreen(camera, document, {start.x + 1.0, start.y}));
+    check(glm::length(tool.snap().point - tool.base()) > 1e-6,
+          "one pixel of drag moves the component");
+
+    // Drop it three metres to the right, on empty ground.
+    const wb::Vec3 aim(4.0, 1.0, 0.0);
+    glm::dvec2 aimScreen{0.0};
+    check(camera.project(aim, aimScreen), "the target projects");
+    tool.hover(queryAtScreen(camera, document, aimScreen));
+    check(near(tool.snap().point.x, 4.0, 1e-6) && near(tool.snap().point.y, 1.0, 1e-6),
+          "the target point is where the drag aimed");
+    check(tool.click(queryAtScreen(camera, document, aimScreen)), "the drag commits");
+
+    std::vector<double> centres;
+    for (int face : document.componentFaces(component))
+        centres.push_back(document.mesh().faceCenter(face).x);
+    std::sort(centres.begin(), centres.end());
+    check(centres.size() == 2 && near(centres[0], 4.0, 1e-6) && near(centres[1], 8.0, 1e-6),
+          "both plates moved three metres together");
+
+    check(document.undo(), "the move is one undo step");
+    centres.clear();
+    for (int face : document.componentFaces(component))
+        centres.push_back(document.mesh().faceCenter(face).x);
+    std::sort(centres.begin(), centres.end());
+    check(centres.size() == 2 && near(centres[0], 1.0, 1e-6) && near(centres[1], 5.0, 1e-6),
+          "undo puts both plates back");
+}
+
+/// The vertical axis through the base is the way up: dragging up that column
+/// lifts the selection with no modifier, while a sideways drag still slides it
+/// across the ground at the height it started at.
+void moveLiftsAlongTheVerticalAxis()
+{
+    wb::Document document;
+    document.addFace({{0, 0, 0}, {2, 0, 0}, {2, 2, 0}, {0, 2, 0}});
+    check(document.extrudeFace(0, 2.0) >= 0, "the box is built");
+    const Camera camera = testCamera();
+
+    std::vector<int> faces;
+    for (int face = 0; face < document.mesh().faceCount(); ++face) faces.push_back(face);
+
+    wb::MoveTool tool(document);
+    tool.activate();
+    tool.setSelection(faces, {}, {});
+
+    glm::dvec2 start{0.0};
+    check(camera.project(wb::Vec3(1.0, 1.0, 2.0), start), "the grab point projects");
+    tool.hover(queryAtScreen(camera, document, start));
+    tool.click(queryAtScreen(camera, document, start));
+    check(tool.hasBase(), "the box is picked up");
+    check(!tool.lifting(), "a move starts on the ground plane");
+
+    // Sideways stays a ground move: the height is held, as before.
+    tool.hover(queryAtScreen(camera, document, {start.x + 14.0, start.y}));
+    check(!tool.lifting(), "a sideways drag does not lift");
+    check(near(tool.snap().point.z, tool.base().z, 1e-9),
+          "a sideways drag keeps the height it started at");
+
+    // Straight up the grab point's column: the drag lifts, along +Z.
+    tool.hover(queryAtScreen(camera, document, {start.x, start.y - 90.0}));
+    check(tool.lifting(), "dragging up the column lifts the selection");
+    check(near(tool.snap().point.x, tool.base().x, 1e-9) &&
+              near(tool.snap().point.y, tool.base().y, 1e-9),
+          "the lift stays on the vertical axis through the base");
+    check(tool.snap().point.z > tool.base().z + 0.05,
+          "the lift goes up, z " + std::to_string(tool.snap().point.z));
+
+    // Halfway back down the column is still a lift, and lower than before.
+    const double raised = tool.snap().point.z;
+    tool.hover(queryAtScreen(camera, document, {start.x, start.y - 40.0}));
+    check(tool.lifting(), "the lift stays on the axis for the rest of the drag");
+    check(tool.snap().point.z < raised, "coming back down lowers the selection");
+
+    tool.hover(queryAtScreen(camera, document, {start.x, start.y - 90.0}));
+    const wb::Vec3 target = tool.snap().point;
+    // The click may snap the base to geometry a few pixels away, so the lift is
+    // measured from where the base actually landed.
+    const wb::Vec3 base = tool.base();
+    check(tool.click(queryAtScreen(camera, document, {start.x, start.y - 90.0})),
+          "the lift commits");
+    // Face 0 is the bottom cap, which starts on the ground.
+    check(near(document.mesh().faceCenter(0).z, target.z - base.z, 1e-6),
+          "the box moved up by the lift distance, bottom at z " +
+              std::to_string(document.mesh().faceCenter(0).z));
+    check(document.mesh().validate(nullptr), "the mesh is valid after a lift");
+    check(document.undo(), "the lift is one undo step");
+    check(near(document.mesh().faceCenter(0).z, 0.0, 1e-6), "undo puts the box back down");
+
+    // A typed distance follows the lift, so it can be made exact.
+    wb::MoveTool typed(document);
+    typed.activate();
+    typed.setSelection(faces, {}, {});
+    typed.hover(queryAtScreen(camera, document, start));
+    typed.click(queryAtScreen(camera, document, start));
+    typed.hover(queryAtScreen(camera, document, {start.x, start.y - 90.0}));
+    check(typed.lifting(), "the typed lift is on the vertical axis");
+    check(typed.applyDistance(1.0), "a typed distance commits the lift");
+    check(near(document.mesh().faceCenter(0).z, 1.0, 1e-6),
+          "one metre up, bottom at z 1, got " +
+              std::to_string(document.mesh().faceCenter(0).z));
+}
+
+/// A plain lift stops at the ground; Ctrl is the way below it.
+void liftStopsAtTheGroundAndCtrlGoesBelow()
+{
+    wb::Document document;
+    document.addFace({{0, 0, 0}, {2, 0, 0}, {2, 2, 0}, {0, 2, 0}});
+    check(document.extrudeFace(0, 2.0) >= 0, "the box is built");
+    const Camera camera = testCamera();
+
+    std::vector<int> faces;
+    for (int face = 0; face < document.mesh().faceCount(); ++face) faces.push_back(face);
+
+    wb::MoveTool tool(document);
+    tool.activate();
+    tool.setSelection(faces, {}, {});
+
+    glm::dvec2 start{0.0};
+    check(camera.project(wb::Vec3(1.0, 1.0, 2.0), start), "the grab point projects");
+    tool.hover(queryAtScreen(camera, document, start));
+    tool.click(queryAtScreen(camera, document, start));
+
+    // Lift first, so the drag is on the axis, then pull it far below the floor.
+    tool.hover(queryAtScreen(camera, document, {start.x, start.y - 60.0}));
+    check(tool.lifting(), "the drag is lifting");
+    tool.hover(queryAtScreen(camera, document, {start.x, start.y + 500.0}));
+    check(tool.lifting(), "the drag is still lifting on the way down");
+    check(near(tool.snap().point.z, tool.base().z, 1e-9),
+          "the ground stops the box sinking, z " + std::to_string(tool.snap().point.z));
+
+    // Ctrl takes the same drag below the ground.
+    wb::MoveTool free(document);
+    free.activate();
+    free.setSelection(faces, {}, {});
+    free.hover(queryAtScreen(camera, document, start));
+    free.click(queryAtScreen(camera, document, start));
+    free.setFreeHeight(true);
+    free.hover(queryAtScreen(camera, document, {start.x, start.y + 200.0}));
+    check(free.snap().point.z < free.base().z - 0.05,
+          "Ctrl still goes below the ground, z " + std::to_string(free.snap().point.z));
+}
+
+/// Once a lift is off the floor it is a move like any other: another object's
+/// corner is a target, and the selection lands exactly on it at that corner's
+/// own height rather than being pulled back to the ground plane.
+void liftSnapsToAnotherCorner()
+{
+    wb::Document document;
+    document.addFace({{0, 0, 0}, {2, 0, 0}, {2, 2, 0}, {0, 2, 0}});
+    check(document.extrudeFace(0, 2.0) >= 0, "the box to lift is built");
+    const int second = document.mesh().faceCount();
+    document.addFace({{6, 0, 0}, {8, 0, 0}, {8, 2, 0}, {6, 2, 0}});
+    check(document.extrudeFace(second, 2.0) >= 0, "the target box is built");
+    check(document.mesh().faceCount() == 12, "two boxes, twelve faces, got " +
+                                                 std::to_string(document.mesh().faceCount()));
+
+    const Camera camera = testCamera();
+    std::vector<int> faces;
+    for (int face = 0; face < 6; ++face) faces.push_back(face);
+
+    wb::MoveTool tool(document);
+    tool.activate();
+    tool.setSelection(faces, {}, {});
+
+    glm::dvec2 start{0.0};
+    glm::dvec2 corner{0.0};
+    check(camera.project(wb::Vec3(1.0, 1.0, 2.0), start), "the grab point projects");
+    check(camera.project(wb::Vec3(6.0, 2.0, 2.0), corner), "the far corner projects");
+
+    tool.hover(queryAtScreen(camera, document, start));
+    tool.click(queryAtScreen(camera, document, start));
+    check(tool.hasBase(), "the box is picked up");
+
+    tool.hover(queryAtScreen(camera, document, {start.x, start.y - 60.0}));
+    check(tool.lifting(), "the drag lifts first");
+
+    tool.hover(queryAtScreen(camera, document, corner));
+    check(tool.lifting(), "a lift that snaps to geometry is still a lift");
+    check(tool.snap().kind == wb::SnapKind::Endpoint,
+          "the lift takes the corner as its target, got " +
+              std::string(wb::snapLabel(tool.snap().kind)));
+    check(near(tool.snap().point.x, 6.0, 1e-6) && near(tool.snap().point.y, 2.0, 1e-6),
+          "the target is the corner, not the base's column");
+    check(near(tool.snap().point.z, 2.0, 1e-6),
+          "the corner carries its own height, z " + std::to_string(tool.snap().point.z));
+
+    // The base may itself have snapped to geometry a few pixels away when the
+    // box was picked up, so the landing is measured from where it actually is:
+    // the whole selection has to travel by the corner minus the base.
+    const wb::Vec3 base = tool.base();
+    check(tool.click(queryAtScreen(camera, document, corner)), "the snapped lift commits");
+    const wb::Vec3 landing = document.mesh().faceCenter(0);
+    const wb::Vec3 expected = wb::Vec3(1.0, 1.0, 0.0) + (wb::Vec3(6.0, 2.0, 2.0) - base);
+    check(near(landing.x, expected.x, 1e-6) && near(landing.y, expected.y, 1e-6) &&
+              near(landing.z, expected.z, 1e-6),
+          "the grab point lands exactly on the corner, bottom at " +
+              std::to_string(landing.x) + ", " + std::to_string(landing.y) + ", " +
+              std::to_string(landing.z));
+    // The grab point was the middle of the box's top face and the target corner
+    // is at the same height, so the box slides across without rising or sinking.
+    check(near(landing.z, 0.0, 1e-6), "the box stays on the floor, bottom at z " +
+                                           std::to_string(landing.z));
+    check(document.mesh().validate(nullptr), "the mesh is valid after a snapped lift");
+}
+
+/// The selection's lowest point is measured for the status bar, so a move under
+/// the floor can be reported instead of looking like any other object.
+void selectionBelowTheGroundIsMeasured()
+{
+    wb::Document document;
+    double lowest = 0.0;
+    check(!document.selectionLowestZ(&lowest), "an empty selection has no lowest point");
+
+    document.addFace({{0, 0, 0}, {2, 0, 0}, {2, 2, 0}, {0, 2, 0}});
+    check(document.extrudeFace(0, 2.0) >= 0, "the box is built");
+
+    std::vector<int> faces;
+    for (int face = 0; face < document.mesh().faceCount(); ++face) faces.push_back(face);
+    document.selection() = wb::Selection{faces, {}, {}, {}};
+    check(document.selectionLowestZ(&lowest) && near(lowest, 0.0, 1e-9),
+          "a box standing on the ground is at z 0, got " + std::to_string(lowest));
+
+    const Camera camera = testCamera();
+    wb::MoveTool tool(document);
+    tool.activate();
+    tool.setSelection(faces, {}, {});
+
+    glm::dvec2 start{0.0};
+    check(camera.project(wb::Vec3(1.0, 1.0, 2.0), start), "the grab point projects");
+    tool.hover(queryAtScreen(camera, document, start));
+    tool.click(queryAtScreen(camera, document, start));
+    tool.setFreeHeight(true);
+    const glm::dvec2 below{start.x, start.y + 200.0};
+    tool.hover(queryAtScreen(camera, document, below));
+    check(tool.snap().point.z < tool.base().z - 0.5, "Ctrl takes the box under the floor");
+    check(tool.click(queryAtScreen(camera, document, below)), "the move down commits");
+
+    document.selection() = wb::Selection{faces, {}, {}, {}};
+    check(document.selectionLowestZ(&lowest) && lowest < -0.5,
+          "the moved box is below the ground, z " + std::to_string(lowest));
+}
+
+/// Push/pull follows the pointer at a constant rate: every pixel of drag moves
+/// the pull, and no frame jumps by more than a small multiple of the median
+/// step. That is the property session 83 had to restore for the move tool, so
+/// it is pinned for the pull as well.
+void pushPullFollowsThePointer()
+{
+    wb::Document document;
+    document.addFace({{0, 0, 0}, {2, 0, 0}, {2, 2, 0}, {0, 2, 0}});
+    check(document.extrudeFace(0, 2.0) >= 0, "the box is built");
+    const Camera camera = testCamera();
+
+    int top = -1;
+    for (int face = 0; face < document.mesh().faceCount(); ++face)
+        if (document.mesh().faceNormal(face).z > 0.99) top = face;
+    check(top >= 0, "the box has a top face");
+
+    const wb::Vec3 centre = document.mesh().faceCenter(top);
+    const wb::Vec3 normal = document.mesh().faceNormal(top);
+    glm::dvec2 start{0.0};
+    glm::dvec2 lifted{0.0};
+    check(camera.project(centre, start), "the face centre projects");
+    check(camera.project(centre + normal, lifted), "one metre along the normal projects");
+
+    wb::PushPullTool tool(document);
+    tool.activate();
+    tool.hover(queryAtScreen(camera, document, start));
+    check(!tool.click(queryAtScreen(camera, document, start)),
+          "the first click selects the face");
+    check(tool.hasFace(), "a face is active for pulling");
+
+    glm::dvec2 axis = lifted - start;
+    const double length = glm::length(axis);
+    check(length > 5.0, "the normal has a screen direction to drag along");
+    axis /= length;
+
+    std::vector<double> offsets;
+    for (int px = 1; px <= 120; ++px) {
+        tool.hover(queryAtScreen(camera, document, start + axis * static_cast<double>(px)));
+        offsets.push_back(tool.offset());
+    }
+
+    check(offsets.front() > 1e-6,
+          "the first pixel already moves the pull, at " + std::to_string(offsets.front()));
+
+    int dead = 0;
+    int backwards = 0;
+    double largest = 0.0;
+    std::vector<double> steps;
+    for (std::size_t i = 1; i < offsets.size(); ++i) {
+        const double step = offsets[i] - offsets[i - 1];
+        if (std::abs(step) < 1e-9) ++dead;
+        if (step < -1e-9) ++backwards;
+        largest = std::max(largest, std::abs(step));
+        steps.push_back(std::abs(step));
+    }
+    std::sort(steps.begin(), steps.end());
+    const double median = steps[steps.size() / 2];
+
+    check(dead == 0, std::to_string(dead) + " of 120 frames did not move");
+    check(backwards == 0, "the pull never runs backwards on a straight drag");
+    check(largest <= median * 4.0,
+          "no frame jumps: largest " + std::to_string(largest) + " against a median " +
+              std::to_string(median));
+    check(offsets.back() > 0.5,
+          "the pull travels with the pointer, at " + std::to_string(offsets.back()));
+}
+
 int main()
 {
+    moveLiftsAlongTheVerticalAxis();
+    liftStopsAtTheGroundAndCtrlGoesBelow();
+    liftSnapsToAnotherCorner();
+    selectionBelowTheGroundIsMeasured();
+    pushPullFollowsThePointer();
+    moveFollowsThePointerWithoutStickingToItself();
+    moveKeepsFollowingAboveTheHorizon();
+    movingAComponentFollowsThePointer();
     rectangleWithTypedSize();
     rectangleByClicks();
     inferenceHits();
@@ -3752,10 +4358,13 @@ int main()
     tapeMeasureLeavesAGuide();
     textToolPlacesALabel();
     circleSideCountCanBeSet();
-    lineAlongAnEdgeChangesNothing();
+    lineAlongAnEdgeDoesNotDuplicateIt();
+    pointOnAnEdgeSurvivesAndDeletes();
     lineShiftLocksDirection();
     lineReferenceLinesShowThePerpendicular();
     lineSplitsTheTopOfABox();
+    theFaceUnderTheCursorBeatsHiddenGeometry();
+    shapeOverASolidEdgeKeepsTheSolidClosed();
     hiddenGeometryIsNotPicked();
     toolsAbandonAHalfFinishedAction();
     pushPullOnHalfADividedTop();

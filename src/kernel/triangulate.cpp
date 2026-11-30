@@ -270,9 +270,9 @@ RenderMesh triangulate(const Mesh& mesh)
             for (int corner : triangle) {
                 const Point2& point = polygon[corner];
                 const Vec3 position = origin + u * point.x + v * point.y;
-                out.trianglePositions.push_back(static_cast<float>(position.x));
-                out.trianglePositions.push_back(static_cast<float>(position.y));
-                out.trianglePositions.push_back(static_cast<float>(position.z));
+                out.trianglePositions.push_back(position.x);
+                out.trianglePositions.push_back(position.y);
+                out.trianglePositions.push_back(position.z);
                 out.triangleNormals.push_back(static_cast<float>(normal.x));
                 out.triangleNormals.push_back(static_cast<float>(normal.y));
                 out.triangleNormals.push_back(static_cast<float>(normal.z));

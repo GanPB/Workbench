@@ -349,11 +349,120 @@ void testFrameFitsTheRadius()
     check(top.y > 0.0 && top.y < kHeight, "frame keeps the bounding sphere on screen");
 }
 
+/// The Preferences speeds are real rates, not decoration: each one scales the
+/// mouse behaviour the user feels.
+void testCameraSpeedsScaleTheDrag()
+{
+    Camera camera;
+    camera.setViewport(kWidth, kHeight);
+    check(near(camera.orbitDegreesPerPixel(), Camera::kDefaultOrbitDegreesPerPixel, 1e-12),
+          "orbit starts at its default rate");
+    check(near(camera.panSpeed(), Camera::kDefaultPanSpeed, 1e-12), "pan starts at 1x");
+    check(near(camera.zoomSpeed(), Camera::kDefaultZoomSpeed, 1e-12), "zoom starts at 1x");
+
+    // Yaw, not the angle between eye directions: orbiting at a pitch shortens
+    // the apparent turn, while the yaw change is exactly the orbit rate.
+    const auto yawOf = [](const Camera& subject) {
+        const glm::dvec3 direction = subject.eye() - subject.target();
+        return std::atan2(direction.y, direction.x);
+    };
+    const auto turn = [&](const Camera& start, double pixels) {
+        Camera turned = start;
+        const double before = yawOf(turned);
+        turned.orbit(pixels, 0.0);
+        constexpr double kTwoPi = 6.28318530717958647693;
+        double delta = yawOf(turned) - before;
+        while (delta > 3.14159265358979323846) delta -= kTwoPi;
+        while (delta < -3.14159265358979323846) delta += kTwoPi;
+        return std::abs(delta);
+    };
+    const double full = turn(camera, 100.0);
+    Camera half = camera;
+    half.setOrbitDegreesPerPixel(camera.orbitDegreesPerPixel() * 0.5);
+    check(near(turn(half, 100.0), full * 0.5, 1e-9), "half the orbit speed turns half as far");
+    check(near(full, 100.0 * Camera::kDefaultOrbitDegreesPerPixel * 3.14159265358979323846 / 180.0,
+               1e-9),
+          "orbit turns the configured number of degrees per pixel");
+
+    const auto panDistance = [](Camera start, double speed) {
+        start.setPanSpeed(speed);
+        const glm::dvec3 from = start.target();
+        start.pan(100.0, 0.0);
+        return glm::length(start.target() - from);
+    };
+    check(near(panDistance(camera, 0.5), panDistance(camera, 1.0) * 0.5, 1e-12),
+          "half the pan speed slides half as far");
+
+    const auto zoomFactor = [](Camera start, double speed) {
+        start.setZoomSpeed(speed);
+        const double before = start.distance();
+        start.zoom(1.0, glm::dvec2(kWidth * 0.5, kHeight * 0.5));
+        return start.distance() / before;
+    };
+    const double once = zoomFactor(camera, 1.0);
+    const double twice = zoomFactor(camera, 2.0);
+    check(near(twice, once * once, 1e-12), "double the zoom speed squares the notch factor");
+}
+
+/// The grid is built around the ground under the view, so zooming into geometry
+/// above the ground must not leave the visible ground outside its patch.
+void testGroundFrameFollowsTheGround()
+{
+    Camera camera;
+    camera.setViewport(kWidth, kHeight);
+
+    glm::dvec3 focus(0.0);
+    double height = 0.0;
+    camera.groundFrame(focus, height);
+    check(near(focus.z, 0.0), "the grid focus lies on the ground");
+    check(near(focus.x, camera.target().x) && near(focus.y, camera.target().y),
+          "with the target on the ground the focus is its column");
+    const double pitch = std::asin((camera.eye().z - camera.target().z) /
+                                   glm::length(camera.eye() - camera.target()));
+    check(near(height, camera.viewHeight() / std::sin(pitch), 1e-9),
+          "the grid height is the view height stretched along the ground");
+
+    // A target 2 m up: the ground the view shows is metres from that column.
+    camera.setTarget({0.0, 0.0, 2.0});
+    camera.setDistance(0.1);
+    camera.groundFrame(focus, height);
+    check(near(focus.z, 0.0), "elevated: the focus is still on the ground");
+    check(glm::length(glm::dvec3(focus.x, focus.y, 0.0)) > 1.0,
+          "elevated: the focus follows the view down to the ground");
+    check(height > 4.0 * camera.viewHeight(),
+          "elevated: the grid height grows with the ground distance");
+
+    // Parallel projection measures the same way.
+    Camera parallel;
+    parallel.setViewport(kWidth, kHeight);
+    parallel.setOrthographic(true);
+    parallel.setTarget({0.0, 0.0, 2.0});
+    parallel.groundFrame(focus, height);
+    const double parallelPitch = std::asin((parallel.eye().z - parallel.target().z) /
+                                           glm::length(parallel.eye() - parallel.target()));
+    check(near(height, parallel.viewHeight() / std::sin(parallelPitch), 1e-9),
+          "parallel: the grid height is stretched the same way");
+    check(glm::length(glm::dvec3(focus.x, focus.y, 0.0)) > 1.0,
+          "parallel: the focus reaches the ground under the view");
+
+    // A level view has no ground ahead to centre on.
+    Camera level;
+    level.setViewport(kWidth, kHeight);
+    const double levelPitch = std::asin((level.eye().z - level.target().z) /
+                                        glm::length(level.eye() - level.target()));
+    level.orbit(0.0, -levelPitch / (level.orbitDegreesPerPixel() * 3.14159265358979 / 180.0));
+    level.groundFrame(focus, height);
+    check(near(focus.x, level.target().x) && near(focus.y, level.target().y),
+          "a level view keeps the target's column");
+    check(near(height, level.viewHeight()), "a level view keeps the view height");
+}
+
 }  // namespace
 
 int main()
 {
     testDefaults();
+    testCameraSpeedsScaleTheDrag();
     testOrbitKeepsTheTarget();
     testPanMovesExactlyByPixels();
     testZoomKeepsTheCursorAnchored(false);
@@ -368,6 +477,7 @@ int main()
     testClosePerspectiveKeepsOrdinaryGeometryInRange();
     testFocusKeepsTheViewDirection();
     testFrameFitsTheRadius();
+    testGroundFrameFollowsTheGround();
 
     if (g_failures == 0) {
         std::printf("camera_test: PASS\n");

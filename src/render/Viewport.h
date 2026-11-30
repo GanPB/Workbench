@@ -232,6 +232,10 @@ private:
     Camera camera_;
     Grid grid_;
     MeshRenderer meshRenderer_;
+    /// World point the model, grid and overlay floats are packed around. Kept
+    /// near the geometry so the GPU's f32 maths keeps millimetre detail even
+    /// when the model sits far from the world origin.
+    wb::Vec3 renderReference_{0.0};
     wb::Document document_;
     wb::SelectTool selectTool_;
     wb::MoveTool moveTool_;

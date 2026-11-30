@@ -100,7 +100,9 @@ public:
 
     /// Rounds the edge at `halfEdge` by replacing it with a strip of `segments`
     /// quad faces approximating a circular arc of `radius`, as one undo step.
-    int filletEdge(int halfEdge, double radius, int segments = 4);
+    /// `refusal`, when given, says why the kernel said no.
+    int filletEdge(int halfEdge, double radius, int segments = 4,
+                   FilletRefusal* refusal = nullptr);
 
     /// Move: translates the given faces by `delta` as one undo step. False when
     /// the kernel refuses it (a neighbour would be left non-planar).
@@ -202,6 +204,11 @@ public:
     /// change being undone happened.
     Selection& selection() { return selection_; }
     const Selection& selection() const { return selection_; }
+
+    /// Lowest Z of the current selection, faces, edges, vertices and points
+    /// alike. False when nothing is selected. The world is Z-up and the ground
+    /// is zero, so a negative value means the selection is under the floor.
+    bool selectionLowestZ(double* lowest) const;
 
     const std::vector<Segment>& looseEdges() const { return looseEdges_; }
 

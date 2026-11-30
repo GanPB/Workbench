@@ -13,12 +13,18 @@ class Grid {
 public:
     bool initialize(QOpenGLFunctions_3_3_Core* gl);
 
-    /// `focus` is the ground point the camera is looking at; the grid is built
-    /// around it so it is always present under the view, at any zoom level.
-    /// `viewHeight` is the visible world height (see `Camera::viewHeight()`),
-    /// which is what makes the cells subdivide when zooming in.
+    /// `focus` is the ground point under the centre of the view, in world
+    /// coordinates; the grid is built around it so it is always present under
+    /// the view, at any zoom level. `viewHeight` is the height of the view
+    /// projected onto the ground there (see `Camera::groundFrame`), which is
+    /// what makes the cells subdivide when zooming in and keeps them the right
+    /// size when the target is above the ground. `viewProjection` and
+    /// `reference` must come from `Camera::viewProjectionRelative(reference)`:
+    /// the pattern and the axes are then drawn around that point, so the f32
+    /// maths stays precise far from the world origin.
     void draw(QOpenGLFunctions_3_3_Core* gl, const glm::mat4& viewProjection,
-              const glm::dvec3& focus, double viewHeight);
+              const glm::dvec3& focus, double viewHeight,
+              const glm::dvec3& reference = glm::dvec3(0.0));
 
     void destroy(QOpenGLFunctions_3_3_Core* gl);
 

@@ -112,40 +112,80 @@ NeighbourEffect neighbourEffect(const Mesh& mesh, const std::vector<int>& loop, 
     for (int vertex : loop) moved[static_cast<std::size_t>(vertex)] = 1;
 
     for (int face = 0; face < mesh.faceCount(); ++face) {
-        const std::vector<int> other = mesh.faceLoop(face);
-        const std::size_t count = other.size();
-        if (count < 3) continue;
+        const std::vector<std::vector<int>> loops = mesh.faceLoops(face);
+        if (loops.empty() || loops.front().size() < 3) continue;
 
+        // Every loop of the neighbour counts, not just its outer one. A shape
+        // drawn inside another face is carried by that face as a hole, so a
+        // push on the shape touches the surrounding face through its inner
+        // boundary and nowhere else. Reading only the outer loop took that
+        // face for unaffected, which sent the push down the "stretch" path:
+        // the hole boundary was dragged out of the plane and the planarity
+        // guard refused the whole edit.
         bool anyMoved = false;
-        bool allMoved = true;
-        for (int vertex : other) {
-            if (moved[static_cast<std::size_t>(vertex)])
-                anyMoved = true;
-            else
-                allMoved = false;
-        }
-        if (!anyMoved || allMoved) continue;
+        for (const std::vector<int>& cycle : loops)
+            for (int vertex : cycle)
+                if (moved[static_cast<std::size_t>(vertex)]) anyMoved = true;
+        if (!anyMoved) continue;
 
-        Vec3 normal(0.0);
-        for (std::size_t i = 0; i < count; ++i) {
-            const int a = other[i];
-            const int b = other[(i + 1) % count];
-            const Vec3 current = mesh.vertices()[a].position +
-                                 (moved[static_cast<std::size_t>(a)] ? delta : Vec3(0.0));
-            const Vec3 next = mesh.vertices()[b].position +
-                              (moved[static_cast<std::size_t>(b)] ? delta : Vec3(0.0));
-            normal.x += (current.y - next.y) * (current.z + next.z);
-            normal.y += (current.z - next.z) * (current.x + next.x);
-            normal.z += (current.x - next.x) * (current.y + next.y);
+        // A vertex that stays behind is a point of the face's plane, which is
+        // what the coplanarity test measures from. No such vertex means the
+        // whole face travels rigidly, and a translation bends nothing.
+        Vec3 anchor(0.0);
+        bool haveAnchor = false;
+        for (const std::vector<int>& cycle : loops) {
+            for (int vertex : cycle) {
+                if (moved[static_cast<std::size_t>(vertex)]) continue;
+                anchor = mesh.vertices()[vertex].position;
+                haveAnchor = true;
+                break;
+            }
+            if (haveAnchor) break;
         }
+        if (!haveAnchor) continue;
 
         const Vec3 before = mesh.faceNormal(face);
-        const double scale = glm::length(normal) * glm::length(before);
-        if (scale <= kGeometryEpsilon) return NeighbourEffect::Flip;  // collapsed
 
-        const double alignment = glm::dot(normal, before) / scale;
-        if (alignment <= 0.0) return NeighbourEffect::Flip;
-        if (alignment < 1.0 - 1e-9) return NeighbourEffect::Tilt;
+        for (const std::vector<int>& cycle : loops) {
+            const std::size_t count = cycle.size();
+            bool loopMoved = false;
+            for (int vertex : cycle)
+                if (moved[static_cast<std::size_t>(vertex)]) loopMoved = true;
+            if (!loopMoved) continue;
+
+            // A travelling vertex that leaves the face's plane bends the face
+            // out of that plane, which stretching cannot represent: the push
+            // has to stand walls on the face instead.
+            for (int vertex : cycle) {
+                if (!moved[static_cast<std::size_t>(vertex)]) continue;
+                const Vec3 target = mesh.vertices()[vertex].position + delta;
+                if (std::abs(glm::dot(target - anchor, before)) > 1e-7)
+                    return NeighbourEffect::Tilt;
+            }
+
+            Vec3 normal(0.0);
+            for (std::size_t i = 0; i < count; ++i) {
+                const int a = cycle[i];
+                const int b = cycle[(i + 1) % count];
+                const Vec3 current = mesh.vertices()[a].position +
+                                     (moved[static_cast<std::size_t>(a)] ? delta : Vec3(0.0));
+                const Vec3 next = mesh.vertices()[b].position +
+                                  (moved[static_cast<std::size_t>(b)] ? delta : Vec3(0.0));
+                normal.x += (current.y - next.y) * (current.z + next.z);
+                normal.y += (current.z - next.z) * (current.x + next.x);
+                normal.z += (current.x - next.x) * (current.y + next.y);
+            }
+
+            // Each loop against itself, because a hole winds the other way and
+            // its own normal is the only fair comparison.
+            const Vec3 loopBefore = loopNormal(mesh.vertices(), cycle);
+            const double scale = glm::length(normal) * glm::length(loopBefore);
+            if (scale <= kGeometryEpsilon) return NeighbourEffect::Flip;  // collapsed
+
+            const double alignment = glm::dot(normal, loopBefore) / scale;
+            if (alignment <= 0.0) return NeighbourEffect::Flip;
+            if (alignment < 1.0 - 1e-9) return NeighbourEffect::Tilt;
+        }
     }
     return NeighbourEffect::None;
 }
@@ -825,6 +865,75 @@ int Mesh::splitEdge(int halfEdge, const Vec3& position)
     return insertVertexOnEdge(from, to, a + ab * t);
 }
 
+bool Mesh::eraseSplitVertex(int vertex)
+{
+    if (vertex < 0 || vertex >= vertexCount()) return false;
+    const Vec3 point = vertices_[vertex].position;
+
+    // A point inserted on an edge is the shared end of exactly two edges, both
+    // with the same two faces on either side. A border edge, a corner or any
+    // junction of three or more faces is not a split and is left alone.
+    int incident[2] = {-1, -1};
+    int count = 0;
+    for (int h = 0; h < halfEdgeCount(); ++h) {
+        const HalfEdge& edge = halfEdges_[h];
+        if (edge.next < 0 || edge.origin != vertex || edge.twin < 0) continue;
+        if (count == 2) return false;
+        incident[count++] = h;
+    }
+    if (count != 2) return false;
+
+    const HalfEdge& first = halfEdges_[incident[0]];
+    const HalfEdge& second = halfEdges_[incident[1]];
+    if (first.face < 0 || second.face < 0) return false;
+
+    const auto faceId = [this](const HalfEdge& edge) { return faces_[edge.face].id; };
+    const auto twinFaceId = [this](const HalfEdge& edge) {
+        return halfEdges_[edge.twin].face >= 0 ? faces_[halfEdges_[edge.twin].face].id : -1;
+    };
+    const bool sameFaces =
+        (faceId(first) == faceId(second) && twinFaceId(first) == twinFaceId(second)) ||
+        (faceId(first) == twinFaceId(second) && twinFaceId(first) == faceId(second));
+    if (!sameFaces) return false;
+
+    // The three points have to be in a line with this one in the middle, or it
+    // is a corner the split did not create.
+    const int before = halfEdges_[first.next].origin;
+    const int after = halfEdges_[second.next].origin;
+    if (before == after) return false;
+    const Vec3 toBefore = vertices_[before].position - point;
+    const Vec3 toAfter = vertices_[after].position - point;
+    const double lengths = glm::length(toBefore) * glm::length(toAfter);
+    if (lengths <= kGeometryEpsilon) return false;
+    if (glm::length(glm::cross(toBefore, toAfter)) / lengths > 1e-6) return false;
+    if (glm::dot(toBefore, toAfter) >= 0.0) return false;  // same side: not between
+
+    std::vector<std::vector<int>> loops = allLoops();
+    std::vector<std::vector<std::vector<int>>> holes;
+    holes.reserve(loops.size());
+    for (int face = 0; face < faceCount(); ++face) {
+        std::vector<std::vector<int>> all = faceLoops(face);
+        if (!all.empty()) all.erase(all.begin());
+        holes.push_back(std::move(all));
+    }
+
+    std::vector<int> faceIds;
+    faceIds.reserve(faces_.size());
+    for (const Face& face : faces_) faceIds.push_back(face.id);
+
+    const auto drop = [vertex](std::vector<int>& loop) {
+        for (auto it = loop.begin(); it != loop.end();) {
+            if (*it == vertex) it = loop.erase(it);
+            else ++it;
+        }
+    };
+    for (std::vector<int>& loop : loops) drop(loop);
+    for (std::vector<std::vector<int>>& faceHoles : holes)
+        for (std::vector<int>& hole : faceHoles) drop(hole);
+
+    return rebuildFromLoops(loops, faceIds, &holes);
+}
+
 bool Mesh::splitFace(int face, int vertexA, int vertexB)
 {
     std::vector<int> loop = faceLoop(face);
@@ -1146,6 +1255,7 @@ int Mesh::splitFaceByPolygon(int face, const std::vector<Vec3>& polygon)
         }
     };
     for (const std::vector<glm::dvec2>& loop : face2) addLoop(loop);
+    const std::size_t faceSegmentCount = segments.size();
     addLoop(shape2);
 
     std::vector<std::vector<double>> splits(segments.size());
@@ -1211,6 +1321,42 @@ int Mesh::splitFaceByPolygon(int face, const std::vector<Vec3>& polygon)
             if (previous >= 0 && previous != point)
                 undirectedEdges.emplace(std::min(previous, point), std::max(previous, point));
             previous = point;
+        }
+    }
+
+    // Vertices this split puts in the middle of an edge the face shares with a
+    // neighbour. The neighbour keeps its long edge unless it is told about the
+    // new point, which leaves a T-junction: the two faces stop meeting along
+    // the same edges and the solid is no longer watertight, while every
+    // structural check still passes. Remember them here, while the boundary
+    // edges are known, and split those edges once the face is rebuilt.
+    struct Stitch {
+        int fromId = -1;
+        int toId = -1;
+        Vec3 position{0.0};
+    };
+    std::vector<Stitch> stitches;
+    {
+        std::size_t segment = 0;
+        for (std::size_t li = 0; li < faceLoops3.size(); ++li) {
+            const std::vector<int>& cycle = faceLoops3[li];
+            for (std::size_t i = 0; i < cycle.size() && segment < faceSegmentCount; ++i) {
+                const int from = cycle[i];
+                const int to = cycle[(i + 1) % cycle.size()];
+                const std::vector<double>& cuts = splits[segment++];
+
+                const auto slot = edgeSlots_.find({std::min(from, to), std::max(from, to)});
+                if (slot == edgeSlots_.end() || slot->second[0] < 0 || slot->second[1] < 0)
+                    continue;  // a border edge has no second face to keep in step
+
+                const Vec3 a = vertices_[from].position;
+                const Vec3 b = vertices_[to].position;
+                for (double value : cuts) {
+                    if (value <= 1e-9 || value >= 1.0 - 1e-9) continue;
+                    stitches.push_back({vertices_[from].id, vertices_[to].id,
+                                        a + (b - a) * value});
+                }
+            }
         }
     }
 
@@ -1336,6 +1482,43 @@ int Mesh::splitFaceByPolygon(int face, const std::vector<Vec3>& polygon)
         return false;
     };
 
+    // A cell outside this face may only be kept where it can attach to an edge
+    // that still has a free side. On a solid every edge already has two faces,
+    // so a cell hanging off it would need a third: the half-edge structure
+    // cannot hold that, the rebuild leaves the extra half-edges unpaired, and
+    // the stitch below falls back to a duplicate vertex rather than making the
+    // edge three-way. The cell is then a flap that tears the solid open. A
+    // sheet (a plate, or any face with a free border) can carry an overhang,
+    // and a face of a solid cannot. Those cells are dropped, so a shape drawn
+    // across the edge of a solid is cut at the edge.
+    const auto liesOnAFullEdge = [&](const std::vector<int>& cycle) {
+        for (std::size_t i = 0; i < cycle.size(); ++i) {
+            const glm::dvec2 a = points[static_cast<std::size_t>(cycle[i])];
+            const glm::dvec2 b = points[static_cast<std::size_t>(cycle[(i + 1) % cycle.size()])];
+            const glm::dvec2 r = b - a;
+            const double length = glm::length(r);
+            if (length <= kPlanarEpsilon) continue;
+            const glm::dvec2 direction = r / length;
+
+            for (const auto& [pair, slot] : edgeSlots_) {
+                if (slot[0] < 0 || slot[1] < 0) continue;
+                const glm::dvec2 c = project(vertices_[pair.first].position);
+                const glm::dvec2 d = project(vertices_[pair.second].position);
+                const double span = glm::dot(d - c, d - c);
+                if (span <= kPlanarEpsilon) continue;
+
+                // The cell's segment has to lie on the edge, not merely cross it.
+                if (std::abs(cross2(direction, c - a)) > 1e-7) continue;
+                if (std::abs(cross2(direction, d - a)) > 1e-7) continue;
+
+                const double t0 = glm::dot(a - c, d - c) / span;
+                const double t1 = glm::dot(b - c, d - c) / span;
+                if (std::min(t0, t1) >= -1e-7 && std::max(t0, t1) <= 1.0 + 1e-7) return true;
+            }
+        }
+        return false;
+    };
+
     std::vector<std::vector<int>> kept;
     for (const std::vector<int>& cycle : cells) {
         const glm::dvec2 first = points[static_cast<std::size_t>(cycle[0])];
@@ -1348,7 +1531,8 @@ int Mesh::splitFaceByPolygon(int face, const std::vector<Vec3>& polygon)
 
         if (pointInFace(probe)) {
             kept.push_back(cycle);
-        } else if (pointInPolygon2(shape2, probe) && !inOtherCoplanarFace(probe)) {
+        } else if (pointInPolygon2(shape2, probe) && !inOtherCoplanarFace(probe) &&
+                   !liesOnAFullEdge(cycle)) {
             kept.push_back(cycle);
         }
     }
@@ -1400,6 +1584,45 @@ int Mesh::splitFaceByPolygon(int face, const std::vector<Vec3>& polygon)
         vertices_.resize(vertexMark);
         rebuildSpatialHash();
         return -1;
+    }
+
+    // Every face on a boundary edge has to know about the new vertex, or the
+    // wall across that edge keeps the old long segment: a T-junction that no
+    // validation reports but that stops the solid being a closed surface.
+    //
+    // An edge can receive more than one vertex (a shape sharing two corners
+    // with it), so group the points per edge and split what is left each time:
+    // after the first split the original segment no longer exists.
+    for (std::size_t i = 0; i < stitches.size(); ++i) {
+        if (stitches[i].fromId < 0) continue;
+        const int fromId = stitches[i].fromId;
+        const int toId = stitches[i].toId;
+
+        std::vector<Vec3> edgePoints;
+        for (std::size_t j = i; j < stitches.size(); ++j) {
+            if (stitches[j].fromId != fromId || stitches[j].toId != toId) continue;
+            edgePoints.push_back(stitches[j].position);
+            stitches[j].fromId = -1;  // handled with this group
+        }
+
+        int from = vertexIndexById(fromId);
+        const int to = vertexIndexById(toId);
+        if (from < 0 || to < 0) continue;
+
+        const Vec3 start = vertices_[from].position;
+        const Vec3 ab = vertices_[to].position - start;
+        if (glm::dot(ab, ab) <= kGeometryEpsilon) continue;
+        std::sort(edgePoints.begin(), edgePoints.end(), [&](const Vec3& left, const Vec3& right) {
+            return glm::dot(left - start, ab) < glm::dot(right - start, ab);
+        });
+
+        for (const Vec3& point : edgePoints) {
+            const int inserted = insertVertexOnEdge(from, to, point);
+            if (inserted < 0 || inserted == to) break;
+            // The split rebuilds the mesh, so re-find the new vertex by id.
+            from = vertexIndexById(vertexId(inserted));
+            if (from < 0) break;
+        }
     }
 
     if (hadColor) {
@@ -1756,6 +1979,20 @@ int Mesh::offsetFace(int face, double distance)
     const bool outward = distance > 0.0;
     const std::ptrdiff_t loopCount = static_cast<std::ptrdiff_t>(boundaryLoops.size());
 
+    // An opening that another coplanar face fills is not an outline of the
+    // surface: the plane there is already covered, so there is nothing for this
+    // face to grow into. A plate with a rectangle drawn inside it is the
+    // everyday case - the plate carries the rectangle as a hole and the
+    // rectangle itself is a face. Offsetting that opening dragged it under the
+    // fill, which the rebuild refused. Such an opening stays where it is, no
+    // ring is built around it, and only the outer boundary moves: growing the
+    // plate leaves the drawn square untouched.
+    std::vector<bool> loopMoves(static_cast<std::size_t>(loopCount), true);
+    for (std::ptrdiff_t li = 1; li < loopCount; ++li) {
+        loopMoves[static_cast<std::size_t>(li)] =
+            faceCoveringLoop(boundaryLoops[static_cast<std::size_t>(li)], face) < 0;
+    }
+
     std::vector<std::vector<int>> oldLoops = boundaryLoops;
     std::vector<std::vector<int>> newLoops(boundaryLoops.size());
     std::vector<std::vector<int>> faceBoundaries;
@@ -1766,6 +2003,11 @@ int Mesh::offsetFace(int face, double distance)
     for (std::ptrdiff_t li = 0; li < loopCount; ++li) {
         const std::vector<int>& loop = boundaryLoops[static_cast<std::size_t>(li)];
         const bool hole = li > 0;
+
+        if (!loopMoves[static_cast<std::size_t>(li)]) {
+            newLoops[static_cast<std::size_t>(li)] = loop;
+            continue;
+        }
 
         std::vector<Vec3> positions;
         positions.reserve(loop.size());
@@ -1819,6 +2061,41 @@ int Mesh::offsetFace(int face, double distance)
     for (std::size_t li = 1; li < faceBoundaries.size(); ++li)
         holesForRebuild[0].push_back(faceBoundaries[li]);
 
+    // Shrinking the face moves its outer boundary toward the openings that stay
+    // put. Refuse the edit rather than leave an opening outside the face that
+    // carries it.
+    if (!outward) {
+        const std::vector<int>& outerLoop = faceBoundaries.front();
+        const Vec3 normal = faces_[face].normal;
+        const Vec3 origin = vertices_[outerLoop.front()].position;
+        const Vec3 helper = std::abs(normal.x) < 0.9 ? Vec3(1.0, 0.0, 0.0) : Vec3(0.0, 1.0, 0.0);
+        const Vec3 u = glm::normalize(glm::cross(helper, normal));
+        const Vec3 v = glm::cross(normal, u);
+        const auto flatten = [&](int index) {
+            const Vec3 relative = vertices_[index].position - origin;
+            return glm::dvec2(glm::dot(relative, u), glm::dot(relative, v));
+        };
+        std::vector<glm::dvec2> outer2;
+        outer2.reserve(outerLoop.size());
+        for (int index : outerLoop) outer2.push_back(flatten(index));
+
+        for (std::ptrdiff_t li = 1; li < loopCount; ++li) {
+            if (loopMoves[static_cast<std::size_t>(li)]) continue;
+            for (int index : faceBoundaries[static_cast<std::size_t>(li)]) {
+                const glm::dvec2 point = flatten(index);
+                bool inside = pointInPolygon2(outer2, point);
+                for (std::size_t i = 0; inside && i < outer2.size(); ++i) {
+                    if (pointOnSegment2(outer2[i], outer2[(i + 1) % outer2.size()], point, 1e-9))
+                        inside = false;
+                }
+                if (!inside) {
+                    rollbackVertices();
+                    return -1;
+                }
+            }
+        }
+    }
+
     std::vector<std::vector<int>> loops = allLoops();
     std::vector<int> faceIds;
     faceIds.reserve(faces_.size() + static_cast<std::size_t>(boundaryLoops.size()));
@@ -1841,6 +2118,7 @@ int Mesh::offsetFace(int face, double distance)
     loops[face] = faceBoundaries.front();
 
     for (std::ptrdiff_t li = 0; li < loopCount; ++li) {
+        if (!loopMoves[static_cast<std::size_t>(li)]) continue;  // nothing moved, no ring
         const std::vector<int>& inner = outward ? oldLoops[static_cast<std::size_t>(li)]
                                                 : newLoops[static_cast<std::size_t>(li)];
         const std::vector<int>& outer = outward ? newLoops[static_cast<std::size_t>(li)]
@@ -1870,23 +2148,30 @@ int Mesh::offsetFace(int face, double distance)
     return face;
 }
 
-int Mesh::filletEdge(int halfEdge, double radius, int segments)
+int Mesh::filletEdge(int halfEdge, double radius, int segments, FilletRefusal* refusal)
 {
-    if (halfEdge < 0 || halfEdge >= halfEdgeCount()) return -1;
-    if (radius <= kGeometryEpsilon || segments < 1) return -1;
+    const auto refuse = [refusal](FilletRefusal reason) {
+        if (refusal) *refusal = reason;
+        return -1;
+    };
+    if (refusal) *refusal = FilletRefusal::None;
+
+    if (halfEdge < 0 || halfEdge >= halfEdgeCount()) return refuse(FilletRefusal::InvalidEdge);
+    if (radius <= kGeometryEpsilon || segments < 1) return refuse(FilletRefusal::InvalidEdge);
 
     const int hA = halfEdge;
     const int hB = halfEdges_[hA].twin;
-    if (hB < 0) return -1;  // Border edge cannot be filleted
+    if (hB < 0) return refuse(FilletRefusal::BorderEdge);
 
     const int faceA = halfEdges_[hA].face;
     const int faceB = halfEdges_[hB].face;
-    if (faceA < 0 || faceB < 0 || faceA == faceB) return -1;
+    if (faceA < 0 || faceB < 0 || faceA == faceB) return refuse(FilletRefusal::InvalidEdge);
 
     const Vec3 normalA = faces_[faceA].normal;
     const Vec3 normalB = faces_[faceB].normal;
     const double normalDot = glm::dot(normalA, normalB);
-    if (normalDot > 1.0 - 1e-7 || normalDot < -1.0 + 1e-7) return -1;  // Coplanar or back-to-back
+    if (normalDot > 1.0 - 1e-7 || normalDot < -1.0 + 1e-7)
+        return refuse(FilletRefusal::CoplanarFaces);
 
     const int a = halfEdges_[hA].origin;
     const int b = halfEdges_[hB].origin;
@@ -1894,7 +2179,7 @@ int Mesh::filletEdge(int halfEdge, double radius, int segments)
     const Vec3 posB = vertices_[b].position;
     const Vec3 edgeVec = posB - posA;
     const double edgeLength = glm::length(edgeVec);
-    if (edgeLength <= kGeometryEpsilon) return -1;
+    if (edgeLength <= kGeometryEpsilon) return refuse(FilletRefusal::InvalidEdge);
     const Vec3 E = edgeVec / edgeLength;
 
     // Check convexity: in Face A, the edge runs a -> b along +E.
@@ -1902,16 +2187,16 @@ int Mesh::filletEdge(int halfEdge, double radius, int segments)
     const Vec3 TA = glm::normalize(glm::cross(normalA, E));
 
     const Vec3 crossN = glm::cross(normalA, normalB);
-    if (glm::dot(crossN, E) <= 1e-7) return -1;  // Not strictly convex
+    if (glm::dot(crossN, E) <= 1e-7) return refuse(FilletRefusal::ConcaveEdge);
 
     const double cosPhi = std::clamp(normalDot, -1.0, 1.0);
     const double phi = std::acos(cosPhi);
     const double alpha = M_PI - phi;
     const double tanHalfAlpha = std::tan(alpha * 0.5);
-    if (tanHalfAlpha <= 1e-9) return -1;
+    if (tanHalfAlpha <= 1e-9) return refuse(FilletRefusal::InvalidEdge);
 
     const double d = radius / tanHalfAlpha;
-    if (d <= kGeometryEpsilon) return -1;
+    if (d <= kGeometryEpsilon) return refuse(FilletRefusal::RadiusTooLarge);
 
     // In Face A: ... prevA -> a -> b -> nextB ...
     const int prevA = halfEdges_[halfEdges_[hA].prev].origin;
@@ -1930,7 +2215,7 @@ int Mesh::filletEdge(int halfEdge, double radius, int segments)
 
     if (d >= lenPrevA - 1e-7 || d >= lenNextB - 1e-7 ||
         d >= lenPrevB - 1e-7 || d >= lenNextA - 1e-7) {
-        return -1;  // Radius too large for adjacent edges
+        return refuse(FilletRefusal::RadiusTooLarge);  // Too large for adjacent edges
     }
 
     std::vector<std::vector<int>> loops = allLoops();
@@ -1947,7 +2232,7 @@ int Mesh::filletEdge(int halfEdge, double radius, int segments)
         return false;
     };
     if (!hasDirectedEdge(loops[faceA], a, b) || !hasDirectedEdge(loops[faceB], b, a))
-        return -1;
+        return refuse(FilletRefusal::OpeningBoundary);
 
     // Check end cap faces at vertex b and vertex a.
     int endCapB = -1;
@@ -1962,15 +2247,17 @@ int Mesh::filletEdge(int halfEdge, double radius, int segments)
             const int p = loop[(idx - 1 + count) % count];
             const int s = loop[(idx + 1) % count];
             if (p == nextB && s == prevB) {
-                if (endCapB >= 0) return -1;
+                if (endCapB >= 0) return refuse(FilletRefusal::RebuildFailed);
                 endCapB = f;
                 endCapBForward = true;
             } else if (p == prevB && s == nextB) {
-                if (endCapB >= 0) return -1;
+                if (endCapB >= 0) return refuse(FilletRefusal::RebuildFailed);
                 endCapB = f;
                 endCapBForward = false;
             } else {
-                return -1;  // Unsupported corner topology at b
+                // The corner already carries a fillet: its walls stop at the
+                // arc instead of running to b, so a flat cap cannot close it.
+                return refuse(FilletRefusal::RoundedCorner);
             }
         }
     }
@@ -1987,15 +2274,15 @@ int Mesh::filletEdge(int halfEdge, double radius, int segments)
             const int p = loop[(idx - 1 + count) % count];
             const int s = loop[(idx + 1) % count];
             if (p == prevA && s == nextA) {
-                if (endCapA >= 0) return -1;
+                if (endCapA >= 0) return refuse(FilletRefusal::RebuildFailed);
                 endCapA = f;
                 endCapAForward = true;
             } else if (p == nextA && s == prevA) {
-                if (endCapA >= 0) return -1;
+                if (endCapA >= 0) return refuse(FilletRefusal::RebuildFailed);
                 endCapA = f;
                 endCapAForward = false;
             } else {
-                return -1;  // Unsupported corner topology at a
+                return refuse(FilletRefusal::RoundedCorner);
             }
         }
     }
@@ -2041,19 +2328,23 @@ int Mesh::filletEdge(int halfEdge, double radius, int segments)
         return true;
     };
 
-    if (!replaceDirectedEdge(loops[faceA], a, b, v0[0], v1[0])) return -1;
-    if (!replaceDirectedEdge(loops[faceB], b, a, v1[segments], v0[segments])) return -1;
+    if (!replaceDirectedEdge(loops[faceA], a, b, v0[0], v1[0]))
+        return refuse(FilletRefusal::RebuildFailed);
+    if (!replaceDirectedEdge(loops[faceB], b, a, v1[segments], v0[segments]))
+        return refuse(FilletRefusal::RebuildFailed);
 
     if (endCapB >= 0) {
         std::vector<int> seq = v1;
         if (!endCapBForward) std::reverse(seq.begin(), seq.end());
-        if (!replaceVertexWithSequence(loops[endCapB], b, seq)) return -1;
+        if (!replaceVertexWithSequence(loops[endCapB], b, seq))
+            return refuse(FilletRefusal::RebuildFailed);
     }
 
     if (endCapA >= 0) {
         std::vector<int> seq = v0;
         if (!endCapAForward) std::reverse(seq.begin(), seq.end());
-        if (!replaceVertexWithSequence(loops[endCapA], a, seq)) return -1;
+        if (!replaceVertexWithSequence(loops[endCapA], a, seq))
+            return refuse(FilletRefusal::RebuildFailed);
     }
 
     std::vector<int> faceIds;
@@ -2066,7 +2357,7 @@ int Mesh::filletEdge(int halfEdge, double radius, int segments)
         faceIds.push_back(nextFaceId_++);
     }
 
-    if (!rebuildFromLoops(loops, faceIds)) return -1;
+    if (!rebuildFromLoops(loops, faceIds)) return refuse(FilletRefusal::RebuildFailed);
 
     if (hasFaceColor(faceA)) {
         const Vec3 color = faceColor(faceA);

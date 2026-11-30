@@ -11,6 +11,24 @@
 
 namespace wb {
 
+/// Why `filletEdge` refused, so a tool can say something instead of doing
+/// nothing. `None` means the call was accepted.
+///
+/// `RoundedCorner` is the case where the edge ends at a corner that is already
+/// rounded and the faces around that end do not line up with the ones a flat end
+/// cap would replace. It is a deliberate refusal, not a failure of the edit.
+enum class FilletRefusal {
+    None,
+    InvalidEdge,
+    BorderEdge,
+    CoplanarFaces,
+    ConcaveEdge,
+    RadiusTooLarge,
+    OpeningBoundary,
+    RoundedCorner,
+    RebuildFailed
+};
+
 /// A vertex on the surface. `halfEdge` is any outgoing half-edge, used to walk
 /// the one-ring around this vertex.
 struct Vertex {
@@ -103,6 +121,14 @@ public:
     /// (the existing endpoint when `position` snaps to one), or -1 on failure.
     int splitEdge(int halfEdge, const Vec3& position);
 
+    /// The inverse of `splitEdge`: removes a vertex that sits in the middle of a
+    /// straight edge and joins the two halves back into one. The vertex must be
+    /// the shared end of exactly two collinear edges that have the same two
+    /// faces on either side; anything else is refused, so deleting a real corner
+    /// cannot silently reshape the solid. Returns false when the mesh is
+    /// untouched.
+    bool eraseSplitVertex(int vertex);
+
     /// Cuts `face` along the chord a-b, where both vertices are on that face's
     /// outer loop and are not adjacent. The two resulting faces keep the
     /// original winding, and the chord is shared between them. Openings stay
@@ -128,8 +154,11 @@ public:
     /// the old and new boundary, all in the face plane. Positive moves the
     /// boundary outward, negative inward. Every loop of a face with openings is
     /// offset together, so growing the face shrinks its openings and shrinking
-    /// it grows them. The inner face keeps the original face's id. Returns the
-    /// inner face index, or -1 when the offset is degenerate or self-intersecting.
+    /// it grows them. An opening that another coplanar face fills (a plate with
+    /// a shape drawn inside it) stays where it is: the plane there is already
+    /// covered, so only the outer boundary moves. The inner face keeps the
+    /// original face's id. Returns the inner face index, or -1 when the offset is
+    /// degenerate or self-intersecting.
     int offsetFace(int face, double distance);
 
     /// Rounds the edge at `halfEdge` by replacing it with a strip of `segments`
@@ -137,9 +166,13 @@ public:
     /// shrink to meet the fillet's tangent lines, and any end cap faces meeting
     /// the edge at its endpoints have their corners rounded.
     /// Refuses non-manifold edges, border edges (no twin), coplanar faces, concave
-    /// edges, or a radius too large for the adjacent faces.
+    /// edges, or a radius too large for the adjacent faces. An edge that ends at
+    /// an already-rounded corner can be refused as well, when the faces at that
+    /// end are the previous fillet's strip rather than a two-sided cap.
+    /// `refusal`, when given, says which of these it was.
     /// Returns the face index of the first fillet face, or -1 on failure.
-    int filletEdge(int halfEdge, double radius, int segments = 4);
+    int filletEdge(int halfEdge, double radius, int segments = 4,
+                   FilletRefusal* refusal = nullptr);
 
     /// The offset polygon for a planar closed loop, in its own plane. Empty when
     /// the loop is degenerate, the offset collapses, or the result would cross

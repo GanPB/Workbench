@@ -1,0 +1,59 @@
+#pragma once
+
+#include <QDialog>
+#include <QPair>
+#include <QString>
+#include <QVector>
+
+#include "render/Camera.h"
+
+class QCheckBox;
+class QDoubleSpinBox;
+class QKeySequenceEdit;
+
+/// Options that change how the program feels rather than what the document
+/// contains: camera speeds, the display toggles that also live in the Settings
+/// menu, and the key each tool answers to. The shell owns the values: it loads
+/// them with QSettings at start, applies them to the live camera and palette,
+/// and saves whatever this dialog returns.
+///
+/// The controls are grouped into pages so the three kinds of setting do not sit
+/// in one column. The pages are listed down the left side and shown one at a
+/// time: Camera, Display, and Key bindings.
+class PreferencesDialog : public QDialog {
+    Q_OBJECT
+
+public:
+    struct Settings {
+        double orbitDegreesPerPixel = Camera::kDefaultOrbitDegreesPerPixel;
+        double panSpeed = Camera::kDefaultPanSpeed;
+        double zoomSpeed = Camera::kDefaultZoomSpeed;
+        bool xray = false;
+        bool referenceLines = false;
+        bool cursorDot = false;
+        /// Tool name and key sequence in palette order. `shortcuts` is what the
+        /// dialog shows and returns; `defaultShortcuts` is what Restore Defaults
+        /// puts back. Both are built by the shell, which owns the tool list.
+        QVector<QPair<QString, QString>> shortcuts;
+        QVector<QPair<QString, QString>> defaultShortcuts;
+    };
+
+    explicit PreferencesDialog(const Settings& current, QWidget* parent = nullptr);
+
+    /// The values as they stand in the dialog. Only read them after exec()
+    /// returned Accepted; Cancel leaves the shell's settings alone.
+    Settings settings() const;
+
+private:
+    void restoreDefaults();
+
+    QDoubleSpinBox* orbit_ = nullptr;
+    QDoubleSpinBox* pan_ = nullptr;
+    QDoubleSpinBox* zoom_ = nullptr;
+    QCheckBox* xray_ = nullptr;
+    QCheckBox* referenceLines_ = nullptr;
+    QCheckBox* cursorDot_ = nullptr;
+    QVector<QPair<QString, QKeySequenceEdit*>> shortcutEdits_;
+    /// The built-in key per tool, kept so Restore Defaults can put them back.
+    QVector<QPair<QString, QString>> defaultShortcuts_;
+};

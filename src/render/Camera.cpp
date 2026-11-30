@@ -9,7 +9,6 @@
 namespace {
 
 constexpr double kPi = std::numbers::pi;
-constexpr double kOrbitRadiansPerPixel = 0.006;
 constexpr double kZoomFactorPerNotch = 0.88;
 constexpr double kMaxPitch = 89.0 * kPi / 180.0;
 // Keep a few millimetres visible at the closest zoom. At the default 800-pixel
@@ -59,10 +58,19 @@ glm::dvec3 Camera::right() const
 
 glm::dvec3 Camera::up() const { return glm::cross(right(), forward()); }
 
+void Camera::setOrbitDegreesPerPixel(double degrees)
+{
+    orbitRadiansPerPixel_ = std::clamp(degrees, 0.05, 1.5) * kPi / 180.0;
+}
+
+void Camera::setPanSpeed(double speed) { panSpeed_ = std::clamp(speed, 0.2, 3.0); }
+
+void Camera::setZoomSpeed(double speed) { zoomSpeed_ = std::clamp(speed, 0.2, 3.0); }
+
 void Camera::orbit(double dxPixels, double dyPixels)
 {
-    yaw_ -= dxPixels * kOrbitRadiansPerPixel;
-    pitch_ = std::clamp(pitch_ + dyPixels * kOrbitRadiansPerPixel, -kMaxPitch, kMaxPitch);
+    yaw_ -= dxPixels * orbitRadiansPerPixel_;
+    pitch_ = std::clamp(pitch_ + dyPixels * orbitRadiansPerPixel_, -kMaxPitch, kMaxPitch);
 
     while (yaw_ > kPi) yaw_ -= 2.0 * kPi;
     while (yaw_ < -kPi) yaw_ += 2.0 * kPi;
@@ -70,7 +78,7 @@ void Camera::orbit(double dxPixels, double dyPixels)
 
 void Camera::pan(double dxPixels, double dyPixels)
 {
-    const double scale = worldPerPixel();
+    const double scale = worldPerPixel() * panSpeed_;
     target_ += (-right() * dxPixels + up() * dyPixels) * scale;
 }
 
@@ -79,7 +87,7 @@ void Camera::zoom(double steps, const glm::dvec2& cursorPixels,
 {
     if (steps == 0.0) return;
 
-    const double factor = std::pow(kZoomFactorPerNotch, steps);
+    const double factor = std::pow(kZoomFactorPerNotch, steps * zoomSpeed_);
 
     if (ortho_) {
         // Parallel projection: scaling about the cursor is exactly a translation
@@ -147,6 +155,32 @@ void Camera::focus(const glm::dvec3& center, double radius)
     radius = std::max(radius, 1e-4);
     distance_ = std::clamp(radius / std::tan(fovY_ * 0.5) * 1.3, kMinDistance, kMaxDistance);
     orthoHeight_ = std::clamp(radius * 2.6, kMinOrthoHeight, kMaxOrthoHeight);
+}
+
+void Camera::groundFrame(glm::dvec3& focus, double& height) const
+{
+    focus = target_;
+    height = viewHeight();
+
+    // Within about a degree of level there is no ground ahead worth centring
+    // on: the intersection is at the horizon, so keep the target's own column.
+    const glm::dvec3 direction = forward();
+    if (direction.z > -0.017) return;
+
+    const glm::dvec3 origin = ortho_ ? target_ - direction * distance_ : eye();
+    if (!(origin.z > 0.0)) return;  // the ground is not below the view
+
+    const double depth = -origin.z / direction.z;
+    if (!(depth > 0.0)) return;
+
+    focus = origin + direction * depth;
+    focus.z = 0.0;
+
+    // The view height at that depth, stretched along the ground by the viewing
+    // angle. Near a level view the stretch is capped so the cells keep a
+    // readable size instead of collapsing to a couple of lines per screen.
+    const double projected = ortho_ ? orthoHeight_ : 2.0 * depth * std::tan(fovY_ * 0.5);
+    height = projected / std::max(-direction.z, 0.25);
 }
 
 double Camera::halfHeightAtTarget() const
@@ -237,6 +271,12 @@ glm::dvec3 Camera::viewPlanePoint(const glm::dvec2& cursorPixels) const
 glm::mat4 Camera::viewMatrix() const
 {
     return glm::mat4(glm::lookAt(eye(), target_, glm::dvec3(0.0, 0.0, 1.0)));
+}
+
+glm::mat4 Camera::viewMatrixRelative(const glm::dvec3& reference) const
+{
+    return glm::mat4(glm::lookAt(eye() - reference, target_ - reference,
+                                 glm::dvec3(0.0, 0.0, 1.0)));
 }
 
 glm::mat4 Camera::projectionMatrix() const

@@ -37,6 +37,7 @@ checks use a separate offscreen harness.
 | Perspective/parallel | View menu |
 | Frame model | View -> Zoom Extents |
 | X-ray on/off | Settings -> X-Ray, or Ctrl+Shift+X |
+| Preferences (camera speed, display) | Settings -> Preferences..., or Ctrl+, |
 | Context menu | Right-click an object or empty ground |
 | Cancel the current tool action | Esc, or choose Cancel Current Tool from the context menu |
 | Leave a component being edited | Esc (once nothing is in progress), or Finish Component Edit |
@@ -56,6 +57,17 @@ The closest zoom keeps roughly 5 mm of world height visible. This is intentional
 1 mm edit is large and precise on screen, while the camera still has enough depth and picking range
 to draw and push/pull thin geometry reliably. Shift + wheel remains useful for approaching that
 limit in smaller steps.
+
+How fast the view moves is adjustable in **Settings -> Preferences** (Ctrl+,), which is split into
+three tabs: **Camera**, **Display** and **Key bindings**. Each camera control names the gesture it
+govers: **Orbit (middle-drag)** is given in degrees of turn per pixel of drag, and **Pan (Shift +
+middle-drag)** and **Zoom (wheel)** are multipliers on their natural behaviour, so the Shift +
+middle-drag pan is tuned with the same Pan setting. The **Key bindings** tab lists every tool with
+the key that selects it; click a key and press a new one to rebind the tool, or clear it to leave
+that tool to the palette. Everything is saved for the next session; Restore Defaults in the dialog
+brings back the shipped values, including the original keys. The defaults are calm, about a quarter of a degree per pixel, and the mouse distance is
+measured in screen pixels, so an orbit turns at the same rate on a scaled display as on an ordinary
+one.
 
 ## Tools
 
@@ -89,6 +101,12 @@ so the snap or anchor marker under the cursor stays visible while you aim. The E
 tools carry a small badge in the cursor's lower-right corner so they are recognisable at a glance;
 Select and no-tool mode keep the ordinary arrow. **Settings -> Cursor Dot** adds a tiny dot at the
 hotspot for very precise aiming — it is smaller than a snap marker, so the marker still shows.
+
+A point where a line ends, or where a click lands part-way along an edge, stays in the model as a
+real vertex even if the line itself adds nothing: the edge is split there. Selecting that point
+selects the vertex, and deleting it joins the edge back up without touching the faces around it, so
+a point left behind by an abandoned line can be removed on its own instead of taking the edge — and
+whatever meets along it — with it.
 
 A rectangle or circle that was just drawn can still be corrected: type new dimensions and the shape
 is resized in place. The same goes for a finished push/pull: type a distance and the extrusion or
@@ -129,6 +147,10 @@ surfaces meet without a second, hidden copy of the same face.
 A face with openings is a ring, and every boundary gets its own wall: pulling it up builds a hollow
 ring-shaped solid whose cap has the same opening. A ring that is already stitched to neighbouring
 faces gets a detached ring volume instead, so the neighbours are not folded into the opening.
+
+While a push/pull is in progress the distance is shown at the cursor, in the same box the line tool
+uses for a length. A negative distance is a push and keeps its sign, so the readout also says which
+way the face is going.
 
 While a push/pull is in progress, the drag snaps onto the plane of any parallel face when it comes
 within a few pixels of it, and that face is tinted. This is how one half of a split face is pulled
@@ -197,14 +219,31 @@ that is itself part of an opening's boundary is still refused.
   through the base point do **not** capture it, so a piece can be set down between the axes; the
   arrow-key lock is the deliberate way to hold a move to one axis. Snapping to a vertex, an edge,
   a midpoint or a face still applies as before.
-- To move something up or down, press **Up** to lock the blue axis, then drag or type a distance.
-  Up-arrow again releases the lock.
-- Hold **Ctrl** while moving for a free move: the cursor's height decides the elevation, so the
-  selection can be taken below the ground. Over empty ground the vertical position of the cursor
-  sets the height; a snap on real geometry still wins, so a Ctrl move lands exactly on a face,
-  edge, or vertex at any height. When the view is level enough that the cursor never meets the
+- The selection never snaps to the geometry it is moving. Its own corners and edges sit exactly
+  where the pointer started, so treating them as targets held the object still for the first few
+  pixels and then pulled it onto itself; only the rest of the model is a snap target.
+- The selection keeps following the pointer where the view gives it no ground to stand on. Above
+  the horizon the cursor ray meets neither the ground nor a face, and a move then slides in the
+  plane facing the camera instead of stopping where it was.
+- **Drag up** from where you grabbed and the selection lifts straight up, no key needed: the drag
+  leaves the grab point steeply upward, so it runs along the blue axis through that point. Keep
+  dragging back down the same column and the selection comes down again. The blue axis is drawn
+  while the lift is active, and the status bar reads how far up or down it has gone. A sideways or
+  diagonal drag still slides the selection across the ground at the height it started at.
+- Once it is off the floor a lift snaps like any other move: another object's corner, midpoint,
+  edge or point within reach under the cursor becomes the landing point, at that point's own
+  height, so an object can be set down exactly on another one without typing a distance. Away from
+  geometry the lift stays on the blue axis through the grab point.
+- While a selection is below the ground the status bar says how far below it is, so an object
+  under the floor is never mistaken for one standing on it.
+- A plain lift stops when the lowest part of the selection reaches the ground. Hold **Ctrl** for
+  that: it is the free move, and the only way below the ground. Over empty ground the cursor's
+  height sets the elevation; a snap on real geometry still wins, so a Ctrl move lands exactly on a
+  face, edge, or vertex at any height. When the view is level enough that the cursor never meets the
   ground, the selection travels in the plane facing the camera instead, so a free move still goes
   sideways and up together. Release Ctrl to return to moving along the ground.
+- **Up** locks the blue axis explicitly, for a vertical move that does not start with an upward
+  drag, and typing a distance then applies to it; Up-arrow again releases the lock.
 - Move preserves planar faces. A move that would bend a connected face is refused and leaves the
   document unchanged.
 
@@ -281,8 +320,11 @@ move the boundary outward, negative inward (for example `-10`). The face is reti
 boundary stays one face and a ring of quads fills the space out to the original or new boundary, so
 a face that is part of a box keeps the solid closed. Every boundary of a face with openings offsets
 together: growing the face moves the outer boundary out and shrinks its openings, and shrinking it
-moves the outer boundary in and grows the openings. An offset that would collapse the face, turn
-it inside out, or make the boundary cross itself is refused and changes nothing.
+moves the outer boundary in and grows the openings. An opening that another face fills - a shape
+drawn inside a larger face leaves a ring around it - is not an outline of that surface, so it stays
+where it is and only the outer boundary moves: offsetting a plate with a rectangle drawn in it
+grows or shrinks the plate and leaves the rectangle alone. An offset that would collapse the face,
+turn it inside out, or make the boundary cross itself is refused and changes nothing.
 
 ### Tape Measure
 
@@ -443,7 +485,10 @@ suffixes override the active unit; supported suffixes include `mm`, `cm`, `m`, `
 
 The grid is a visual scale aid, not an input unit. It normally shows whole-millimetre cells, and
 when the view gets closer than about 20 mm it subdivides (0.5, 0.2, 0.1 mm cells) so the lines stay
-readable during close-up work. Typed values and readouts still use whole millimetres.
+readable during close-up work. Typed values and readouts still use whole millimetres. The ground is
+built around the part of it under the centre of the view rather than around the point you are
+orbiting, so zooming into a box top or another raised face keeps the grid across the visible
+ground instead of letting it drop out around the model.
 
 ## Current limits
 
@@ -468,6 +513,9 @@ group-level transform.
   dissolves that opening. Fillet, coplanar merging, and cuts that run through an opening still
   refuse rather than guess at new topology. Scale handles are not implemented; per-axis scaling is
   typed only.
+- Two fillets that meet at a corner share a face there instead of blending into a rounded one. The
+  second fillet goes through while its radius fits the first fillet's arc segments; a larger radius
+  is refused. When a fillet is refused, the status line says which limit it hit.
 - There is no SketchUp file compatibility, parametric history, materials, or web stack.
 
 For architecture and design constraints, see [PROJECT_GUIDE.md](PROJECT_GUIDE.md). For the current

@@ -796,11 +796,11 @@ int Document::offsetFace(int face, double distance)
     return inner;
 }
 
-int Document::filletEdge(int halfEdge, double radius, int segments)
+int Document::filletEdge(int halfEdge, double radius, int segments, FilletRefusal* refusal)
 {
     const Snapshot before = snapshot();
     const SelectionIds selected = selectionIds();
-    const int firstFace = mesh_.filletEdge(halfEdge, radius, segments);
+    const int firstFace = mesh_.filletEdge(halfEdge, radius, segments, refusal);
     if (firstFace < 0) return -1;
 
     reconcileEntities(selected);
@@ -1035,9 +1035,22 @@ bool Document::deleteSelection()
             changed = true;
             dissolved = true;
         }
-        // A line was dissolved. Whatever remains of the vertex is boundary
-        // another face still needs, so it stays instead of taking faces along.
-        if (dissolved) continue;
+        if (dissolved) {
+            // The line the point ended is gone. If what is left is a point in
+            // the middle of an edge, the split goes with it: the two halves join
+            // back into one edge instead of leaving a stray vertex behind.
+            const int remaining = mesh_.vertexIndexById(vertexId);
+            if (remaining >= 0 && mesh_.eraseSplitVertex(remaining)) changed = true;
+            continue;
+        }
+
+        // A point placed on an edge splits it even when nothing was drawn to it.
+        // Deleting that point joins the edge back up; the faces around it stay.
+        const int splitVertex = mesh_.vertexIndexById(vertexId);
+        if (splitVertex >= 0 && mesh_.eraseSplitVertex(splitVertex)) {
+            changed = true;
+            continue;
+        }
 
         // No seam runs through this vertex, so it is a corner of the surface:
         // deleting it removes the faces around it, as before.
@@ -1185,6 +1198,35 @@ bool Document::addEdgeInternal(const Vec3& a, const Vec3& b)
     const Vec3 end = snap(b);
     if (glm::distance(start, end) <= kWeldTolerance) return false;
 
+    // A line's endpoint that lands in the middle of an edge splits it. Without
+    // that the line leaves a T-junction: no vertex at the point, so it cannot be
+    // selected, moved or deleted on its own, and an erase near it takes the
+    // whole edge and the faces that meet along it. The split happens even when
+    // the line itself adds nothing, so the point the user aimed at remains.
+    const auto splitUnder = [this](const Vec3& point) {
+        for (int halfEdge = 0; halfEdge < mesh_.halfEdgeCount(); ++halfEdge) {
+            const HalfEdge& edge = mesh_.halfEdges()[halfEdge];
+            if (edge.next < 0) continue;
+            const Vec3 from = mesh_.vertices()[edge.origin].position;
+            const Vec3 to = mesh_.vertices()[mesh_.halfEdges()[edge.next].origin].position;
+            if (glm::distance(from, to) <= kOnEdgeTolerance) continue;
+
+            Vec3 closest;
+            if (distanceToSegment(from, to, point, &closest) > kOnEdgeTolerance) continue;
+            // Only the interior: at an endpoint the vertex is already there.
+            if (glm::distance(closest, from) <= kOnEdgeTolerance ||
+                glm::distance(closest, to) <= kOnEdgeTolerance)
+                continue;
+            return mesh_.splitEdge(halfEdge, closest) >= 0;
+        }
+        return false;
+    };
+    // A split is a change even when the line itself turns out to be already
+    // drawn, so it gets its own undo step instead of mutating silently.
+    bool split = false;
+    if (splitUnder(start)) split = true;
+    if (splitUnder(end)) split = true;
+
     // A segment that runs along an existing edge is already there. Storing it
     // again would draw the line twice, leave a stray copy in the saved file and
     // (for a short piece of a boundary) split nothing but insert duplicate
@@ -1196,7 +1238,7 @@ bool Document::addEdgeInternal(const Vec3& a, const Vec3& b)
         const Vec3 edgeB = mesh_.vertices()[mesh_.halfEdges()[edge.next].origin].position;
         if (distanceToSegment(edgeA, edgeB, start, nullptr) <= kOnEdgeTolerance &&
             distanceToSegment(edgeA, edgeB, end, nullptr) <= kOnEdgeTolerance)
-            return false;
+            return split;
     }
 
     // Cutting an existing face is the SketchUp behaviour: the edge becomes real
@@ -1230,7 +1272,7 @@ bool Document::addEdgeInternal(const Vec3& a, const Vec3& b)
                           glm::distance(existing.b, end) <= kWeldTolerance;
         const bool reversed = glm::distance(existing.a, end) <= kWeldTolerance &&
                               glm::distance(existing.b, start) <= kWeldTolerance;
-        if (same || reversed) return false;
+        if (same || reversed) return split;
     }
 
     looseEdges_.push_back(Segment{start, end});
@@ -1708,6 +1750,44 @@ void Document::bounds(Vec3& min, Vec3& max) const
         }
     }
     if (!any) min = max = Vec3(0.0);
+}
+
+bool Document::selectionLowestZ(double* lowest) const
+{
+    if (!lowest) return false;
+
+    bool found = false;
+    const auto consider = [&](const Vec3& position) {
+        if (!found || position.z < *lowest) *lowest = position.z;
+        found = true;
+    };
+
+    for (int face : selection_.faces) {
+        if (face < 0 || face >= mesh_.faceCount()) continue;
+        for (const std::vector<int>& loop : mesh_.faceLoops(face)) {
+            for (int vertex : loop) {
+                if (vertex < 0 || vertex >= mesh_.vertexCount()) continue;
+                consider(mesh_.vertices()[vertex].position);
+            }
+        }
+    }
+    for (int edge : selection_.edges) {
+        if (edge < 0 || edge >= mesh_.halfEdgeCount()) continue;
+        const HalfEdge& half = mesh_.halfEdges()[edge];
+        if (half.next < 0) continue;
+        const int destination = mesh_.halfEdges()[half.next].origin;
+        consider(mesh_.vertices()[half.origin].position);
+        consider(mesh_.vertices()[destination].position);
+    }
+    for (int vertex : selection_.vertices) {
+        if (vertex < 0 || vertex >= mesh_.vertexCount()) continue;
+        consider(mesh_.vertices()[vertex].position);
+    }
+    for (int point : selection_.points) {
+        if (point < 0 || point >= static_cast<int>(points_.size())) continue;
+        consider(points_[static_cast<std::size_t>(point)].position);
+    }
+    return found;
 }
 
 }  // namespace wb

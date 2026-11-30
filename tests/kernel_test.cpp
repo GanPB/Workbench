@@ -46,6 +46,17 @@ void checkValid(const wb::Mesh& mesh, const char* when)
         check(false, std::string("mesh is invalid ") + when + ": " + error);
 }
 
+/// Half-edges with no twin: the rim of an opening, or a T-junction left behind
+/// by a split that only one of the two faces on an edge was told about. A
+/// closed solid has none, and `validate` cannot see them.
+int freeHalfEdges(const wb::Mesh& mesh)
+{
+    int count = 0;
+    for (const wb::HalfEdge& edge : mesh.halfEdges())
+        if (edge.twin < 0) ++count;
+    return count;
+}
+
 /// Signed volume of a closed, outward-wound triangle soup.
 double volumeOf(const wb::RenderMesh& renderMesh)
 {
@@ -944,8 +955,12 @@ void testFilletingEdges()
     }
     check(edgeToFillet >= 0, "found vertical edge on box corner");
 
-    // Refuse an over-large radius.
-    check(box.filletEdge(edgeToFillet, 1.5, 4) == -1, "over-large radius is refused");
+    // Refuse an over-large radius, and say why.
+    wb::FilletRefusal bigRefusal = wb::FilletRefusal::None;
+    check(box.filletEdge(edgeToFillet, 1.5, 4, &bigRefusal) == -1,
+          "over-large radius is refused");
+    check(bigRefusal == wb::FilletRefusal::RadiusTooLarge,
+          "the refusal names the over-large radius");
     checkValid(box, "after refused fillet");
     check(box.faceCount() == 6, "refused fillet leaves face count unchanged");
 
@@ -971,6 +986,47 @@ void testFilletingEdges()
     sheet.addFaceWelded({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(1.0, 0.0, 0.0),
                          wb::Vec3(1.0, 1.0, 0.0), wb::Vec3(0.0, 1.0, 0.0)});
     check(sheet.filletEdge(0, 0.1, 4) == -1, "border edge without twin is refused");
+
+    // A second fillet on an edge that ends at the first one. The kernel can
+    // either round it or refuse it, depending on how it sits against the first
+    // fillet's strip; what it must not do is apply half an edit. Both outcomes
+    // are pinned here.
+    int topEdge = -1;
+    for (int h = 0; h < box.halfEdgeCount(); ++h) {
+        const wb::HalfEdge& edge = box.halfEdges()[h];
+        if (edge.twin < 0) continue;
+        const wb::Vec3& p0 = box.vertices()[edge.origin].position;
+        const wb::Vec3& p1 = box.vertices()[box.halfEdges()[edge.twin].origin].position;
+        // The first fillet shortened this edge: it now starts where the arc
+        // meets the wall, at (1, 0.2, 1), and runs to the far corner.
+        if ((near(p0.x, 1.0) && near(p0.z, 1.0) && near(p0.y, 0.2) &&
+             near(p1.x, 1.0) && near(p1.z, 1.0) && near(p1.y, 1.0)) ||
+            (near(p1.x, 1.0) && near(p1.z, 1.0) && near(p1.y, 0.2) &&
+             near(p0.x, 1.0) && near(p0.z, 1.0) && near(p0.y, 1.0))) {
+            topEdge = h;
+            break;
+        }
+    }
+    check(topEdge >= 0, "found the top edge that ends at the fillet");
+
+    // A radius too large for the first fillet's arc segments is refused, and the
+    // refusal says which limit it hit.
+    wb::FilletRefusal cornerRefusal = wb::FilletRefusal::None;
+    check(box.filletEdge(topEdge, 0.5, 4, &cornerRefusal) == -1,
+          "a second fillet that does not fit the rounded corner is refused");
+    check(cornerRefusal == wb::FilletRefusal::RadiusTooLarge,
+          "the refusal names the radius against the neighbouring edges");
+    checkValid(box, "the box is untouched after the corner refusal");
+    check(box.faceCount() == 10, "the refused corner fillet changes nothing");
+
+    // With a radius that fits, the second fillet goes through and the first
+    // fillet's strip supplies the end cap. That is not a true blend surface —
+    // the corner is a shared face, not a rounded patch — but the result is a
+    // closed, valid mesh.
+    check(box.filletEdge(topEdge, 0.05, 4) >= 0,
+          "a second fillet that fits the rounded corner is applied");
+    checkValid(box, "the mesh stays valid after the second fillet");
+    check(box.faceCount() == 14, "the second fillet adds four more faces");
 }
 
 /// A face can carry several inner boundaries, and the render mesh leaves the
@@ -1091,6 +1147,51 @@ void testOffsetAndPushOnAHoledFace()
     checkValid(solid, "after extruding a holed face");
 }
 
+/// A plate with a shape drawn inside it is a ring plus the drawn face. That
+/// opening is filled, so it is not an outline of the surface: an offset moves
+/// the outer boundary and leaves the drawn square where it is.
+void testOffsetWithAFilledOpening()
+{
+    const std::vector<wb::Vec3> outer = {wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(10.0, 0.0, 0.0),
+                                        wb::Vec3(10.0, 10.0, 0.0), wb::Vec3(0.0, 10.0, 0.0)};
+    const std::vector<wb::Vec3> drawn = {wb::Vec3(4.0, 4.0, 0.0), wb::Vec3(6.0, 4.0, 0.0),
+                                        wb::Vec3(6.0, 6.0, 0.0), wb::Vec3(4.0, 6.0, 0.0)};
+    const auto makePlate = [&] {
+        wb::Mesh mesh;
+        mesh.addFaceWelded(outer);
+        mesh.splitFaceByInnerLoop(0, drawn);
+        return mesh;
+    };
+
+    wb::Mesh plate = makePlate();
+    check(plate.faceCount() == 2 && plate.faceHasHoles(0),
+          "the plate is a ring plus the drawn fill, got " + topology(plate));
+
+    check(plate.offsetFace(0, 0.5) >= 0, "a plate with a filled opening offsets outward");
+    check(plate.faceHasHoles(0) && plate.faceLoops(0).size() == 2,
+          "the ring keeps its opening");
+    check(plate.faceCount() == 6,
+          "only the outer boundary gains ring quads, got " + topology(plate));
+    check(near(areaOf(wb::triangulate(plate)), 121.0, 1e-9),
+          "the plate covers 11x11 with the drawn square in place, got " +
+              std::to_string(areaOf(wb::triangulate(plate))));
+    checkValid(plate, "after offsetting a plate with a filled opening");
+
+    wb::Mesh inward = makePlate();
+    check(inward.offsetFace(0, -1.0) >= 0, "the plate offsets inward too");
+    check(near(areaOf(wb::triangulate(inward)), 100.0, 1e-9),
+          "the plate still covers its original 10x10 once, got " +
+              std::to_string(areaOf(wb::triangulate(inward))));
+    checkValid(inward, "after an inward offset with a filled opening");
+
+    wb::Mesh refused = makePlate();
+    check(refused.offsetFace(0, -4.5) < 0,
+          "an inward offset that would cross the drawn square is refused");
+    check(refused.faceCount() == 2 && near(areaOf(wb::triangulate(refused)), 100.0, 1e-9),
+          "a refused offset leaves the plate alone");
+    checkValid(refused, "after a refused offset past a filled opening");
+}
+
 /// Drawing across a face boundary subdivides the union instead of stacking a
 /// second coplanar face over the first.
 void testPolygonCrossingAFaceBoundary()
@@ -1184,6 +1285,42 @@ void testSplittingAndErasingHoleBoundaries()
     check(near(areaOf(wb::triangulate(dissolve)), 100.0, 1e-9),
           "the healed face covers the whole sheet");
     checkValid(dissolve, "after dissolving an opening");
+}
+
+/// A vertex inserted in the middle of an edge can be taken out again: the two
+/// halves join back into one edge and nothing else moves.
+void testErasingASplitVertex()
+{
+    wb::Mesh box = wb::makeBox(1.0);
+    checkValid(box, "before the split");
+
+    int edge = -1;
+    for (int h = 0; h < box.halfEdgeCount(); ++h) {
+        const wb::HalfEdge& candidate = box.halfEdges()[h];
+        if (candidate.twin < 0) continue;
+        const wb::Vec3 a = box.vertices()[candidate.origin].position;
+        const wb::Vec3 b = box.vertices()[box.halfEdges()[candidate.next].origin].position;
+        if (near(a.z, 1.0) && near(b.z, 1.0)) {
+            edge = h;
+            break;
+        }
+    }
+    check(edge >= 0, "found a top edge to split");
+
+    const int vertex = box.splitEdge(edge, wb::Vec3(0.5, 0.4, 1.0));
+    check(vertex >= 0, "the edge splits at a point along it");
+    check(box.vertexCount() == 9, "splitting adds one vertex");
+    checkValid(box, "after the split");
+
+    check(box.eraseSplitVertex(vertex), "the split vertex can be erased");
+    check(box.vertexCount() == 8, "erasing it removes the vertex");
+    check(box.faceCount() == 6, "the faces are untouched by the erase");
+    checkValid(box, "after erasing the split vertex");
+
+    // A corner is not a split point: erasing is refused rather than reshaping
+    // the box.
+    check(!box.eraseSplitVertex(0), "a box corner is not a split vertex");
+    checkValid(box, "a refused erase leaves the box alone");
 }
 
 /// A face with an opening can be filleted on its outer boundary; the opening
@@ -1285,6 +1422,99 @@ void testMergingCoplanarFacesWithHoles()
     checkValid(filled, "after merging a filled opening");
 }
 
+/// A shape drawn inside a face is carried by the surrounding face as a hole, so
+/// a push on the shape reaches that neighbour only through its inner boundary.
+/// It has to stand a step on the shape instead of trying to drag the hole.
+void testPushingAFaceDrawnInsideAnother()
+{
+    wb::Mesh box = wb::makeBox(wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(2.0, 2.0, 2.0));
+    int top = -1;
+    for (int face = 0; face < box.faceCount(); ++face)
+        if (box.faceNormal(face).z > 0.99) top = face;
+    check(top >= 0, "the box has a top face");
+
+    const int patch = box.splitFaceByInnerLoop(
+        top, {wb::Vec3(0.5, 0.5, 2.0), wb::Vec3(1.5, 0.5, 2.0), wb::Vec3(1.5, 1.5, 2.0),
+              wb::Vec3(0.5, 1.5, 2.0)});
+    check(patch >= 0, "a 1 x 1 square is drawn inside the top face");
+    check(box.faceCount() == 7, "the top becomes a ring plus the square, got " +
+                                    topology(box));
+    check(box.faceHasHoles(top), "the ring carries the square as an opening");
+    check(freeHalfEdges(box) == 0, "the box is closed after the drawing, " +
+                                       std::to_string(freeHalfEdges(box)) + " free half-edges");
+
+    check(box.extrudeFace(patch, 0.5) >= 0,
+          "the square drawn inside the top face can be pushed");
+    check(box.faceCount() == 11, "the push stands four walls and a cap, got " +
+                                     topology(box));
+    check(freeHalfEdges(box) == 0, "the pushed figure is closed");
+    check(near(volumeOf(wb::triangulate(box)), 8.5, 1e-9),
+          "the box plus a 1 x 1 x 0.5 step, got " +
+              std::to_string(volumeOf(wb::triangulate(box))));
+    checkValid(box, "after pushing a face drawn inside another");
+}
+
+/// A shape whose corners land on the face's boundary has to split the wall
+/// across that boundary at the same points; otherwise the solid keeps a
+/// T-junction where the two faces no longer share their edges.
+void testShapeTouchingAFaceBoundaryStaysWatertight()
+{
+    wb::Mesh box = wb::makeBox(wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(2.0, 2.0, 2.0));
+    int top = -1;
+    for (int face = 0; face < box.faceCount(); ++face)
+        if (box.faceNormal(face).z > 0.99) top = face;
+    check(top >= 0, "the box has a top face");
+
+    // Both right-hand corners of the rectangle sit on the top face's +X edge.
+    const int first = box.splitFaceByPolygon(
+        top, {wb::Vec3(1.0, 0.5, 2.0), wb::Vec3(2.0, 0.5, 2.0), wb::Vec3(2.0, 1.5, 2.0),
+              wb::Vec3(1.0, 1.5, 2.0)});
+    check(first >= 0, "a rectangle touching the top edge splits the top face");
+    check(box.faceCount() == 7, "the top becomes two faces, got " + topology(box));
+    check(freeHalfEdges(box) == 0, "the wall is split with the top, " +
+                                       std::to_string(freeHalfEdges(box)) + " free half-edges");
+    check(near(volumeOf(wb::triangulate(box)), 8.0, 1e-9),
+          "the solid keeps its volume, got " +
+              std::to_string(volumeOf(wb::triangulate(box))));
+    checkValid(box, "after a rectangle touching a face boundary");
+}
+
+/// A shape drawn across the edge of a solid cannot hang off it: the wall's edge
+/// already has two faces, so an overhanging cell would need a third and the
+/// half-edge structure cannot hold one. Such a cell used to be kept, leaving
+/// the solid torn open at the wall; the shape is cut at the edge instead.
+void testShapeOverASolidEdgeIsCutAtTheEdge()
+{
+    wb::Mesh box = wb::makeBox(wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(2.0, 2.0, 2.0));
+    int top = -1;
+    for (int face = 0; face < box.faceCount(); ++face)
+        if (box.faceNormal(face).z > 0.99) top = face;
+    check(top >= 0, "the box has a top face");
+
+    // Half on the top, half past the +Y edge and in mid-air.
+    const int first = box.splitFaceByPolygon(
+        top, {wb::Vec3(0.5, 0.5, 2.0), wb::Vec3(1.5, 0.5, 2.0), wb::Vec3(1.5, 2.5, 2.0),
+              wb::Vec3(0.5, 2.5, 2.0)});
+    check(first >= 0, "a rectangle over the edge splits the top face");
+    check(box.faceCount() == 7, "the top is cut in two and the overhang is dropped, got " +
+                                    topology(box));
+    check(freeHalfEdges(box) == 0, "the solid is watertight, " +
+                                       std::to_string(freeHalfEdges(box)) + " free half-edges");
+    check(near(areaOf(wb::triangulate(box)), 24.0, 1e-9),
+          "the surface is the box's own, got " +
+              std::to_string(areaOf(wb::triangulate(box))));
+    check(near(volumeOf(wb::triangulate(box)), 8.0, 1e-9),
+          "the solid keeps its volume, got " +
+              std::to_string(volumeOf(wb::triangulate(box))));
+    checkValid(box, "after a rectangle across a solid's edge");
+
+    // What is left of the drawn shape is its own face, so it can be pushed.
+    int patch = -1;
+    for (int face = 0; face < box.faceCount(); ++face)
+        if (box.faceNormal(face).z > 0.99 && box.faceLoop(face).size() == 4) patch = face;
+    check(patch >= 0, "the drawn patch is its own face");
+}
+
 }  // namespace
 
 int main()
@@ -1312,10 +1542,15 @@ int main()
     testNoOpEditsAndRefusedFaces();
     testMultipleHoles();
     testOffsetAndPushOnAHoledFace();
+    testOffsetWithAFilledOpening();
     testPolygonCrossingAFaceBoundary();
     testSplittingAndErasingHoleBoundaries();
     testFilletingAHoledFace();
+    testErasingASplitVertex();
     testMergingCoplanarFacesWithHoles();
+    testPushingAFaceDrawnInsideAnother();
+    testShapeTouchingAFaceBoundaryStaysWatertight();
+    testShapeOverASolidEdgeIsCutAtTheEdge();
 
     if (g_failures == 0) {
         std::printf("kernel_test: PASS\n");

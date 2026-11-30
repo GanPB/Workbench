@@ -2,27 +2,828 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
-Last updated: 2026-11-27 (session 82: reconcile local and upstream history)
+Last updated: 2026-11-30 (session 97: the local documentation commit joins upstream)
 Current milestone: **M1–M6 — done**, edge fillets and multi-loop holes implemented
 Next milestone: reusable component instances and independent component definitions
 
-## Session 82 — reconcile local and upstream history
+## Session 97 — the local documentation commit joins upstream
 
-Merged the three commits from `origin/main` with the local documentation commit. Git resolved the
-documentation overlap automatically; no conflict markers or unmerged paths remain. The merged
-changes add standalone-point snapping, line-endpoint healing, and whole-component selection for
-Move, Rotate and Scale.
+`main` carried one commit of its own (session 82's note that the earlier history reconciliation was
+clean and that the checks were re-run) while `origin/main` had gone on to session 96. Merging the
+branch conflicted in this file only: both sides rewrite the header and add a section at the top, so
+there is no line order that keeps both. Resolved by taking upstream's file, which is a superset of
+everything else here, and recording the merge in this section instead of the older note; the
+session 82 correction it carried still holds (the render check gets a GL context and the suite is
+6/6, not the 5/6 recorded on the branch that could not open one). Nothing outside this file
+conflicted, and no code was touched by the merge.
+
+### Verification
+
+```
+cmake --build build        -> succeeds
+ctest --output-on-failure  -> 6/6 passed (render_smoke included)
+```
+
+## Next up (not started)
+
+1. **No blend surface where two fillets meet.** A second fillet on an edge that ends at a rounded
+   corner goes through only while its radius fits the first fillet's arc segments, and the corner is
+   then a shared face rather than a rounded patch. Larger radii are refused, and now say so.
+   Sessions 87 and 94.
+2. **A guide in front of a face cannot be erased.** The eraser picks the face before the guide
+   list. Session 87, defect 5.
+3. **A recess under a drawn shape.** A push into a face drawn inside another is still refused:
+   only the forward step is built, so the shape can be raised but not sunk. A recess needs walls
+   that drop into the solid and a floor that follows.
+4. **A face as a lift target.** A lift now takes vertices, midpoints, edges, points and guides; a
+   face under the cursor still means the base's vertical axis, so landing a lifted object *onto* a
+   face needs a typed distance.
+5. **The below-ground note with no tool.** The sentence is part of the tool prompt, so it appears
+   while a tool is active and not in navigation mode. Moving it out of the prompt would report it
+   for the selection at any time.
+
+## Session 96 — one look for the whole window
+
+The side panels and the floating tool palette already had a palette of their own (#f7f9fc cards,
+#273449 ink, #d7dfea borders, the tool blue #3a60a8), but the menus, the status bar, the strip
+under the canvas, buttons, group boxes, lists and scroll bars were still platform defaults.
+
+- New `src/ui/AppStyle.h/.cpp`: `applyAppStyle(QApplication&)` sets one application stylesheet
+  built from those colours, called from `main.cpp`. The panels and palettes keep their local
+  stylesheets, which still win where they apply; this is the floor under them.
+- Menus and the menu bar: white with the panel ink and a blue-grey selection. The status bar and a
+  new `#bottomBar` strip (units and measurements) are white with a hairline top border, so the
+  strip reads as chrome instead of floating on the drawing.
+- Buttons: soft blue-grey with 7 px corners and an accent border on the default button. Group
+  boxes: white cards with a 10 px corner and the title in the margin, which is what the
+  Preferences pages needed. Lists, tables, headers and scroll bars: white fields, hairline
+  borders, slim rounded handles.
+- Among inputs, only the plain text fields (`QLineEdit`, `QKeySequenceEdit`) are restyled. Styling
+  a spin box or combo box field drops its sub-control arrows unless each arrow is supplied as an
+  image; the first rendered check showed the camera speed boxes with no step buttons at all, so
+  those two keep the platform's look.
+
+Seen, not assumed: `build/probe/prefs_probe.cpp --styled` renders the Preferences pages, and
+`build/probe/ui_probe.cpp` renders the whole window (it closes the viewport's "could not start"
+box, which is what had been blocking the grab). Both were looked at. The first pass caught the
+missing spin arrows; the second confirmed the bottom strip, menus and status bar.
+
+Verified: `cmake --build build` clean, `ctest --output-on-failure` 6/6, and the application still
+starts under `QT_QPA_PLATFORM=offscreen` and stays up.
+
+Limits: the offscreen platform cannot give `QOpenGLWidget` a surface, so the canvas is blank in
+the grabs and only the chrome was seen; no menu was opened, and no dialog was used with the mouse.
+A panel can appear at the top left in the first frame of a window that was laid out before it had a
+size (the probe showed this); resizing puts it back on the right, and the real window lays out on
+show.
+
+## Session 95 — push/pull readout, tabbed preferences, points on edges
+
+Three requests, each with a defect behind it.
+
+- **Push/pull reads out its distance.** The floating cursor label existed only for the line tool.
+  It now also shows the live push/pull distance, signed, so a push reads negative; the label is the
+  same box in the same place as the line length.
+- **Preferences has tabs.** Camera, Display and Key bindings instead of one column. The key tab
+  lists every implemented tool with a `QKeySequenceEdit`. Bindings live on the palette actions and
+  are saved as `shortcuts/<tool name>` in `QSettings`; a tool with nothing saved keeps the built-in
+  key. The tool list and its built-in keys are one table (`kTools`), so the dialog does not carry a
+  second copy that can drift, and `MainWindow::applyToolShortcuts` keeps tooltips in step. The
+  pages are a list down the left side (`QListWidget` plus a `QStackedWidget`) rather than a tab bar,
+  so the names read horizontally and another page costs one row of a list that scrolls instead of a
+  slice of the dialog's width. The page list is styled with the tool palette's blue for hover and
+  selection; the dialog was rendered offscreen (`build/probe/prefs_probe.cpp` writes
+  `prefs_page0..2.png`) and looked at, which removed a first-row highlight on the key table that
+  read as a selection.
+- **A point a line leaves on an edge is real geometry.** `Document::addEdgeInternal` now splits any
+  mesh edge that a drawn endpoint lands on, even when the line itself adds nothing (a piece of an
+  existing edge), and returns "changed" so the split records its own undo step. `Mesh::eraseSplitVertex`
+  is the inverse: a vertex that is the shared end of exactly two collinear edges with the same two
+  faces is removed and the halves join; anything else is refused. `Document::deleteSelection` uses it
+  after dissolving the line through the point, and, when there is no line, in place of the old
+  "remove the faces around the vertex" fallback.
+
+Measured with `build/probe/onedge_probe.cpp` (not committed). Before: a line from (0,0,2) to
+(2,1,2) left no vertex at the point, clicking there selected the whole edge, and erasing it took the
+box from 6 faces to 4. After: the point is a vertex, selecting it selects that vertex, and deleting
+it heals the box to 6 faces and 8 vertices. In the collinear case (a to a point on the edge a sits
+on) only the split remains, and deleting it gives 6 faces / 8 vertices instead of 4 / 8.
+
+The dialog was driven through `build/probe/prefs_probe.cpp` (not committed): it prints the tabs
+(Camera, Display, Key bindings), the key table, and a read-back of the settings after rebinding a
+tool to Ctrl+L.
+
+New tests: `kernel_test::testErasingASplitVertex`, `tools_test::pointOnAnEdgeSurvivesAndDeletes`,
+and the reworked `tools_test::lineAlongAnEdgeDoesNotDuplicateIt` (a whole edge still changes
+nothing; a piece of a boundary now leaves its two points and is undoable).
+
+Verified: `cmake --build build` clean, `ctest --output-on-failure` 6/6, and the application starts
+under `QT_QPA_PLATFORM=offscreen` with no errors in its log.
+
+Limits: no display server here, so the push/pull label and the tabbed dialog were not seen on a
+screen; their logic was checked through the two probes. The eraser still cannot target a vertex, so
+a point on an edge is deleted through selection (click, then Delete), not by clicking it with the
+eraser.
+
+## Session 94 — fillets say why they were refused
+
+The last open item from session 92: a second fillet at a corner that is already rounded. Probing it
+properly changed the finding, and the kernel now reports every refusal.
+
+- The second fillet is **not** always refused. On a 1 m box, filleting the vertical edge at (1, 0)
+  with radius 0.2 and then the top edge of the +X wall: radius 0.5 is refused, radius 0.05 goes
+  through and leaves a closed, valid 14-face mesh, with the first fillet's strip quad serving as the
+  end cap.
+- The refusal recorded in session 92 was the radius check. A fillet's arc segments are short
+  (`radius * pi / 2 / segments`, 0.0785 m at radius 0.2), and a second radius above that fails
+  `d >= lenPrev...` before the corner topology is looked at. The topology refusal recorded in
+  session 92 is the other end of the same case; both are real.
+- `wb::FilletRefusal` (new) names the reason for every `-1` in `Mesh::filletEdge`: invalid edge,
+  border edge, coplanar faces, concave edge, radius too large, opening boundary, rounded corner,
+  rebuild failed. `Mesh::filletEdge` and `Document::filletEdge` take an optional out-parameter.
+- `FilletTool` keeps the reason and its `prompt()` returns a sentence, so the status line says why a
+  fillet did nothing instead of the tool appearing broken. A refused typed radius shows the same
+  sentence in place of "Those dimensions were not usable."
+
+New assertions: `kernel_test::testFilletingEdges` checks that the over-large refusal is named
+`RadiusTooLarge`, and pins both outcomes at the rounded corner (0.5 refused with `RadiusTooLarge`,
+0.05 applied, 14 faces, mesh valid). `tools_test::filletToolRoundsAnEdge` checks the status line
+contains "refused" after a refused commit.
+
+Verified: `cmake --build build` clean, `ctest --output-on-failure` 6/6.
+
+Still not built: a real fillet-fillet blend. Where the small radius fits, the corner is a shared
+face between the two strips: watertight, and flat-capped where a blend would be spherical. A
+rolling-ball patch remains the open item, and unequal radii are no closer.
+
+## Session 93 — the render path is camera-relative
+
+The precision work scoped in session 92. The grid, the model and the overlay are packed around a
+reference point and drawn with a view matrix built around that same point, so the GPU's f32 maths
+never sees a coordinate far from the model.
+
+- `wb::RenderMesh` keeps positions as `double`. They were rounded to `float` when `triangulate`
+  packed them, before the renderer or the camera could help; normals and colours stay float.
+- `MeshRenderer::setMesh` takes the reference and subtracts it while packing the triangle and edge
+  buffers.
+- `Grid::draw` takes the reference, builds its patch around `focus - reference` and shifts the world
+  axes in the vertex shader (`uOrigin`), so a focus 5 km out draws the same pattern as one at the
+  origin.
+- `Camera::viewMatrixRelative` / `viewProjectionRelative` build the same lookAt in double around the
+  reference.
+- `Viewport` keeps `renderReference_` (the document bounds centre, or the camera target when the
+  document is empty), packs the overlay through the same point and uses one relative
+  view-projection for the grid, the model and the overlay.
+
+Measured: the grid at 0, 10, 100, 500 and 5000 m from the origin now draws exactly the same number
+of pixels for the same view (10178 at a 0.1 m distance, 12689 at 5 m), where it used to draw nothing
+at all at 5 km. A 2 m box is rendered at the origin and at (5000, 5000, 0) through a 0.05 m view:
+1024000 pixels each with the reference, and 0 pixels for the far box when the same frame is drawn
+with the reference left at zero.
+
+New `render_smoke` case "model at the origin / at 5 km" (DETAIL LOST, 0 against 1024000 pixels,
+without the reference).
+
+Verified: `cmake --build build` clean, `ctest --output-on-failure` 6/6.
+
+Limits: the reference is the document's bounds centre, so it only moves when the model changes; a
+camera kilometres away from its model is back in float territory, the normal trade-off for a
+reference-point renderer. Picking and snapping needed no change: `Camera::project` and `rayThrough`
+already work from the eye in double. Nothing was seen in a live window (no display server here).
+
+## Session 92 — the grid fix committed, and two follow-ups scoped
+
+The grid/zoom fix from session 91 was committed as `67a3d5b` (9 files, `ctest` 6/6). Two
+follow-ups were then started and neither is finished; both are scoped below so the next session can
+pick one up without re-deriving it.
+
+### A second fillet at a filleted corner (defect 4 of session 87)
+
+Reproduced on a 2 x 2 x 2 box with a temporary probe (`build/probe/fillet_probe.cpp`, not
+committed). Filleting the vertical edge at (2, 2) with radius 0.1 and 4 segments leaves the corner
+as the walls x = 2 and y = 2 stopping at y = 1.9 and x = 1.9, four vertical strip quads, and the top
+face carrying the arc `(2,1.9) (1.992,1.938) (1.971,1.971) (1.938,1.992) (1.9,2)` in its loop.
+Filleting the top edge of the +X wall (the edge from vertex 4 to vertex 7) then returns -1 before
+any vertex is added. The refusal is the end-cap search in `Mesh::filletEdge`: at the rounded end the
+face holding the edge's end vertex is a strip quad, whose neighbours there are arc vertices, not
+the `prevB`/`nextB` pair the search accepts.
+
+Relaxing that check is not the fix. The second fillet's end cross-section is a quarter arc in the
+plane y = 1.9, and the first fillet's surface is a vertical cylinder that the plane only touches
+along a line, so a flat end cap would leave the mesh open. A closed result needs the surface swept
+between the two cylinders - a fillet-fillet blend, the corner patch a CAD kernel generates; the
+planar-face kernel has nothing to build it from. The options, in increasing order of work: keep
+refusing but say so in the tool prompt; build a rolling-ball corner for equal radii and blend it
+into both strips; or add a corner patch as a triangle fan. Left unfixed rather than shipping an
+open mesh.
+
+**Correction (session 94).** The refusal above is the radius check, not only the end-cap search: on
+a 1 m box, the same second fillet is applied when the radius is small enough for the first fillet's
+arc segments (0.05 against 0.0785 m segments), producing a valid 14-face mesh whose end cap is the
+first fillet's strip quad. The tool now reports every refusal by reason.
+
+### Camera-relative rendering
+
+Measured in session 91: with the view 5 km from the origin and 5 mm tall the grid draws nothing at
+all, and the projection itself is already unusable. The precision is lost in four places:
+`wb::RenderMesh` stores positions as `float` (rounded when `wb::triangulate` packs them),
+`Viewport::updateOverlay` packs the overlay as `float`, the world axes are float vertices at
++-1000, and `Camera::viewProjection` converts a double `lookAt` into a float matrix. A correct fix
+moves all four to a reference point: `RenderMesh` keeps `double` positions,
+`MeshRenderer::setMesh` subtracts the reference while packing the GPU buffers, `Grid::draw` takes
+the reference for the axes plus a reference-relative focus, and the viewport builds its matrices
+with `Camera::viewMatrixRelative(reference)` for the grid, the model and the overlay. `Camera::
+project`, `rayThrough` and the pickers also use the float matrix, so picking needs the same
+treatment: this is a render-path change, not a local one. Not started.
+
+## Session 91 — the grid follows the ground the view shows
+
+Reported: zooming in and out repeatedly sometimes made the grid disappear from parts of the view,
+or look broken. Driven headlessly through the real `Camera` and `Grid` (temporary probe under
+`build/probe/`, not committed): repeated wheel notches are exactly reversible - 20 x (3 in, 3 out)
+and 40 in then 40 out returned the target, eye and distance bit-for-bit, and five cycles of zooming
+to the close-up floor and back moved the target by 3 cm once and then not at all. The camera is not
+the cause, and `Camera::zoom` was not changed.
+
+The cause was where the grid was built. `Viewport::paintGL` handed the grid `camera_.target()` and
+`camera_.viewHeight()`: the patch and its fade disc were centred on the target's XY and sized from
+the view height at the *target*. With the target on the ground that coincides with the visible
+ground. Once the view was zoomed into geometry above the ground - a box top, a plate on a solid -
+the visible ground sat metres from the target's XY and was metres across, while the patch was
+centimetres wide, so the ground fell outside the fade and the grid vanished. Measured on an 800-row
+frame: a target 0.5 m up at 0.1 m distance left 268 of the 534 lower rows without a single grid
+line, and a target 2 m up left all 534.
+
+New `Camera::groundFrame(focus, height)` returns the ground (z = 0) point under the centre of the
+view and the view height projected onto the ground there, stretched by 1/sin(pitch), capped at 4x
+so a near-level view keeps readable cells, and falling back to the target and the plain view height
+when the view does not meet the ground ahead. `Viewport::paintGL` and the render harness pass both
+to `Grid::draw`, so the cells still subdivide with zoom but are now sized by the ground the camera
+actually sees.
+
+Measured after: 0 blank rows in every case - target on the ground, 0.5 m up, 2 m up, at 0.1 m and
+0.03 m distances. `render_smoke` gained `render_grid_ground.png`, `render_grid_elevated.png` and
+`render_grid_elevated_2m.png` with a blank-row count, and `camera_test` gained
+`testGroundFrameFollowsTheGround` (focus on the ground, the stretch, the parallel projection and
+the level-view fallback). Against the previous `Viewport`/`Grid` the two elevated smoke cases report
+268 and 534 blank rows.
+
+Verified: `cmake --build build` clean, `ctest --output-on-failure` 6/6.
+
+Limits: the default grid is now about twice as coarse at the default 30-degree pitch, because the
+cells follow the visible ground rather than the view plane; the default frame and the 2 m elevated
+frame were inspected and both show a continuous grid. The grid is still drawn in absolute world
+coordinates, so 5 km from the origin with a 5 mm view it disappears completely (0 pixels) - the
+projection matrix itself is f32, so fixing that needs camera-relative rendering, not just the
+pattern. Nothing was seen in a live window (no display server here).
+
+## Session 90 — offsetting a plate that has a shape drawn inside it
+
+Session 87's defect 3, the first item on the old Next up list. A 10 x 10 plate with a 2 x 2
+rectangle drawn inside it is a ring plus the fill face; selecting the ring and running
+`OffsetTool::applyDistance(0.5)` did nothing, while the same ring with an open opening offset out
+to 120 m² and back to 100.
+
+Cause: `Mesh::offsetFace` offsets every loop of the face. An opening that another coplanar face
+fills is not an outline of the surface - the plane there is already covered by the drawn face - so
+moving that boundary inward dragged the ring's new edge underneath the fill, and the rebuild
+refused the whole edit.
+
+`offsetFace` now decides per loop whether it moves. A loop that `faceCoveringLoop` reports as
+covered by another face stays put, gets no ring of quads, and the face keeps it as an opening, so a
+plate grows to 11 x 11 (121 m², the drawn 2 x 2 square in place) or shrinks back to 100 m² with the
+drawn face untouched. Shrinking moves the outer boundary toward an opening that is staying put, so
+the edit is now tested: when an opening's vertices no longer lie strictly inside the new outer
+boundary the offset is refused, a case the old code accepted and left overlapping.
+
+Tests: `kernel_test::testOffsetWithAFilledOpening`, and a block in
+`tools_test::offsetKeepsThePlaneTiled` that drives the real `OffsetTool` through the same plate.
+Against the previous `mesh.cpp` they report 5 and 3 failures: the offset is refused, the plate
+stays at 2 faces and 100 m², and the over-large inward offset is accepted.
+
+Verified: `cmake --build build` clean, `ctest --output-on-failure` 6/6.
+
+Limits: an opening covered only *partly* by coplanar faces is still offset as an open one and will
+be refused by the rebuild rather than handled; the case the audit found, one fill face covering the
+whole opening, is the one that works now. Not seen on screen (no display server here): the offset is
+checked through the kernel, the document and the tool.
+
+## Session 89 — the Shift + middle-drag pan is adjustable, and the dialog says so
+
+Asked whether the camera movement from a Shift + middle-drag while the mouse moves is adjustable.
+It already is, under the existing **Pan speed** setting: `Viewport::mousePressEvent` sets
+`panning_ = shift` for the middle button, `mouseMoveEvent` hands the delta to `Camera::pan`, and
+`Camera::pan` scales it by `worldPerPixel() * panSpeed_`. Nothing new had to be tracked, so no
+second control was added; two knobs for one gesture would only drift apart.
+
+What was missing was the signpost. The dialog called the controls "Orbit speed", "Pan speed" and
+"Zoom speed", so a Shift + middle-drag could not be traced to any of them. The three rows now read
+"Orbit (middle-drag)", "Pan (Shift + middle-drag)" and "Zoom (wheel)", and the pan tooltip gives
+the rate per pixel of that drag. The Zoom tooltip also records that Shift + wheel is a quarter notch
+that follows the same setting. `docs/USER_GUIDE.md` states the mapping in its Preferences paragraph.
+
+Only the dialog's labels and tooltips changed; the values, ranges (orbit 0.05–1.5 deg/px, pan and
+zoom 0.2x–3.0x), object names and QSettings keys are untouched, so saved preferences still load.
+`camera_test::testCameraSpeedsScaleTheDrag` already pins that pan and zoom scale real drags and
+that orbit turns the configured degrees per pixel.
+
+Verified: `cmake --build build` clean, `ctest --output-on-failure` 6/6. Not seen on a display (none
+here): the relabelled rows and tooltips are compiled only.
+
+## Session 88 — hidden snaps, and shapes cut at a solid's edge
+
+Fixed defect 1 of the session 87 audit. Inference kept two tiers, visible candidates and geometry
+that a face covers, and let the hidden tier win whenever the best visible candidate was only a
+face. Since a face ranks below an edge, a cursor resting on the middle of a box top could land on
+the far vertical edge behind the box: its projection was about 4 px away (0.02 m per pixel), well
+inside the 4 px snap budget, so a circle drawn at the centre of the top started on the corner and
+its typed radius produced a different circle.
+
+The handoff from the hidden tier to the visible one now also requires that no face is under the
+cursor (`bestRank != kRankOnFace` in `src/infer/infer.cpp`). A face only reaches that rank when
+the ray really hits it inside its boundary and the hit is within the snap budget, so a face that
+merely sits near the cursor still lets hidden geometry through. Snapping to covered geometry over
+empty space is unchanged, and direction and axis inference still give way to a hidden vertex.
+
+New test `theFaceUnderTheCursorBeatsHiddenGeometry` (`tests/tools_test.cpp`): on a 2 x 2 x 2 box
+the middle of the top face snaps `OnFace` at (1, 1, 2), the far vertical edge is confirmed hidden,
+and a
+circle started there is centred on the click and cuts the top into 7 faces.
+
+### Shapes drawn over the edge of a solid are cut at the edge
+
+Session 87 defect 2. When `splitFaceByPolygon` kept a cell lying outside the face but inside the
+drawn shape, that cell was hung off the solid: on a 2 x 2 x 2 box a rectangle over the +Y edge
+produced a face on the far side of the wall sharing the wall's top edge, so that edge had three
+faces. The mesh holds one face per side of an edge, so the third half-edges stayed unpaired (the
+audit saw 6 free half-edges, and erasing the flap left 4) and the stitch pass fell back to a
+duplicate vertex at (0.5, 2, 2) rather than welding, because welding would have made the edge
+three-way.
+
+A cell outside the face is now kept only where it can attach to an edge with a free side: on a
+sheet (a plate, the 10 x 10 sheet the crossing test uses) the border has one face, so an overhang
+is still kept and the union is unchanged at 175 m². On a solid every edge already has two faces,
+so the overhang cell is dropped and the drawn shape is cut at the edge: the box keeps its 7 faces,
+its 24 m² surface and its 8 m³ volume, with no free half-edges. The clipped piece is still its own
+face, so it can be pushed.
+
+Tests: `testShapeOverASolidEdgeIsCutAtTheEdge` (`tests/kernel_test.cpp`) and
+`shapeOverASolidEdgeKeepsTheSolidClosed` (`tests/tools_test.cpp`, through `RectangleTool`, one undo
+restores the box).
+
+Verified: `cmake --build build` clean, `ctest --output-on-failure` 6/6. The remaining three audit
+defects are untouched and stay at the head of Next up.
+
+## Session 87 — audit of the other tools (check only, nothing changed)
+
+Asked to look for defects in the tools the last sessions did not touch. The real tool classes were
+driven from a temporary harness under `build/probe/` (not committed): Line, Rectangle, Circle,
+Polygon, Arc, Select, Eraser, Offset, Fillet, Rotate, Scale, Tape Measure, Text and Copy, on a
+2 x 2 x 2 box and on plates, through ordinary modelling sessions. After every step: `Mesh::validate`,
+free half-edges, face and vertex counts, area/volume, undo/redo, and one save/load round trip.
+The camera is the app's default 3/4 view (`setDistance(20)`, 0.02 m per pixel).
+
+Five defects. None is fixed here.
+
+### 1. A hidden edge or vertex beats the visible face under the cursor
+
+On the middle of a 2 x 2 box top, `infer()` returns `On Edge` at (0, 2, 1.352): a point on the far
+vertical edge, hidden behind the box, whose projection is about 4 px from the top face's centre.
+X-ray makes no difference. Cause is the hidden-candidate rule at the end of `infer.cpp`: a hidden
+candidate wins whenever the best visible one is only a face (`bestRank > kRankOnEdge`), and a face
+ranks below an edge.
+
+Consequence, measured: a circle whose first click was the projected centre of the box top was
+centred on the far corner at (0, 2, 2), so its second click half a metre to the right read a radius
+of 1.8028 m and the circle ran off the face. The Move tool's base snapped to the same hidden edge
+(`base z 1.352`) in session 85's own test, where it was read as ordinary snapping. Anything that
+starts from a click is affected: shapes, move base, rotate pivot, scale pivot.
+
+### 2. A shape drawn over a face edge leaves the solid open
+
+A 2 x 2 x 2 box, a circle centred at (1, 0.5, 2) with a typed 0.8 m radius, so it crosses the
+near top edge: 8 faces and 11 free half-edges; a rectangle from (0.5, 0.5, 2) to (1.5, 2.5, 2) over
+the +Y edge gives 6. The overhang itself is an open flap, which is defensible, but erasing it
+leaves **4** free half-edges: the box never closes again. Both splits do cut the wall (its loop
+goes from 4 to 6 vertices), so the tear is in the top face's boundary rather than in the wall.
+
+### 3. Offset refuses a face whose opening has a fill face
+
+A 10 x 10 plate with a 2 x 2 rectangle drawn inside it (ring + fill, 2 faces): the offset tool
+selects the ring, and `applyDistance(0.5)` is refused (`Mesh::offsetFace` returns -1). The same
+10 x 10 ring with an *open* hole offsets outward to 120 m² (11 x 11 minus the shrunk 1 x 1 opening)
+and inward back to 100. Every plate-with-a-hole made the normal way is the first case.
+
+### 4. A second fillet at a filleted corner is refused
+
+From a fresh box each of the 12 edges fillets at radius 0.1. Two opposite edges, two parallel
+edges on one face, and edges on opposite faces all fillet in sequence. Two edges **meeting at a
+corner** do not: the first rounds (volume 8 → 7.9953 m³), the second `applyRadius(0.1)` returns
+false and the tool says nothing. The end cap of the second fillet would have to follow the first
+one's rounded corner.
+
+### 5. A guide in front of a face cannot be erased
+
+`EraserTool::findTarget` picks mesh edges, text, then the face, and only then walks the loose
+edges and guides. A guide lying over a plate is therefore unreachable: hovering it reports the
+plate's edge instead. The same guide extended over empty space erases normally (hover (2, 5, 1)
+with no face behind gives guide 1). Guides are usually laid over faces, so this is the common case.
+
+### What behaves
+
+- A rectangle across two coplanar halves of a box top: closed, volume 8, valid (the session 86
+  stitch pass).
+- A 24-gon disc drawn inside a box top and pushed 0.5 m: 11 faces, closed, volume 8.2485 (box plus
+  a 0.497 m² disc prism), valid.
+- A three-point arc: 13 loose segments, area unchanged, one undo removes the whole arc.
+- Four lines closing a square: one face, area 4.
+- Erasing a box's top face and drawing it back from the opening's rim: closed again.
+- Offset of an open ring: 120 m² outward, 100 m² back inward, valid both times.
+- Rotate 45° about the vertical axis and scale by 2: volume preserved and eightfold, valid, one
+  undo each.
+- Copy of a box top: 7 faces, the copy adds its own area, one undo.
+- Tape and text: one guide, the measured length, a label that moves and erases.
+- Box selection replacing and adding, and a typed resize on a face that keeps the box closed.
+- Save and reload of a filleted box: same faces, vertices and volume.
+
+### Verification
+
+```
+cmake --build build        -> succeeds (no work to do; nothing changed)
+ctest --output-on-failure  -> 6/6 passed (render_smoke included)
+```
+
+The probe is temporary and not part of the repository; the recipes above are enough to reproduce
+each defect from `kernel_test` or `tools_test`.
+
+### Limits
+
+- Nothing was changed, so nothing is fixed; all five defects are still present.
+- No display server here: every symptom was measured through the tools, the kernel and the camera,
+  not seen on screen.
+- The audit is a sample, not a proof: the scenarios above are the ordinary sessions I could think
+  of, and a defect outside them would not have been found.
+- Two early findings were probe mistakes and are not defects: a push whose volume I had computed
+  against the wrong area, and a click outside the viewport at close zoom.
+
+## Session 86 — the two modelling defects, and three follow-ups
+
+Asked to fix the two defects session 82 found and then work through the recorded next steps.
+
+### 1. A face drawn inside another face can be pushed
+
+Cause confirmed: `neighbourEffect` walked `mesh.faceLoop(face)` — the neighbour's outer loop only.
+The face surrounding a shape drawn inside it carries that shape as a **hole**, so none of its outer
+vertices move; it was read as unaffected, the push took the "stretch" path, the hole boundary was
+dragged out of the plane and the planarity guard refused the whole edit.
+
+`neighbourEffect` now considers every loop of the neighbour, outer loop and holes alike, and adds
+one test the old code lacked: a vertex that travels with the push must stay in the face's plane.
+Leaving it means the face bends, which is a step (or a refusal), never a stretch. The per-loop
+Newell comparison against each loop's own previous normal is kept, because a hole winds the other
+way and only its own normal is a fair comparison.
+
+Measured: a 2 x 2 x 2 box with a 1 x 1 square drawn strictly inside the top face (7 faces, the ring
+carries the square as a hole) now accepts `extrudeFace(patch, +0.5)`, giving 11 faces, 0 free
+half-edges, volume 8.5, valid. Against the previous `mesh.cpp` the new test reports four failures:
+the push is refused, the figure stays at 7 faces, the volume stays 8.0, and the same path leaves
+the square unpushable.
+
+### 2. A shape touching a face boundary no longer tears the solid
+
+Cause confirmed: `splitFaceByPolygon` builds its own vertex set in the plane and rebuilds only the
+faces in that plane; the wall across a boundary edge kept its long segment wherever the drawn shape
+put a corner (or crossed the boundary) on it. That is a T-junction: the two faces no longer meet
+along the same edges, yet `Mesh::validate` still passes.
+
+While the planar arrangement is being built, the split now records every cut point that falls
+strictly inside a boundary edge which has a face on the other side. After the rebuild it inserts
+these vertices into the neighbour with `insertVertexOnEdge`. The points are grouped per edge and
+applied in order along it, splitting what is left each time, because a shape can share two corners
+with one edge and after the first split the original segment no longer exists.
+
+Measured: a 2 x 2 x 2 box with a 1 x 1 rectangle on the top whose two corners sit on the top face's
++X edge now gives 7 faces and 0 free half-edges, volume 8.0, valid. Against the previous `mesh.cpp`
+the same test reports 4 free half-edges; a partial fix that inserted only one of the two shared
+corners still left 3.
+
+### 3. A lift snaps to geometry
+
+While a lift is running, inference's result is now taken when it is a vertex, midpoint, on-edge,
+point or guide hit, and that point's own height is kept instead of being flattened to the base
+plane. The base's vertical axis remains the fallback when nothing is within the snap budget, so a
+plain upward drag still lifts. The ground clamp still applies to the axis only: a snap is an aim at
+real geometry. `MoveTool::lifting()` now means "this drag is a lift" rather than "the snap is the
+vertical axis", so the prompt wording survives a geometry target.
+
+New `tools_test::liftSnapsToAnotherCorner`: two 2 x 2 x 2 boxes, one lifted toward the other's top
+corner; the snap is `Endpoint` at exactly that corner, the target keeps the corner's height, and
+the grab point lands on the corner (the box rises by the corner minus the base). Against the
+previous `tools.cpp` the test reports six failures: the snap is `On Axis`, the target is the base's
+column, the height is the base's, and the click does not commit a move.
+
+### 4. A selection below the ground is reported
+
+New `Document::selectionLowestZ` measures the lowest point of the selection, faces, edges, vertices
+and points alike. `Viewport::emitToolStatus` appends "selection is N below the ground" through
+`formatLength` whenever that value is negative, so the unit rule still applies.
+
+New `tools_test::selectionBelowTheGroundIsMeasured`: an empty selection reports nothing; a box on
+the ground reports 0; after a Ctrl move down the same box reports below -0.5 m.
+
+### 5. Push/pull feel: measured, no defect found
+
+A probe drove `PushPullTool` through one-pixel drags, as session 83 did for the move tool, on a
+2 x 2 x 2 box at camera distances of 4, 8, 20 and 60 m and five elevations, 120 frames each:
+
+| drag | median step | largest step | frames that did not move |
+|---|---|---|---|
+| up the normal's screen direction, 20 m | 0.0217 m | 0.0217 m | 0 of 120 |
+| the same at every other distance and angle | 0.004–0.26 m | = median | 0, except on a snap band |
+| push in the opposite direction | 0.0217 m | 0.0217 m | 0, except on a snap band |
+| across a taller neighbour | 0.0009 m | 0.886 m (onto its face) | 70, on that face |
+
+The pull follows the pointer at a constant rate from the first pixel: there is no dead zone and no
+per-pixel jump of the kind session 83 fixed. The only frozen frames are the designed snaps — the
+8-pixel parallel-plane band (11 frames at 20 m, the step out of it is the band's width) and pointing
+at a face, which by design sets the distance to that face's plane ("push/pull to here"). A first
+run seemed to show a pull that never followed at close zoom; that was a probe clicking outside the
+viewport, not a defect. Nothing in the tool was changed; the behaviour is now pinned by
+`tools_test::pushPullFollowsThePointer` (first pixel moves the pull, no frozen frames, no backwards
+step, largest step within 4x the median).
 
 ### Verification
 
 ```
 cmake --build build        -> succeeds, no compiler warnings
-ctest --output-on-failure -> 6/6 passed (render_smoke included)
+ctest --output-on-failure  -> 6/6 passed (render_smoke included)
 ```
 
-`render_smoke`, `camera_test`, `kernel_test`, `tools_test`, `io_test` and `units_test` all pass. An
-earlier pass on the same tree could not get a GL context and reported 5/6; re-run on this machine
-the render check builds its offscreen FBO as usual.
+### Limits
+
+- Not seen on a screen (no display server here): the status-bar sentence and the lift's overlay are
+  Qt code, compiled only. The geometry, the snap and the lifted target are checked through the tools,
+  the document and the camera.
+- A face drawn inside another can now be raised, not recessed: the push into the solid is still
+  refused, which is the first item in Next up.
+- A lift treats a face as scenery, not as a landing surface, so going *onto* a face is still Ctrl or
+  a typed distance.
+- While a push/pull points at a face, the pointer's own distance is overridden on purpose, which is
+  what freezes the offset for those frames; the reset when the cursor leaves is the same snap seen
+  from the other side.
+- The stitch pass in `splitFaceByPolygon` runs after the rebuild, one edge at a time, so a shape
+  touching many boundary edges rebuilds the mesh once per cut point. That is fine at sketch size and
+  not measured at a large one.
+
+## Session 85 — the move tool lifts without a modifier
+
+Requested: raising an object was only possible by holding Ctrl, and Ctrl also means going below the
+ground. Moving up and down should always be available and the gesture should feel natural.
+
+### Behaviour now
+
+- A drag that leaves the grab point steeply upward runs along the **vertical axis through the base**:
+  two pixels of travel, at least twice as vertical as sideways, and the selection lifts, then follows
+  the same axis back down when the pointer returns. A sideways or diagonal drag still slides across
+  the ground at the height it started at, exactly as before.
+- Nothing had to be drawn for it: the overlay already shows a dotted guide whenever the snap is an
+  axis hit, so the blue axis appears on its own while a lift is active, and the prompt reads
+  `Move: 1.24 m up`. The snap marker sits on the axis point.
+- A plain lift stops when the lowest point of the selection reaches the ground, measured from the
+  selection as it was when it was picked up. Ctrl stays the free move and is the only way below the
+  ground; an object already under it keeps the depth it has rather than being pushed back up.
+- The lift is the same single move step for undo, and typed distances follow it, so an exact height
+  is `Up` plus a number or simply `2,5` on the keyboard.
+
+### Measured
+
+A drag up the column, one pixel at a time, on a 2 x 2 x 2 box: plan for the first pixel, lift from
+the second, then 0.0235 m of height per pixel with no further discontinuity. A 45 degree drag and a
+20 degree drag both stay on the ground. The base point, undo and typed distances behave as before.
+
+### Verification
+
+```
+cmake --build build        -> succeeds, no compiler warnings
+ctest --output-on-failure  -> 6/6 passed (render_smoke included)
+```
+
+New `tools_test::moveLiftsAlongTheVerticalAxis`: a sideways drag keeps the height and does not lift;
+a drag up the column lifts, stays on the base's vertical axis and goes up; coming back down lowers
+it; the click commits the lift, undo restores it, and a typed distance while lifting moves exactly
+one metre. New `tools_test::liftStopsAtTheGroundAndCtrlGoesBelow`: dragging far below the floor
+clamps at the ground, while the same drag with Ctrl goes below it.
+
+### Limits
+
+- The switch to the axis at the second pixel moves the target by up to about 0.13 m when the grab is
+  far from the view centre, because the first pixel ran on the ground plane. That is the same order
+  as a snap jump and nothing moves afterwards, but it is a small visible step at the start of a lift.
+- Once a drag has lifted it stays vertical until it is dropped: veering sideways does not return it
+  to the ground plane, since that would jump the object vertically. Escape and start the move again.
+- Geometry snaps are ignored while lifting, so landing a lifted object exactly on another corner
+  needs a typed distance rather than aiming.
+- In a view that looks straight along a ground direction, an upward drag could also have meant a
+  ground move; it is read as a lift. The arrow keys and Ctrl remain the explicit ways around it.
+- Not seen on a screen (no display server here): measured through the tool and the camera.
+
+## Session 84 — camera feel, and a Preferences dialog
+
+Requested: orbiting with the middle mouse button felt far too sensitive, and Settings should offer a
+Preferences entry for that kind of general option.
+
+### What was wrong
+
+- Orbit was a fixed 0.006 rad per pixel (0.34 degrees), a brisk turntable, and nothing in the
+  program could change it.
+- The drag was measured in widget (logical) pixels while the camera works in its own pixel space
+  (`camera_.viewportSize()`, device pixels on a scaled display). On a 2x display that turned an
+  orbit twice as fast as on a 1x display, and slid a pan half as far.
+
+### Changed
+
+- `Camera` gained the three speeds: `setOrbitDegreesPerPixel` (default 0.23 degrees, down from
+  0.34), `setPanSpeed` and `setZoomSpeed` (multipliers, default 1.0). `Camera::kDefault*` are the
+  single source for the shipped values, so the dialog's Restore Defaults cannot drift from them.
+- `Viewport::mouseMoveEvent` converts the middle-drag delta into camera pixels before orbiting or
+  panning, so both feel the same at any display scale.
+- New `PreferencesDialog` (Settings -> Preferences..., Ctrl+,): orbit speed in degrees per pixel,
+  pan and zoom as multipliers, the three display toggles (X-ray, Reference Lines, Cursor Dot) and
+  Restore Defaults. Accepting it sets the live camera, keeps the Settings menu check marks in step,
+  and saves the values with QSettings; `MainWindow::loadPreferences` restores them at start.
+
+### Verification
+
+```
+cmake --build build --clean-first  -> succeeds, no compiler warnings
+ctest --output-on-failure          -> 6/6 passed (render_smoke included)
+```
+
+New `camera_test::testCameraSpeedsScaleTheDrag`: the defaults are in place, half the orbit speed
+turns half as far and the full rate is exactly the configured degrees per pixel, half the pan speed
+slides half as far, and doubling the zoom speed squares the one-notch factor. The dialog itself was
+built in an offscreen Qt probe (throwaway, not committed): the three controls with the right ranges
+and labels, its values round-trip unchanged, and the X-ray box reflects the state it was given.
+
+### Limits
+
+- Not seen on a graphical display (none here): the menu entry, the dialog's layout and a save and
+  restore across a restart are compiled and constructed offscreen, not looked at.
+- The display toggles now persist across restarts, which they did not before. The Settings menu and
+  the dialog share the same actions, so the two cannot disagree.
+- The ranges are fixed rather than free numbers: orbit 0.05 to 1.5 degrees per pixel, pan and zoom
+  0.2x to 3.0x.
+
+## Session 83 — moving follows the pointer
+
+Requested: a smooth experience moving components and objects. A probe drove `MoveTool` through real
+drag paths one pixel at a time, recording the target on every frame, and timed the hover.
+
+### Two defects, both measured
+
+- **The drag stuck to the object it was moving.** `infer()` offers every vertex, midpoint, edge and
+  face under the cursor, including the selection's own geometry, and the model does not move until
+  the click, so those targets sat exactly where the box started. Dragging a box across its own top
+  froze for the first 5 px and then jumped: 0 to 0.223 m in one pixel, and later 1.47 m in a single
+  pixel, against a median step of 0.0216 m.
+- **The drag froze above the horizon.** `MoveTool::hover` returned as soon as inference had no hit,
+  which is what happens when the cursor ray meets neither the ground nor a face. Dragging up the
+  screen left the target where it was for 125 of 160 pixels, then jumped 2.68 m in one pixel.
+
+### Fixed
+
+- New `MoveTool::hitIsMovingGeometry`: a hit on the selection's own geometry (a vertex in the moving
+  set, both endpoints of an edge, every vertex of a face, or a moving point marker) is downgraded to
+  "no geometry". Neighbours that only stretch keep some of their corners and stay legitimate
+  targets, so aligning a moved face to a corner of the same solid still works.
+- `MoveTool::hover` no longer returns when there is no hit while a base is set: it takes the plane
+  facing the camera through the base, the fallback session 75 used for a Ctrl move in a level view.
+  The height hold below still keeps an ordinary move level.
+
+### Measured after
+
+| drag | before | after |
+|---|---|---|
+| right, across its own geometry | 5 px dead, 1.47 m per px, 22 frozen frames | 1 px dead, 0.0216 m per px, 0 frozen |
+| up the screen past the horizon | 19 px dead, 2.68 m per px, 125/160 frozen | 1 px dead, 0.051 m per px, 0 frozen |
+
+- `infer()` now drops a candidate outside the snap budget before its depth test. Such a candidate
+  could not have won either tier, so behaviour is unchanged, but the saving is small at sketch size
+  (1176 faces: 10.3 to 9.1 ms per hover). Most of the cost is the linear vertex, edge and face scan
+  itself (at 1176 faces: `pickFace` 0.26 ms, `pickVertex` 0.53 ms, `pickEdge` 1.63 ms), so a model
+  of many thousands of faces would need a spatial index. That is not attempted here.
+- Component move end to end: two plates in a component, a base click, a 3 m drag. Both plates land
+  together and one undo step puts both back.
+
+### Verification
+
+```
+cmake --build build        -> succeeds, no compiler warnings
+ctest --output-on-failure  -> 6/6 passed (render_smoke included)
+```
+
+New `tools_test::moveFollowsThePointerWithoutStickingToItself` (one pixel of drag moves the
+selection, every pixel moves it, no step exceeds 8x the median, the height is held) and
+`tools_test::moveKeepsFollowingAboveTheHorizon` (200 px up: real points, movement on at least 98 of
+100 samples). Against the previous `tools.cpp` those fail four checks: 0.000 m after one pixel, a
+frozen frame, a 0.964 m step against a 0.0216 m median, and 85 of 100 samples above the horizon.
+New `tools_test::movingAComponentFollowsThePointer` covers the component drag and the single undo.
+
+### Limits
+
+- Not verified on screen (no display server here): the drag is checked through `MoveTool` and the
+  camera projections, not by moving a mouse in the window. The viewport still rebuilds its overlay
+  on every hover; that cost is Qt code and was not measured.
+- The base point may still snap to geometry within the 10 px tolerance (grabbing a box by an edge,
+  for example), so the object shifts by that offset when the drag starts. That is snapping, not
+  sticking, and it is what makes grabbing by a corner possible.
+- There is no geometry above the horizon to snap to: the move slides in the camera-facing plane
+  there, so precise placement up there is still the arrow lock or Ctrl.
+
+## Session 82 — what an ordinary modelling session hits (check only, nothing changed)
+
+Asked to look for bugs a user would run into while modelling. Drove the real tool classes
+(`RectangleTool`, `LineTool`, `CircleTool`, `PushPullTool`, `EraserTool`, `SelectTool`,
+`FilletTool`) through eleven ordinary sessions in a temporary harness under `build/probe/` (not
+committed), checking after every step: `Mesh::validate`, free half-edges, loose edges, signed
+volume from `triangulate`, duplicate coplanar faces, undo/redo and a save/load round trip.
+
+Two defects found. Neither is fixed here.
+
+### 1. A face drawn inside another face cannot be pushed
+
+Reproduced: a 2 x 2 x 2 box, a 1 x 1 square drawn with the rectangle tool strictly inside the top
+face, (0.5, 0.5) to (1.5, 1.5). That gives 7 faces, closed, valid, with the top face carrying the
+square as a hole. `Document::extrudeFace(patch, +0.5)` then returns -1: nothing happens.
+`extrudeFaceStep(patch, 0.5)` on the same mesh returns the correct solid (11 faces, 16 vertices,
+no free half-edges, volume 8.5), so the step builder is right and the **routing** refuses before
+reaching it.
+
+Cause: `neighbourEffect` (mesh.cpp:109) walks `mesh.faceLoop(face)` — the neighbour's outer loop
+only. The face surrounding the patch carries it as a **hole**, so none of that face's outer
+vertices move, `anyMoved` stays false and the neighbour is skipped. With every neighbour read as
+unaffected the routing falls through to `moveFaceAlongNormal`; moving the patch drags the
+surrounding face's hole boundary up, leaves it non-planar, and the planarity guard refuses the
+whole edit. The control case in the notes (half of a divided top) works precisely because there the
+neighbour shares the moved vertices through its *outer* loop, which reports `Tilt` and routes to
+the step.
+
+In the app this is the everyday "draw a rectangle on a box top, press P, pull it up": the preview
+follows the cursor and the click changes nothing, silently. The same holds for a circle. Ctrl is no
+substitute: `extrudeFace(..., asNew)` builds a detached volume with 4 free half-edges (the limit
+session 75 recorded), not a closed one. `extrudeFace(patch, -0.5)` is refused too, which is the
+recess limit session 68 recorded.
+
+### 2. A shape whose corners land on a face boundary tears the solid
+
+Reproduced by drawing a 1 x 1 rectangle on the top of the box in four positions, all strictly
+inside the face:
+
+| placement | faces | free half-edges |
+|---|---|---|
+| interior, touching no edge | 7 | 0 |
+| touching one edge (two corners on it) | 7 | 6 |
+| touching two edges | 7 | 5 |
+| flush into the corner | 7 | 6 |
+
+The free half-edges are T-junctions: the top face gains vertices on its boundary, but the face
+across that boundary keeps the long unsplit edge. `splitFaceByPolygon` (mesh.cpp:1073) builds its
+own vertex set in the plane and rebuilds only that plane's faces; it never calls
+`insertVertexOnEdge`, which is the path `cutFace` uses and the reason every line case stays closed
+(corner-to-corner, midpoint-to-midpoint, midpoint-to-corner all give 0 free half-edges).
+
+Consequence: the solid stops being watertight — a wall and the top no longer share their edges —
+while `Mesh::validate` still reports it valid, so no existing test can catch it. An erase
+afterwards inherits the tear. Undo of the rectangle restores the closed box in one step, so the
+damage is confined to the edit.
+
+### What does behave
+
+- Box from a rectangle plus a push, then a second push on the top: 6 faces, closed, volume 12,
+  identical after save and reload.
+- A line across a face in every corner/midpoint combination: split, closed, no loose edge.
+- A circle drawn inside a face: ring with a hole plus the disc, 7 faces, closed.
+- Move, rotate 30 degrees, non-uniform scale, offset: valid, volume as expected.
+- Undo to empty and redo to the modelled state: identical counts and volume.
+- Group membership survives a push of a member face.
+- Filleting four edges of a box: valid and closed. The loop stopped at 4 of 12 edges, which is
+  untested territory rather than a recorded limit.
+
+### Verification
+
+```
+cmake --build build        -> succeeds (no work to do)
+ctest --output-on-failure  -> 6/6 passed (render_smoke included)
+```
+
+The probing harness was temporary and is not part of the repository; the recipes above are enough
+to reproduce both defects from `kernel_test` or `tools_test`.
+
+### Limits
+
+- Nothing was changed, so nothing was fixed; both defects are still present.
+- No display server here: the symptoms were measured through the tools and the kernel, not seen on
+  screen.
 
 ## Session 81 — deleting a line endpoint dissolves the line
 

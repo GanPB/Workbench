@@ -1,6 +1,7 @@
 #include <QApplication>
 #include <QSurfaceFormat>
 
+#include "ui/AppStyle.h"
 #include "ui/MainWindow.h"
 
 namespace {
@@ -30,6 +31,7 @@ int main(int argc, char** argv)
     QApplication::setApplicationName(QStringLiteral("Workbench"));
     QApplication::setApplicationVersion(QStringLiteral(WORKBENCH_VERSION));
     QApplication::setOrganizationName(QStringLiteral("Workbench"));
+    applyAppStyle(app);
 
     MainWindow window;
     window.resize(1280, 800);

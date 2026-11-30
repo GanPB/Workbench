@@ -150,22 +150,23 @@ glm::vec3 snapColor(wb::SnapKind kind, const wb::Vec3& axis)
     return {0.30f, 0.32f, 0.36f};
 }
 
-void appendLine(std::vector<float>& data, const wb::Vec3& a, const wb::Vec3& b,
-                const glm::vec3& color)
+void appendLine(std::vector<float>& data, const wb::Vec3& origin, const wb::Vec3& a,
+                const wb::Vec3& b, const glm::vec3& color)
 {
     const wb::Vec3 points[2] = {a, b};
     for (const wb::Vec3& point : points) {
-        data.push_back(static_cast<float>(point.x));
-        data.push_back(static_cast<float>(point.y));
-        data.push_back(static_cast<float>(point.z));
+        const wb::Vec3 local = point - origin;
+        data.push_back(static_cast<float>(local.x));
+        data.push_back(static_cast<float>(local.y));
+        data.push_back(static_cast<float>(local.z));
         data.push_back(color.r);
         data.push_back(color.g);
         data.push_back(color.b);
     }
 }
 
-void appendCircle(std::vector<float>& data, const wb::Vec3& center, double radius,
-                  const wb::Vec3& normal, const glm::vec3& color)
+void appendCircle(std::vector<float>& data, const wb::Vec3& origin, const wb::Vec3& center,
+                  double radius, const wb::Vec3& normal, const glm::vec3& color)
 {
     constexpr int kSegments = 16;
     const wb::Vec3 helper = std::abs(normal.z) < 0.9 ? wb::Vec3(0.0, 0.0, 1.0)
@@ -180,12 +181,12 @@ void appendCircle(std::vector<float>& data, const wb::Vec3& center, double radiu
                               static_cast<double>(kSegments);
         const wb::Vec3 a = center + radius * (std::cos(first) * u + std::sin(first) * v);
         const wb::Vec3 b = center + radius * (std::cos(second) * u + std::sin(second) * v);
-        appendLine(data, a, b, color);
+        appendLine(data, origin, a, b, color);
     }
 }
 
-void appendDisc(std::vector<float>& data, const wb::Vec3& center, double radius,
-                const wb::Vec3& normal, const glm::vec3& color)
+void appendDisc(std::vector<float>& data, const wb::Vec3& origin, const wb::Vec3& center,
+                double radius, const wb::Vec3& normal, const glm::vec3& color)
 {
     constexpr int kSegments = 24;
     const wb::Vec3 helper = std::abs(normal.z) < 0.9 ? wb::Vec3(0.0, 0.0, 1.0)
@@ -193,10 +194,11 @@ void appendDisc(std::vector<float>& data, const wb::Vec3& center, double radius,
     const wb::Vec3 u = glm::normalize(glm::cross(normal, helper));
     const wb::Vec3 v = glm::normalize(glm::cross(normal, u));
 
-    const auto appendPoint = [&data, &color](const wb::Vec3& point) {
-        data.push_back(static_cast<float>(point.x));
-        data.push_back(static_cast<float>(point.y));
-        data.push_back(static_cast<float>(point.z));
+    const auto appendPoint = [&data, &color, &origin](const wb::Vec3& point) {
+        const wb::Vec3 local = point - origin;
+        data.push_back(static_cast<float>(local.x));
+        data.push_back(static_cast<float>(local.y));
+        data.push_back(static_cast<float>(local.z));
         data.push_back(color.r);
         data.push_back(color.g);
         data.push_back(color.b);
@@ -360,14 +362,27 @@ void Viewport::paintGL()
                         GL_ONE_MINUS_SRC_ALPHA);
     glLineWidth(1.0f);
 
-    grid_.draw(this, camera_.viewProjection(), camera_.target(), camera_.viewHeight());
+    // The grid follows the ground the view shows, not the target's column: a
+    // target above the ground (a box top) used to leave the visible ground
+    // outside the patch once zoomed in, and the grid vanished around the model.
+    glm::dvec3 gridFocus;
+    double gridHeight = 0.0;
+    camera_.groundFrame(gridFocus, gridHeight);
 
-    const glm::mat4 viewProjection = camera_.viewProjection();
+    // Every pass uses the same reference point: the buffers and the grid are
+    // packed around it and the view matrix is built around it, so the GPU's f32
+    // maths never sees a coordinate far from the model.
+    const glm::mat4 viewProjection = camera_.viewProjectionRelative(renderReference_);
+    grid_.draw(this, viewProjection, gridFocus, gridHeight, renderReference_);
     meshRenderer_.draw(this, viewProjection);
     meshRenderer_.drawOverlay(this, viewProjection);
 
     const wb::SnapHit& snap = activeSnap();
     const bool showLineMeasurement = tool_ == ToolKind::Line && lineTool_.hasAnchor();
+    // Push/pull reads out its distance the same way the line tool reads out a
+    // length: at the cursor, while the pull is live. A negative distance is a
+    // push, and the readout keeps the sign so the direction is visible.
+    const bool showPushPullMeasurement = tool_ == ToolKind::PushPull && pushPullTool_.hasFace();
     const bool showSnapName = snapLabelVisible_ && snap.valid &&
                               (snap.kind == wb::SnapKind::Endpoint ||
                                snap.kind == wb::SnapKind::Point ||
@@ -375,7 +390,8 @@ void Viewport::paintGL()
                                snap.kind == wb::SnapKind::OnEdge ||
                                snap.kind == wb::SnapKind::Parallel ||
                                snap.kind == wb::SnapKind::Perpendicular);
-    if (tool_ != ToolKind::None && snap.valid && (showLineMeasurement || showSnapName)) {
+    if (tool_ != ToolKind::None && snap.valid &&
+        (showLineMeasurement || showPushPullMeasurement || showSnapName)) {
         glm::dvec2 projected;
         if (camera_.project(snap.point, projected)) {
             const glm::dvec2 viewport = camera_.viewportSize();
@@ -385,10 +401,12 @@ void Viewport::paintGL()
 
             QPainter painter(this);
             painter.setRenderHint(QPainter::Antialiasing, true);
-            const QString label = showLineMeasurement
-                                      ? QString::fromStdString(
-                                            wb::formatLength(lineTool_.distance(), unit_))
-                                      : QString::fromLatin1(wb::snapLabel(snap.kind));
+            const QString label =
+                showLineMeasurement
+                    ? QString::fromStdString(wb::formatLength(lineTool_.distance(), unit_))
+                : showPushPullMeasurement
+                    ? QString::fromStdString(wb::formatLength(pushPullTool_.offset(), unit_))
+                    : QString::fromLatin1(wb::snapLabel(snap.kind));
             const QFontMetrics metrics(painter.font());
             const QRectF box = metrics.boundingRect(label).translated(point.x() + 10.0,
                                                                        point.y() - 12.0)
@@ -532,9 +550,9 @@ void Viewport::rebuildModel()
     for (const wb::Segment& segment : document_.looseEdges()) {
         const wb::Vec3 points[2] = {segment.a, segment.b};
         for (const wb::Vec3& point : points) {
-            render.linePositions.push_back(static_cast<float>(point.x));
-            render.linePositions.push_back(static_cast<float>(point.y));
-            render.linePositions.push_back(static_cast<float>(point.z));
+            render.linePositions.push_back(point.x);
+            render.linePositions.push_back(point.y);
+            render.linePositions.push_back(point.z);
         }
     }
     // Guides are reference geometry: drawn with the edges, but never in the
@@ -549,13 +567,25 @@ void Viewport::rebuildModel()
         const wb::Vec3 unit = direction / length;
         const wb::Vec3 points[2] = {guide.a - unit * guideReach, guide.b + unit * guideReach};
         for (const wb::Vec3& point : points) {
-            render.linePositions.push_back(static_cast<float>(point.x));
-            render.linePositions.push_back(static_cast<float>(point.y));
-            render.linePositions.push_back(static_cast<float>(point.z));
+            render.linePositions.push_back(point.x);
+            render.linePositions.push_back(point.y);
+            render.linePositions.push_back(point.z);
         }
     }
 
-    meshRenderer_.setMesh(this, render, highlightedFaces_);
+    // Pack the GPU buffers around the model's own centre. A model kilometres
+    // from the world origin would otherwise lose its millimetre detail to the
+    // float mantissa on the way in, however precise the camera is.
+    if (!document_.empty()) {
+        wb::Vec3 minimum;
+        wb::Vec3 maximum;
+        document_.bounds(minimum, maximum);
+        renderReference_ = 0.5 * (minimum + maximum);
+    } else {
+        renderReference_ = camera_.target();
+    }
+
+    meshRenderer_.setMesh(this, render, highlightedFaces_, renderReference_);
     if (borrowed) doneCurrent();
 
     emit documentChanged();
@@ -1135,28 +1165,29 @@ void Viewport::updateOverlay()
     const auto appendVertex = [this, &overlay](const wb::Vec3& point,
                                                const glm::vec3& color) {
         const double vertexSize = kVertexMarkerPixels * camera_.worldPerPixelAt(point);
-        appendLine(overlay, point - wb::Vec3(vertexSize, 0.0, 0.0),
+        appendLine(overlay, renderReference_, point - wb::Vec3(vertexSize, 0.0, 0.0),
                    point + wb::Vec3(vertexSize, 0.0, 0.0), color);
-        appendLine(overlay, point - wb::Vec3(0.0, vertexSize, 0.0),
+        appendLine(overlay, renderReference_, point - wb::Vec3(0.0, vertexSize, 0.0),
                    point + wb::Vec3(0.0, vertexSize, 0.0), color);
-        appendLine(overlay, point - wb::Vec3(0.0, 0.0, vertexSize),
+        appendLine(overlay, renderReference_, point - wb::Vec3(0.0, 0.0, vertexSize),
                    point + wb::Vec3(0.0, 0.0, vertexSize), color);
     };
-    const auto appendEdge = [&overlay](const wb::Mesh& mesh, int halfEdge,
-                                       const glm::vec3& color) {
+    const auto appendEdge = [this, &overlay](const wb::Mesh& mesh, int halfEdge,
+                                             const glm::vec3& color) {
         if (halfEdge < 0 || halfEdge >= mesh.halfEdgeCount()) return;
         const wb::HalfEdge& edge = mesh.halfEdges()[halfEdge];
         if (edge.origin < 0 || edge.next < 0) return;
         const int destination = mesh.halfEdges()[edge.next].origin;
         if (destination < 0) return;
-        appendLine(overlay, mesh.vertices()[edge.origin].position,
+        appendLine(overlay, renderReference_, mesh.vertices()[edge.origin].position,
                    mesh.vertices()[destination].position, color);
     };
-    const auto appendPointMarker = [&overlay, &overlayFill](const wb::Vec3& point, double size,
-                                                             const wb::Vec3& normal,
-                                                             const glm::vec3& color) {
-        appendDisc(overlayFill, point, size, normal, color);
-        appendCircle(overlay, point, size, normal, color);
+    const auto appendPointMarker = [this, &overlay, &overlayFill](const wb::Vec3& point,
+                                                                  double size,
+                                                                  const wb::Vec3& normal,
+                                                                  const glm::vec3& color) {
+        appendDisc(overlayFill, renderReference_, point, size, normal, color);
+        appendCircle(overlay, renderReference_, point, size, normal, color);
     };
     // Dashes are generated in world space at a constant screen size, so a dotted
     // reference line stays dotted at every zoom level.
@@ -1185,7 +1216,7 @@ void Viewport::updateOverlay()
         const double step = dash * 1.8;
         for (double offset = 0.0; offset < length; offset += step) {
             const double tail = std::min(offset + dash, length);
-            appendLine(overlay, start + direction * offset, start + direction * tail, color);
+            appendLine(overlay, renderReference_, start + direction * offset, start + direction * tail, color);
         }
     };
 
@@ -1300,7 +1331,7 @@ void Viewport::updateOverlay()
             appendAnchor(pivot);
             // A short vertical staff makes a pivot off the ground readable.
             const double pointSize = kAnchorMarkerPixels * camera_.worldPerPixelAt(pivot);
-            appendLine(overlay, pivot, pivot + viewNormal * (pointSize * 6.0), pointColor);
+            appendLine(overlay, renderReference_, pivot, pivot + viewNormal * (pointSize * 6.0), pointColor);
         }
         if (tool_ == ToolKind::TapeMeasure && tapeTool_.hasStart())
             appendAnchor(tapeTool_.start());
@@ -1324,7 +1355,7 @@ void Viewport::updateOverlay()
         }
 
         for (std::size_t i = 0; i + 1 < preview.size(); i += 2)
-            appendLine(overlay, preview[i], preview[i + 1], color);
+            appendLine(overlay, renderReference_, preview[i], preview[i + 1], color);
 
         // Dotted alignment lines through the anchor and the point under the
         // cursor: a midpoint's perpendicular runs through the opposite midpoint,
@@ -1367,11 +1398,11 @@ void Viewport::updateOverlay()
                 const wb::Vec3 normal = glm::normalize(camera_.eye() - camera_.target());
                 appendPointMarker(point, size, normal, marker);
             } else {
-                appendLine(overlay, point - wb::Vec3(size, 0.0, 0.0),
+                appendLine(overlay, renderReference_, point - wb::Vec3(size, 0.0, 0.0),
                            point + wb::Vec3(size, 0.0, 0.0), marker);
-                appendLine(overlay, point - wb::Vec3(0.0, size, 0.0),
+                appendLine(overlay, renderReference_, point - wb::Vec3(0.0, size, 0.0),
                            point + wb::Vec3(0.0, size, 0.0), marker);
-                appendLine(overlay, point - wb::Vec3(0.0, 0.0, size),
+                appendLine(overlay, renderReference_, point - wb::Vec3(0.0, 0.0, size),
                            point + wb::Vec3(0.0, 0.0, size), marker);
             }
         }
@@ -1385,10 +1416,10 @@ void Viewport::updateOverlay()
         const wb::Vec3 p10 = viewPlanePoint(QPointF(boxCurrent_.x(), boxStart_.y()));
         const wb::Vec3 p11 = viewPlanePoint(QPointF(boxCurrent_.x(), boxCurrent_.y()));
         const wb::Vec3 p01 = viewPlanePoint(QPointF(boxStart_.x(), boxCurrent_.y()));
-        appendLine(overlay, p00, p10, ink);
-        appendLine(overlay, p10, p11, ink);
-        appendLine(overlay, p11, p01, ink);
-        appendLine(overlay, p01, p00, ink);
+        appendLine(overlay, renderReference_, p00, p10, ink);
+        appendLine(overlay, renderReference_, p10, p11, ink);
+        appendLine(overlay, renderReference_, p11, p01, ink);
+        appendLine(overlay, renderReference_, p01, p00, ink);
     }
 
     const bool borrowed = QOpenGLContext::currentContext() != context();
@@ -1437,6 +1468,15 @@ void Viewport::emitToolStatus()
         static const char* const names[3] = {"red (X)", "green (Y)", "blue (Z)"};
         status += tr("  ·  %1 axis locked, press the arrow again to release")
                       .arg(QString::fromLatin1(names[axisLock_]));
+    }
+
+    // Nothing on screen tells a selection under the floor from one standing on
+    // it: both look like an object. Say how far below the ground it is, so a
+    // Ctrl move under it is deliberate rather than a surprise.
+    double lowest = 0.0;
+    if (document_.selectionLowestZ(&lowest) && lowest < -1e-9) {
+        status += tr("  ·  selection is %1 below the ground")
+                      .arg(QString::fromStdString(wb::formatLength(-lowest, unit_)));
     }
     emit toolStatusChanged(status);
 }
@@ -1665,6 +1705,9 @@ bool Viewport::submitMeasurement(const QString& text, QString* error)
         if (values.size() != 1) return fail(tr("Fillet takes a single radius."));
         if (!filletTool_.hasEdge()) return fail(tr("Click an edge first."));
         changed = filletTool_.applyRadius(values.front());
+        // A refused fillet carries its own sentence; the generic message below
+        // would throw it away.
+        if (!changed) return fail(QString::fromStdString(filletTool_.prompt(unit_)));
     } else if (tool_ == ToolKind::Eraser || tool_ == ToolKind::Select) {
         return fail(tr("This tool takes no typed input."));
     } else {
@@ -1796,10 +1839,18 @@ void Viewport::mouseMoveEvent(QMouseEvent* event)
         const double dy = now.y() - lastMouse_.y();
         lastMouse_ = now;
 
+        // The camera measures in its own pixel space, which on a scaled display
+        // is the widget's logical pixels times the device ratio. Converting the
+        // drag keeps the orbit and pan rate the same at any scale; without it an
+        // orbit turns faster (and a pan slides slower) by that ratio.
+        const glm::dvec2 cameraPixels = camera_.viewportSize();
+        const double sx = cameraPixels.x / std::max(1.0, static_cast<double>(width()));
+        const double sy = cameraPixels.y / std::max(1.0, static_cast<double>(height()));
+
         if (panning_)
-            camera_.pan(dx, dy);
+            camera_.pan(dx * sx, dy * sy);
         else
-            camera_.orbit(dx, dy);
+            camera_.orbit(dx * sx, dy * sy);
 
         // Snap markers are sized in world units for a constant screen size and
         // circles face the camera, so a camera move invalidates the overlay.

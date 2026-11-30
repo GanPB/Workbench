@@ -1128,6 +1128,9 @@ void MoveTool::activate()
     vertexIndices_.clear();
     pointIndices_.clear();
     movingVertexIndices_.clear();
+    liftLocked_ = false;
+    grabScreen_ = glm::dvec2(0.0);
+    selectionLowestZ_ = 0.0;
 }
 
 void MoveTool::setSelection(const std::vector<int>& faces, const std::vector<int>& edges,
@@ -1174,7 +1177,96 @@ void MoveTool::setSelection(const std::vector<int>& faces, const std::vector<int
         addVertex(vertex);
     }
 
+    // The selection's lowest point, so a plain lift can stop at the ground
+    // rather than sinking the object through it.
+    bool haveLowest = false;
+    selectionLowestZ_ = 0.0;
+    for (int vertex : movingVertexIndices_) {
+        if (vertex < 0 || vertex >= mesh.vertexCount()) continue;
+        const double z = mesh.vertices()[vertex].position.z;
+        if (!haveLowest || z < selectionLowestZ_) selectionLowestZ_ = z;
+        haveLowest = true;
+    }
+    for (int index : pointIndices_) {
+        if (index < 0 || index >= static_cast<int>(document_.points().size())) continue;
+        const double z = document_.points()[index].position.z;
+        if (!haveLowest || z < selectionLowestZ_) selectionLowestZ_ = z;
+        haveLowest = true;
+    }
+
     preview_.clear();
+}
+
+namespace {
+
+/// Closest point on the vertical line through `base` to the cursor ray: the
+/// lift axis. False when the view looks straight along that line, where no one
+/// point is nearest.
+bool closestOnVerticalAxis(const Camera& camera, const glm::dvec2& screen, const Vec3& base,
+                           Vec3* point, double* pixelDistance)
+{
+    const Ray ray = camera.rayThrough(screen);
+    const Vec3 up(0.0, 0.0, 1.0);
+    const Vec3 gap = base - ray.origin;
+
+    const double along = glm::dot(up, ray.dir);
+    const double squared = glm::dot(ray.dir, ray.dir);
+    const double denominator = squared - along * along;
+    if (denominator <= 1e-9) return false;
+
+    const double distance = (along * glm::dot(ray.dir, gap) - squared * glm::dot(up, gap)) /
+                            denominator;
+    const Vec3 nearest = base + up * distance;
+
+    // Only a point in front of the eye can be aimed at.
+    if (glm::dot(nearest - ray.origin, ray.dir) <= 0.0) return false;
+
+    glm::dvec2 projected{0.0};
+    if (!camera.project(nearest, projected)) return false;
+
+    *point = nearest;
+    *pixelDistance = glm::distance(projected, screen);
+    return true;
+}
+
+}  // namespace
+
+bool MoveTool::lifting() const { return hasBase_ && liftLocked_; }
+
+bool MoveTool::hitIsMovingGeometry(const SnapHit& snap) const
+{
+    if (!snap.valid) return false;
+
+    const auto moves = [this](int vertex) {
+        return std::find(movingVertexIndices_.begin(), movingVertexIndices_.end(), vertex) !=
+               movingVertexIndices_.end();
+    };
+
+    if (snap.kind == SnapKind::Point)
+        return snap.marker >= 0 &&
+               std::find(pointIndices_.begin(), pointIndices_.end(), snap.marker) !=
+                   pointIndices_.end();
+
+    if (snap.kind == SnapKind::Endpoint) return snap.vertex >= 0 && moves(snap.vertex);
+
+    const Mesh& mesh = document_.mesh();
+    if (snap.kind == SnapKind::Midpoint || snap.kind == SnapKind::OnEdge) {
+        if (snap.edge < 0 || snap.edge >= mesh.halfEdgeCount()) return false;
+        const HalfEdge& edge = mesh.halfEdges()[snap.edge];
+        if (edge.next < 0) return false;
+        const int destination = mesh.halfEdges()[edge.next].origin;
+        return moves(edge.origin) && moves(destination);
+    }
+
+    // A face is moving only when all of it travels with the drag. A neighbour
+    // that merely stretches keeps some of its corners and stays a fair target.
+    if (snap.face >= 0 && snap.face < mesh.faceCount()) {
+        for (const std::vector<int>& loop : mesh.faceLoops(snap.face))
+            for (int vertex : loop)
+                if (!moves(vertex)) return false;
+        return true;
+    }
+    return false;
 }
 
 void MoveTool::hover(const InferQuery& query)
@@ -1192,6 +1284,17 @@ void MoveTool::hover(const InferQuery& query)
     // constrain it. Edge, vertex, midpoint and face snaps still apply.
     local.allowAxis = false;
     SnapHit hit = infer(local);
+
+    // The drag must not stick to the geometry it is moving. Inference offers the
+    // selection's own corners, midpoints and edges, and the model does not move
+    // until the click, so those targets sit exactly where the object started:
+    // the pointer has to travel the whole snap radius before the object follows,
+    // and then it jumps onto one of its own edges. Treat them as no geometry at
+    // all, so the drag behaves like a move over empty space.
+    if (hasBase_ && hitIsMovingGeometry(hit)) {
+        hit = SnapHit{};
+        hit.kind = SnapKind::None;
+    }
 
     // Ctrl is a free move: empty ground is no longer a floor. The cursor's
     // height along the vertical through the base chooses the elevation, so the
@@ -1225,7 +1328,77 @@ void MoveTool::hover(const InferQuery& query)
             }
         }
     }
-    if (!hit.valid) return;
+    // Nothing to snap to: the cursor ray meets neither the ground nor a face,
+    // because the pointer is at or above the horizon. Freezing the target here
+    // stopped the object dead while the pointer kept travelling. Keep the drag
+    // alive on the plane facing the camera through the base; the height hold
+    // below still keeps an ordinary move level.
+    if (!hit.valid) {
+        if (!hasBase_ || !query.camera) return;
+        const Ray ray = query.camera->rayThrough(query.screen);
+        const Vec3 towardsEye = glm::normalize(query.camera->target() - query.camera->eye());
+        const double denominator = glm::dot(ray.dir, towardsEye);
+        if (std::abs(denominator) <= 1e-12) return;
+        const double t = glm::dot(base_ - ray.origin, towardsEye) / denominator;
+        if (t <= 0.0) return;
+        hit.valid = true;
+        hit.kind = SnapKind::None;
+        hit.point = ray.origin + ray.dir * t;
+    }
+
+    // Lifting is not a modifier gesture: the vertical line through the base is
+    // the way up. A drag that leaves the grab point steeply upward runs along
+    // that axis, so an upward drag raises the object while a sideways or
+    // diagonal one still slides it across the ground.
+    //
+    // The gate is the drag's own angle rather than a distance: two pixels of
+    // travel that are more than twice as vertical as sideways. Waiting for a
+    // longer distance first would let the object slide across the ground and
+    // then jump back to the base's column when the lift engaged, so the gate is
+    // as early as it can be while still rejecting a diagonal drag. A drag that
+    // has lifted stays vertical until it is dropped, so coming back down lowers
+    // the object instead of snapping it onto the ground plane.
+    bool onVerticalAxis = false;
+    // A lift that lands on another object's corner or edge: the point carries
+    // its own height, so the ground-plane height hold must not flatten it.
+    bool geometryTarget = false;
+    if (hasBase_ && !freeHeight_ && query.lockedAxis < 0) {
+        constexpr double kLiftStartPixels = 2.0;
+        constexpr double kLiftSidewaysShare = 0.45;
+        const double travelledUp = grabScreen_.y - query.screen.y;
+        const double sideways = std::abs(query.screen.x - grabScreen_.x);
+        if (!liftLocked_ && travelledUp >= kLiftStartPixels &&
+            sideways <= travelledUp * kLiftSidewaysShare)
+            liftLocked_ = true;
+
+        if (liftLocked_) {
+            // Once the lift is running it gets the same geometry snaps as a
+            // ground move: a corner, midpoint or edge of another object is an
+            // exact place to put the selection down, and the point's own height
+            // is the height it lands at. Only when nothing is within the snap
+            // budget does the base's vertical axis take over, so a plain upward
+            // drag still lifts.
+            const bool onGeometry =
+                hit.valid && (hit.kind == SnapKind::Endpoint ||
+                              hit.kind == SnapKind::Midpoint || hit.kind == SnapKind::OnEdge ||
+                              hit.kind == SnapKind::Point || hit.kind == SnapKind::OnGuide);
+
+            Vec3 axisPoint(0.0);
+            double axisPixels = 0.0;
+            if (onGeometry) {
+                geometryTarget = true;
+            } else if (closestOnVerticalAxis(*query.camera, query.screen, base_, &axisPoint,
+                                             &axisPixels)) {
+                hit = SnapHit{};
+                hit.valid = true;
+                hit.kind = SnapKind::Axis;
+                hit.axis = Vec3(0.0, 0.0, 1.0);
+                hit.point = axisPoint;
+                hit.pixelDistance = axisPixels;
+                onVerticalAxis = true;
+            }
+        }
+    }
 
     // Keep ordinary moves on the horizontal plane through their base point.
     // Inference can hit a wall or the ground while the cursor crosses it; using
@@ -1251,7 +1424,18 @@ void MoveTool::hover(const InferQuery& query)
     // the ground would drop it through the floor whenever the cursor moved off
     // its top. Ctrl and the blue axis lock are the explicit ways to move
     // vertically.
-    if (hasBase_ && !freeHeight_ && query.lockedAxis != 2) hit.point.z = base_.z;
+    if (hasBase_ && !freeHeight_ && query.lockedAxis != 2 && !onVerticalAxis && !geometryTarget)
+        hit.point.z = base_.z;
+
+    // The floor. A plain lift raises the selection as far as it likes and stops
+    // once its lowest point reaches the ground; Ctrl is the deliberate way under
+    // it. An object already below the ground keeps the depth it has instead of
+    // being lifted back up.
+    if (onVerticalAxis || (hasBase_ && !freeHeight_ && query.lockedAxis == 2)) {
+        const double floorZ = std::min(selectionLowestZ_, 0.0);
+        if (selectionLowestZ_ + (hit.point.z - base_.z) < floorZ)
+            hit.point.z = base_.z + (floorZ - selectionLowestZ_);
+    }
 
     snap_ = hit;
     target_ = hit.point;
@@ -1320,6 +1504,8 @@ bool MoveTool::click(const InferQuery& query)
         }
         base_ = target_;
         hasBase_ = true;
+        grabScreen_ = query.screen;
+        liftLocked_ = false;
         preview_.clear();
         return false;
     }
@@ -1355,6 +1541,7 @@ bool MoveTool::commit(const Vec3& delta)
             changed = document_.movePoints(pointIndices_, delta) || changed;
     }
     hasBase_ = false;
+    liftLocked_ = false;
     preview_.clear();
     if (changed) {
         if (copyMode_)
@@ -1389,9 +1576,12 @@ std::string MoveTool::prompt(Unit unit) const
     const std::string verb = copyMode_ ? "Copy: " : "Move: ";
     if (freeHeight_)
         return verb + amount + " freely - click the target point, or type a distance";
+    if (lifting())
+        return verb + amount + (snap_.point.z >= base_.z ? " up" : " down") +
+               " - click to drop it, type a distance, or hold Ctrl to go below the ground";
     return verb + amount +
-           " along the ground - click the target, type a distance, press Up to move up, or hold "
-           "Ctrl to move freely";
+           " along the ground - drag up the blue axis to lift, click the target, type a "
+           "distance, or hold Ctrl to move freely";
 }
 
 // ---------------------------------------------------------------------------
@@ -2354,11 +2544,38 @@ std::string OffsetTool::prompt(Unit unit) const
 // Fillet
 // ---------------------------------------------------------------------------
 
+/// Plain sentences for the status line. A refusal is not an error the user can
+/// see otherwise: the toolbar says what the tool is for, not what it just did.
+static std::string filletRefusalText(FilletRefusal refusal)
+{
+    switch (refusal) {
+        case FilletRefusal::None:
+            return {};
+        case FilletRefusal::BorderEdge:
+            return "Fillet: refused — an open edge has no second face to round into";
+        case FilletRefusal::CoplanarFaces:
+            return "Fillet: refused — those two faces are flat against each other";
+        case FilletRefusal::ConcaveEdge:
+            return "Fillet: refused — that edge is concave, so a round would dig in";
+        case FilletRefusal::RadiusTooLarge:
+            return "Fillet: refused — the radius is too big for the faces beside it";
+        case FilletRefusal::OpeningBoundary:
+            return "Fillet: refused — an edge on an opening cannot be rounded yet";
+        case FilletRefusal::RoundedCorner:
+            return "Fillet: refused — the corner at this end is already rounded";
+        case FilletRefusal::InvalidEdge:
+        case FilletRefusal::RebuildFailed:
+            break;
+    }
+    return "Fillet: refused — the corner could not be built";
+}
+
 void FilletTool::activate()
 {
     hoveredEdge_ = -1;
     activeEdge_ = -1;
     radius_ = 0.0;
+    refusal_ = FilletRefusal::None;
     preview_.clear();
 }
 
@@ -2372,6 +2589,7 @@ void FilletTool::selectEdge(const InferQuery& query)
     if (edge.twin < 0) return;  // cannot fillet border edge
 
     activeEdge_ = picked;
+    refusal_ = FilletRefusal::None;
     edgeStart_ = query.mesh->vertices()[edge.origin].position;
     edgeEnd_ = query.mesh->vertices()[query.mesh->halfEdges()[edge.twin].origin].position;
     const Vec3 normalA = query.mesh->faceNormal(edge.face);
@@ -2538,8 +2756,12 @@ bool FilletTool::applyRadius(double radius)
         return false;
     }
 
-    const bool changed = document_.filletEdge(activeEdge_, radius, 4) >= 0;
+    FilletRefusal refusal = FilletRefusal::None;
+    const bool changed = document_.filletEdge(activeEdge_, radius, 4, &refusal) >= 0;
     activate();
+    // The tool is back to picking an edge, but the status line should still say
+    // why the last commit did nothing.
+    refusal_ = changed ? FilletRefusal::None : refusal;
     return changed;
 }
 
@@ -2553,6 +2775,7 @@ bool FilletTool::previewRadius(double radius)
 
 std::string FilletTool::prompt(Unit unit) const
 {
+    if (refusal_ != FilletRefusal::None) return filletRefusalText(refusal_);
     if (activeEdge_ < 0) return "Fillet: click an edge to round";
     return "Fillet: " + formatLength(radius_, unit) + " — click to commit, or type radius";
 }

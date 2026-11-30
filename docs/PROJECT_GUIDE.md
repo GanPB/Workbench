@@ -160,6 +160,12 @@ is recoverable by drawing, not only by undo. This means the kernel owns topology
 ends with a heal pass (`split at intersections` → `weld` → `merge coplanar` →
 `drop orphaned edges`). Expect this to be where most bugs live.
 
+Vertices are shared, so a new vertex placed in the middle of an edge has to be inserted into **every**
+face that uses that edge. A split that only rebuilds the faces in its own plane leaves the wall
+across the boundary spanning the old, longer edge — a T-junction that `validate` cannot see but that
+stops the solid being watertight. The same rule applies to a pushed face: a neighbour is touched
+through *any* of its loops, holes included, not just through its outer boundary.
+
 ### 7.2 Push/pull without CSG
 
 Extruding a planar face is: offset the boundary loop along its normal, emit side quads, stitch to

@@ -366,6 +366,10 @@ public:
 
     bool hasBase() const { return hasBase_; }
     const Vec3& base() const { return base_; }
+    /// True while the drag is running along the vertical axis through the base:
+    /// the selection is being lifted or lowered rather than slid across the
+    /// ground. A plain drag lifts; Ctrl is the way below the ground.
+    bool lifting() const;
     /// Ctrl: follow the cursor in height as well, so the selection can be taken
     /// below the ground. The tool has no Qt, so the viewport sets this.
     void setFreeHeight(bool on) { freeHeight_ = on; }
@@ -392,6 +396,10 @@ public:
 
 private:
     void updatePreview();
+    /// True when the snap sits on geometry the drag is about to move. The
+    /// selection's own corners and edges must not be targets, or the object
+    /// sticks to itself instead of following the pointer.
+    bool hitIsMovingGeometry(const SnapHit& snap) const;
     /// Moves whatever the selection holds by `delta`, as one gesture.
     bool commit(const Vec3& delta);
 
@@ -413,6 +421,16 @@ private:
     int hoveredVertex_ = -1;
     int hoveredPoint_ = -1;
     SelectionKind hoveredKind_ = SelectionKind::None;
+    /// Screen point the base was taken from. The lift is recognised by the
+    /// pointer travelling up in that point's own column.
+    glm::dvec2 grabScreen_{0.0};
+    /// Once a drag has lifted, it stays on the vertical axis for the rest of
+    /// the drag, so coming back down lowers the selection instead of snapping
+    /// it back to the ground plane.
+    bool liftLocked_ = false;
+    /// Lowest point of the selection as it stands, so a plain lift stops at the
+    /// ground instead of sinking the object through it.
+    double selectionLowestZ_ = 0.0;
     std::vector<Vec3> preview_;
 };
 
@@ -473,6 +491,8 @@ public:
     bool previewRadius(double radius);
 
     const std::vector<Vec3>& previewLines() const { return preview_; }
+    /// After a refused commit this is the sentence that says why, so the status
+    /// line can explain a fillet that did not happen.
     std::string prompt(Unit unit) const;
 
 private:
@@ -487,6 +507,7 @@ private:
     Vec3 edgeEnd_{0.0};
     Vec3 TA_{0.0};
     double radius_ = 0.0;
+    FilletRefusal refusal_ = FilletRefusal::None;
     std::vector<Vec3> preview_;
 };
 

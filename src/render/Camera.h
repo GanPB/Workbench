@@ -17,6 +17,21 @@ public:
 
     void setViewport(int width, int height);
 
+    /// Mouse feel, set from Preferences. Orbit is degrees of rotation per pixel
+    /// of drag; pan and zoom are multipliers on the natural 1:1 behaviour.
+    static constexpr double kDefaultOrbitDegreesPerPixel = 0.23;
+    static constexpr double kDefaultPanSpeed = 1.0;
+    static constexpr double kDefaultZoomSpeed = 1.0;
+
+    static constexpr double kDegreesPerRadian = 57.2957795130823208768;
+
+    void setOrbitDegreesPerPixel(double degrees);
+    double orbitDegreesPerPixel() const { return orbitRadiansPerPixel_ * kDegreesPerRadian; }
+    void setPanSpeed(double speed);
+    double panSpeed() const { return panSpeed_; }
+    void setZoomSpeed(double speed);
+    double zoomSpeed() const { return zoomSpeed_; }
+
     void setOrthographic(bool on);
     bool orthographic() const { return ortho_; }
 
@@ -53,6 +68,16 @@ public:
     glm::mat4 projectionMatrix() const;
     glm::mat4 viewProjection() const;
 
+    /// View and view-projection matrices with `reference` treated as the
+    /// origin. Vertex data packed relative to the same point keeps the GPU's
+    /// f32 maths exact when the model sits far from the world origin; a millimetre
+    /// edge 5 km out is otherwise lost to the float mantissa.
+    glm::mat4 viewMatrixRelative(const glm::dvec3& reference) const;
+    glm::mat4 viewProjectionRelative(const glm::dvec3& reference) const
+    {
+        return projectionMatrix() * viewMatrixRelative(reference);
+    }
+
     Ray rayThrough(const glm::dvec2& cursorPixels) const;
 
     /// Projects a world point to pixel coordinates (origin top-left). Returns
@@ -67,10 +92,18 @@ public:
     /// orbit target depth.
     double worldPerPixelAt(const glm::dvec3& world) const;
 
-    /// Visible world height at the target. The grid uses this as its scale
-    /// reference, so it subdivides in parallel projection too (where the orbit
-    /// distance never changes while zooming).
+    /// Visible world height at the target. Markers and guides size themselves
+    /// from this.
     double viewHeight() const { return 2.0 * halfHeightAtTarget(); }
+
+    /// The ground (z = 0) point under the centre of the view, and the height of
+    /// the view projected onto the ground there. The grid uses both: centring
+    /// its patch on the target's XY and sizing it from the view height at the
+    /// target made the ground fall outside the patch once the view was zoomed
+    /// into geometry above the ground (a box top), so the grid vanished from
+    /// most of the screen. Falls back to the target and the unprojected view
+    /// height when the view does not meet the ground ahead.
+    void groundFrame(glm::dvec3& focus, double& height) const;
 
     glm::dvec2 viewportSize() const
     {
@@ -99,4 +132,8 @@ private:
     bool ortho_ = false;
     int width_ = 1;
     int height_ = 1;
+
+    double orbitRadiansPerPixel_ = kDefaultOrbitDegreesPerPixel / kDegreesPerRadian;
+    double panSpeed_ = kDefaultPanSpeed;
+    double zoomSpeed_ = kDefaultZoomSpeed;
 };
