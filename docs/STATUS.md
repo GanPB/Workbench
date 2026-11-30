@@ -38,7 +38,10 @@ Three requests, each with a defect behind it.
   second copy that can drift, and `MainWindow::applyToolShortcuts` keeps tooltips in step. The
   pages are a list down the left side (`QListWidget` plus a `QStackedWidget`) rather than a tab bar,
   so the names read horizontally and another page costs one row of a list that scrolls instead of a
-  slice of the dialog's width.
+  slice of the dialog's width. The page list is styled with the tool palette's blue for hover and
+  selection; the dialog was rendered offscreen (`build/probe/prefs_probe.cpp` writes
+  `prefs_page0..2.png`) and looked at, which removed a first-row highlight on the key table that
+  read as a selection.
 - **A point a line leaves on an edge is real geometry.** `Document::addEdgeInternal` now splits any
   mesh edge that a drawn endpoint lands on, even when the line itself adds nothing (a piece of an
   existing edge), and returns "changed" so the split records its own undo step. `Mesh::eraseSplitVertex`

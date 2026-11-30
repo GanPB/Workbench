@@ -132,6 +132,9 @@ PreferencesDialog::PreferencesDialog(const Settings& current, QWidget* parent)
         shortcutEdits_.append({entry.first, edit});
     }
     table->resizeRowsToContents();
+    // No row is current: the table is a list of bindings, not something to pick
+    // from, and a current-row highlight would read as a selection.
+    table->setCurrentIndex(QModelIndex());
 
     auto* keysNote = new QLabel(
         tr("Tool keys work in the viewport. Clear a key to leave that tool to the palette "
@@ -148,6 +151,27 @@ PreferencesDialog::PreferencesDialog(const Settings& current, QWidget* parent)
     pageList->setObjectName(QStringLiteral("preferencePages"));
     pageList->setSelectionMode(QAbstractItemView::SingleSelection);
     pageList->setUniformItemSizes(true);
+    // The same blue the floating tool palette uses for its checked buttons, so
+    // the selected page reads as part of the app rather than a default list.
+    pageList->setStyleSheet(QStringLiteral(
+        "QListWidget {"
+        "  border: none;"
+        "  background: transparent;"
+        "  outline: none;"
+        "  padding: 2px;"
+        "}"
+        "QListWidget::item {"
+        "  padding: 6px 10px;"
+        "  border-radius: 6px;"
+        "  color: #333a46;"
+        "}"
+        "QListWidget::item:hover {"
+        "  background: rgba(58, 96, 168, 24);"
+        "}"
+        "QListWidget::item:selected {"
+        "  background: rgba(58, 96, 168, 64);"
+        "  color: #1f2430;"
+        "}"));
     pageList->addItem(tr("Camera"));
     pageList->addItem(tr("Display"));
     pageList->addItem(tr("Key bindings"));
