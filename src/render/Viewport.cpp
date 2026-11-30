@@ -379,6 +379,10 @@ void Viewport::paintGL()
 
     const wb::SnapHit& snap = activeSnap();
     const bool showLineMeasurement = tool_ == ToolKind::Line && lineTool_.hasAnchor();
+    // Push/pull reads out its distance the same way the line tool reads out a
+    // length: at the cursor, while the pull is live. A negative distance is a
+    // push, and the readout keeps the sign so the direction is visible.
+    const bool showPushPullMeasurement = tool_ == ToolKind::PushPull && pushPullTool_.hasFace();
     const bool showSnapName = snapLabelVisible_ && snap.valid &&
                               (snap.kind == wb::SnapKind::Endpoint ||
                                snap.kind == wb::SnapKind::Point ||
@@ -386,7 +390,8 @@ void Viewport::paintGL()
                                snap.kind == wb::SnapKind::OnEdge ||
                                snap.kind == wb::SnapKind::Parallel ||
                                snap.kind == wb::SnapKind::Perpendicular);
-    if (tool_ != ToolKind::None && snap.valid && (showLineMeasurement || showSnapName)) {
+    if (tool_ != ToolKind::None && snap.valid &&
+        (showLineMeasurement || showPushPullMeasurement || showSnapName)) {
         glm::dvec2 projected;
         if (camera_.project(snap.point, projected)) {
             const glm::dvec2 viewport = camera_.viewportSize();
@@ -396,10 +401,12 @@ void Viewport::paintGL()
 
             QPainter painter(this);
             painter.setRenderHint(QPainter::Antialiasing, true);
-            const QString label = showLineMeasurement
-                                      ? QString::fromStdString(
-                                            wb::formatLength(lineTool_.distance(), unit_))
-                                      : QString::fromLatin1(wb::snapLabel(snap.kind));
+            const QString label =
+                showLineMeasurement
+                    ? QString::fromStdString(wb::formatLength(lineTool_.distance(), unit_))
+                : showPushPullMeasurement
+                    ? QString::fromStdString(wb::formatLength(pushPullTool_.offset(), unit_))
+                    : QString::fromLatin1(wb::snapLabel(snap.kind));
             const QFontMetrics metrics(painter.font());
             const QRectF box = metrics.boundingRect(label).translated(point.x() + 10.0,
                                                                        point.y() - 12.0)
