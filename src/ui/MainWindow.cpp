@@ -856,6 +856,8 @@ void MainWindow::activateTool(ToolKind tool)
 void MainWindow::createBottomBar()
 {
     auto* bar = new QWidget(this);
+    bar->setObjectName(QStringLiteral("bottomBar"));
+    bar->setAttribute(Qt::WA_StyledBackground, true);
     auto* layout = new QHBoxLayout(bar);
     layout->setContentsMargins(8, 4, 8, 4);
     layout->setSpacing(6);

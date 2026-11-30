@@ -1,0 +1,84 @@
+#include "AppStyle.h"
+
+#include <QApplication>
+#include <QString>
+
+namespace {
+
+/// The colours the panels already used, gathered in one place so a menu and a
+/// panel cannot drift apart: #273449 ink, #526176 muted text, #d7dfea borders,
+/// #f7f9fc panels, and the tool palette's blue #3a60a8 with its #dce6f5 hover.
+QString appStyleSheet()
+{
+    return QStringLiteral(
+        // --- Windows, menus, status bar, tooltips ---------------------------
+        "QMainWindow, QDialog { background: #eef1f6; }"
+        "QMenuBar { background: #ffffff; color: #273449; border-bottom: 1px solid #e6ecf4; }"
+        "QMenuBar::item { background: transparent; padding: 4px 10px; border-radius: 4px; }"
+        "QMenuBar::item:selected { background: #dce6f5; }"
+        "QMenu { background: #ffffff; border: 1px solid #d7dfea; padding: 4px; }"
+        "QMenu::item { padding: 5px 24px 5px 20px; border-radius: 4px; color: #273449; }"
+        "QMenu::item:selected { background: #dce6f5; }"
+        "QMenu::item:disabled { color: #9aa7b8; }"
+        "QMenu::separator { height: 1px; background: #e6ecf4; margin: 4px 8px; }"
+        "QStatusBar { background: #ffffff; color: #526176; border-top: 1px solid #e6ecf4; }"
+        "QStatusBar::item { border: none; }"
+        // The strip under the canvas, so the units and the measurements box read
+        // as chrome rather than floating on the drawing.
+        "#bottomBar { background: #ffffff; border-top: 1px solid #e6ecf4; }"
+        "#bottomBar QLabel { color: #526176; }"
+        "QToolTip { background: #273449; color: #ffffff; border: 1px solid #1c2534;"
+        "  padding: 3px 6px; }"
+
+        // --- Text inputs ----------------------------------------------------
+        // Only the plain text fields are restyled. A spin box or a combo box
+        // draws step buttons and a drop-down arrow as sub-controls, and styling
+        // the field removes them unless each arrow is supplied as an image, so
+        // those keep the platform's own look rather than losing their arrows.
+        "QLineEdit, QKeySequenceEdit {"
+        "  background: #ffffff; color: #273449; border: 1px solid #cfd9e6;"
+        "  border-radius: 6px; padding: 3px 6px;"
+        "  selection-background-color: #b8cdec; selection-color: #1c2534; }"
+        "QLineEdit:focus, QKeySequenceEdit:focus { border: 1px solid #3a60a8; }"
+        "QLineEdit:disabled { background: #f2f5fa; color: #9aa7b8; }"
+
+        // --- Buttons --------------------------------------------------------
+        "QPushButton { background: #eef3fb; color: #2b3a51; border: 1px solid #cfd9e6;"
+        "  border-radius: 7px; padding: 4px 12px; }"
+        "QPushButton:hover { background: #dce6f5; }"
+        "QPushButton:pressed { background: #cfdcef; }"
+        "QPushButton:default { border: 1px solid #3a60a8; }"
+        "QPushButton:disabled { color: #9aa7b8; background: #f2f5fa; }"
+
+        // --- Cards and lists ------------------------------------------------
+        "QGroupBox { background: #ffffff; border: 1px solid #d7dfea; border-radius: 10px;"
+        "  margin-top: 12px; padding: 12px 10px 8px 10px; color: #273449;"
+        "  font-weight: 600; }"
+        "QGroupBox::title { subcontrol-origin: margin; subcontrol-position: top left;"
+        "  left: 10px; padding: 0 4px; }"
+        "QListWidget, QTableWidget, QTreeWidget { background: #ffffff; color: #273449;"
+        "  border: 1px solid #d7dfea; border-radius: 8px; }"
+        "QHeaderView::section { background: #f2f5fa; color: #526176; border: none;"
+        "  border-bottom: 1px solid #d7dfea; padding: 4px 8px; }"
+        "QTableWidget QTableCornerButton::section { background: #f2f5fa; border: none; }"
+
+        // --- Scroll bars ----------------------------------------------------
+        "QScrollBar:vertical { background: transparent; width: 10px; margin: 2px; }"
+        "QScrollBar::handle:vertical { background: #c8d3e2; border-radius: 5px;"
+        "  min-height: 24px; }"
+        "QScrollBar::handle:vertical:hover { background: #aebdd1; }"
+        "QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }"
+        "QScrollBar:horizontal { background: transparent; height: 10px; margin: 2px; }"
+        "QScrollBar::handle:horizontal { background: #c8d3e2; border-radius: 5px;"
+        "  min-width: 24px; }"
+        "QScrollBar::handle:horizontal:hover { background: #aebdd1; }"
+        "QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal { width: 0; }"
+        "QScrollBar::add-page, QScrollBar::sub-page { background: transparent; }");
+}
+
+}  // namespace
+
+void applyAppStyle(QApplication& app)
+{
+    app.setStyleSheet(appStyleSheet());
+}

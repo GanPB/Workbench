@@ -55,6 +55,8 @@ set(WORKBENCH_SOURCES
     src/ui/CollectionsPanel.cpp
     src/ui/PreferencesDialog.h
     src/ui/PreferencesDialog.cpp
+    src/ui/AppStyle.h
+    src/ui/AppStyle.cpp
     src/render/Camera.h
     src/render/Camera.cpp
     src/render/Grid.h

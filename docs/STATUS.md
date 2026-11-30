@@ -2,7 +2,7 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
-Last updated: 2026-11-30 (session 95: push/pull readout, tabbed preferences, points on edges)
+Last updated: 2026-11-30 (session 96: one look for the whole window)
 Current milestone: **M1–M6 — done**, edge fillets and multi-loop holes implemented
 Next milestone: reusable component instances and independent component definitions
 
@@ -23,6 +23,41 @@ Next milestone: reusable component instances and independent component definitio
 5. **The below-ground note with no tool.** The sentence is part of the tool prompt, so it appears
    while a tool is active and not in navigation mode. Moving it out of the prompt would report it
    for the selection at any time.
+
+## Session 96 — one look for the whole window
+
+The side panels and the floating tool palette already had a palette of their own (#f7f9fc cards,
+#273449 ink, #d7dfea borders, the tool blue #3a60a8), but the menus, the status bar, the strip
+under the canvas, buttons, group boxes, lists and scroll bars were still platform defaults.
+
+- New `src/ui/AppStyle.h/.cpp`: `applyAppStyle(QApplication&)` sets one application stylesheet
+  built from those colours, called from `main.cpp`. The panels and palettes keep their local
+  stylesheets, which still win where they apply; this is the floor under them.
+- Menus and the menu bar: white with the panel ink and a blue-grey selection. The status bar and a
+  new `#bottomBar` strip (units and measurements) are white with a hairline top border, so the
+  strip reads as chrome instead of floating on the drawing.
+- Buttons: soft blue-grey with 7 px corners and an accent border on the default button. Group
+  boxes: white cards with a 10 px corner and the title in the margin, which is what the
+  Preferences pages needed. Lists, tables, headers and scroll bars: white fields, hairline
+  borders, slim rounded handles.
+- Among inputs, only the plain text fields (`QLineEdit`, `QKeySequenceEdit`) are restyled. Styling
+  a spin box or combo box field drops its sub-control arrows unless each arrow is supplied as an
+  image; the first rendered check showed the camera speed boxes with no step buttons at all, so
+  those two keep the platform's look.
+
+Seen, not assumed: `build/probe/prefs_probe.cpp --styled` renders the Preferences pages, and
+`build/probe/ui_probe.cpp` renders the whole window (it closes the viewport's "could not start"
+box, which is what had been blocking the grab). Both were looked at. The first pass caught the
+missing spin arrows; the second confirmed the bottom strip, menus and status bar.
+
+Verified: `cmake --build build` clean, `ctest --output-on-failure` 6/6, and the application still
+starts under `QT_QPA_PLATFORM=offscreen` and stays up.
+
+Limits: the offscreen platform cannot give `QOpenGLWidget` a surface, so the canvas is blank in
+the grabs and only the chrome was seen; no menu was opened, and no dialog was used with the mouse.
+A panel can appear at the top left in the first frame of a window that was laid out before it had a
+size (the probe showed this); resizing puts it back on the right, and the real window lays out on
+show.
 
 ## Session 95 — push/pull readout, tabbed preferences, points on edges
 
