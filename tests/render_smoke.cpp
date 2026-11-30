@@ -522,6 +522,85 @@ int main(int argc, char** argv)
         ok = ok && stable;
     }
 
+    // --- The grid looks the same wherever the reference sits ----------------
+    // Regression test: the pattern is computed from reference-relative
+    // coordinates, so a reference that moves by a fraction of a cell (the
+    // document's bounds centre after each edit) could re-round the pattern and
+    // make the grid appear to move with the model. Two frames that differ only
+    // in the reference must be the same picture.
+    {
+        struct RefCase {
+            glm::dvec3 reference;
+            glm::dvec3 target;
+            double distance;
+            const char* label;
+        };
+        const RefCase refCases[] = {
+            {{0.0, 0.0, 0.0}, {0.0, 0.0, 0.0}, 4.0, "reference at zero, 4 m"},
+            {{0.37, 0.23, 0.0}, {0.0, 0.0, 0.0}, 4.0, "reference off the axes, 4 m"},
+            {{2.5, 1.5, 0.75}, {0.0, 0.0, 0.0}, 4.0, "reference at a box centre, 4 m"},
+            // The camera is nudged off the origin so the vertical axis does not sit
+            // exactly on the pixel boundary at the centre column: which of the two
+            // columns a boundary-aligned line lands on is a coin toss, not a move.
+            {{0.37, 0.23, 0.0}, {0.013, 0.007, 0.0}, 0.05, "reference off the axes, 0.05 m"},
+            {{2.5, 1.5, 0.75}, {0.013, 0.007, 0.0}, 0.05, "reference at a box centre, 0.05 m"},
+            // Away from the world axes: separates the pattern from the axes pass.
+            {{2.5, 1.5, 0.0}, {10.0, 10.0, 0.0}, 0.05, "no axes in view, 0.05 m"},
+            {{12.5, 11.5, 0.75}, {10.0, 10.0, 0.0}, 0.05, "no axes in view, off cell"},
+        };
+        for (const RefCase& refCase : refCases) {
+            Camera refCamera;
+            refCamera.setViewport(kWidth, kHeight);
+            refCamera.setTarget(refCase.target);
+            refCamera.setDistance(refCase.distance);
+
+            renderFrame(gl, grid, refCamera);
+            const QImage base = fbo.toImage().convertToFormat(QImage::Format_RGB32);
+            renderFrame(gl, grid, refCamera, nullptr, refCase.reference);
+            const QImage shifted = fbo.toImage().convertToFormat(QImage::Format_RGB32);
+
+            long changed = 0;
+            long loud = 0;
+            int strongest = 0;
+            int minX = kWidth, maxX = -1, minY = kHeight, maxY = -1;
+            for (int y = 0; y < kHeight; ++y) {
+                const auto* a = reinterpret_cast<const QRgb*>(base.constScanLine(y));
+                const auto* b = reinterpret_cast<const QRgb*>(shifted.constScanLine(y));
+                for (int x = 0; x < kWidth; ++x) {
+                    const int delta = std::abs(qRed(a[x]) - qRed(b[x])) +
+                                      std::abs(qGreen(a[x]) - qGreen(b[x])) +
+                                      std::abs(qBlue(a[x]) - qBlue(b[x]));
+                    if (delta > 6) {
+                        ++changed;
+                        minX = std::min(minX, x);
+                        maxX = std::max(maxX, x);
+                        minY = std::min(minY, y);
+                        maxY = std::max(maxY, y);
+                    }
+                    if (delta > 30) ++loud;
+                    strongest = std::max(strongest, delta);
+                }
+            }
+            // A grid that really moved shifts whole line edges, so it shows up as
+            // many pixels changing by a lot. Rounding can still flip the odd
+            // antialiased pixel, and the square where two axes cross is one of
+            // them, which is what the two bounds below allow for.
+            const long total = static_cast<long>(kWidth) * kHeight;
+            const bool same = loud <= 16 && changed <= total / 100;
+            std::printf("render_smoke: %-32s %6ld px differ: %s", refCase.label, changed,
+                        same ? "ok\n" : "GRID MOVED");
+            if (!same) {
+                std::printf(" (x %d..%d, y %d..%d, >30: %ld, max %d)\n", minX, maxX, minY, maxY,
+                            loud, strongest);
+                base.save(QString::fromLatin1("render_ref_base_") +
+                          QString::number(changed) + QStringLiteral(".png"));
+                shifted.save(QString::fromLatin1("render_ref_shift_") +
+                             QString::number(changed) + QStringLiteral(".png"));
+            }
+            ok = ok && same;
+        }
+    }
+
     // --- Solid rendering: faces lit, edges darker ---------------------------
     const wb::Mesh box = wb::makeBox(wb::Vec3(-0.5, -0.5, 0.0), wb::Vec3(0.5, 0.5, 1.0));
     MeshRenderer meshRenderer;

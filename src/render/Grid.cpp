@@ -48,11 +48,18 @@ uniform float uFadeStart;    // distance from focus where fading begins
 uniform float uFadeEnd;      // distance at which the grid is fully gone
 uniform vec3  uMinorColor;
 uniform vec3  uMajorColor;
+uniform vec2  uCorner;       // the patch's corner, reference-relative
+uniform vec2  uPhase;        // where that corner falls inside a minor cell
+uniform vec2  uMajorPhase;   // the same for a major cell
 
-// Coverage of the nearest grid line, antialiased in screen space.
-float lineCoverage(vec2 world, float spacing)
+// Coverage of the nearest grid line, antialiased in screen space. `world` is
+// relative to the render reference, so two corrections are needed: the patch's
+// own corner (which keeps the pattern coordinate small enough for f32) and the
+// corner's phase within a cell (without it the pattern is anchored to the
+// reference and slides sideways whenever the model's centre moves).
+float lineCoverage(vec2 world, vec2 corner, float spacing, vec2 phase)
 {
-    vec2 coord = world / spacing;
+    vec2 coord = (world - corner) / spacing + phase;
     vec2 deriv = fwidth(coord);
     vec2 distanceToLine = abs(fract(coord - 0.5) - 0.5) / max(deriv, vec2(1e-6));
     return 1.0 - min(min(distanceToLine.x, distanceToLine.y), 1.0);
@@ -60,8 +67,8 @@ float lineCoverage(vec2 world, float spacing)
 
 void main()
 {
-    float minor = lineCoverage(vGround, uSpacing);
-    float major = lineCoverage(vGround, uSpacing * uMajorEvery);
+    float minor = lineCoverage(vGround, uCorner, uSpacing, uPhase);
+    float major = lineCoverage(vGround, uCorner, uSpacing * uMajorEvery, uMajorPhase);
 
     float fade = 1.0 - smoothstep(uFadeStart, uFadeEnd, length(vGround - uFocus));
 
@@ -78,14 +85,13 @@ void main()
 // ---------------------------------------------------------------------------
 
 const char* kLineVertexShader = R"(#version 330 core
-layout(location = 0) in vec3 aPos;
+layout(location = 0) in vec3 aPos;     // already relative to the render reference
 layout(location = 1) in vec4 aColor;
 uniform mat4 uViewProj;
-uniform vec3 uOrigin;   // world point the view matrix was built around
 out vec4 vColor;
 void main()
 {
-    gl_Position = uViewProj * vec4(aPos - uOrigin, 1.0);
+    gl_Position = uViewProj * vec4(aPos, 1.0);
     vColor = aColor;
 }
 )";
@@ -114,6 +120,13 @@ struct AxisLine {
     glm::dvec3 to;
     glm::vec4 color;
 };
+
+// Where the axis segments are placed: they follow the view so both endpoints are
+// always close to the camera. A long line has to be clipped in the pipeline, and
+// its clipped end lands on a different pixel when the far endpoint moves, which
+// made the axes shuffle by a pixel whenever the render reference (the model's
+// bounds centre) changed.
+
 
 }  // namespace
 
@@ -187,22 +200,11 @@ bool Grid::buildAxes(QOpenGLFunctions_3_3_Core* gl)
         return false;
     }
 
-    const AxisLine axes[] = {
-        {{-1000.0, 0.0, 0.0}, {1000.0, 0.0, 0.0}, {0.82f, 0.29f, 0.29f, 0.95f}},  // X, red
-        {{0.0, -1000.0, 0.0}, {0.0, 1000.0, 0.0}, {0.31f, 0.63f, 0.31f, 0.95f}},  // Y, green
-        {{0.0, 0.0, -25.0}, {0.0, 0.0, 1000.0}, {0.27f, 0.42f, 0.86f, 0.95f}},    // Z, blue
-    };
-
-    std::vector<float> data;
-    data.reserve(std::size(axes) * 2 * kAxisFloatsPerVertex);
-    for (const AxisLine& axis : axes) {
-        for (const glm::dvec3& p : {axis.from, axis.to}) {
-            data.insert(data.end(), {static_cast<float>(p.x), static_cast<float>(p.y),
-                                     static_cast<float>(p.z), axis.color.r, axis.color.g,
-                                     axis.color.b, axis.color.a});
-        }
-    }
-    axisVertexCount_ = static_cast<int>(data.size() / kAxisFloatsPerVertex);
+    // The axes are rebuilt around the view in `draw`; the buffer is only sized
+    // here. Their colours live with the segment list in `draw` as well.
+    axisVertexCount_ = 6;
+    std::vector<float> data(static_cast<std::size_t>(axisVertexCount_) * kAxisFloatsPerVertex,
+                            0.0f);
 
     gl->glGenVertexArrays(1, &axisVao_);
     gl->glGenBuffers(1, &axisVbo_);
@@ -229,8 +231,27 @@ void Grid::draw(QOpenGLFunctions_3_3_Core* gl, const glm::mat4& viewProjection,
     const double height = std::max(viewHeight, 1e-9);
     // Positions are built around the reference the view matrix was made for.
     const glm::dvec3 localFocus = focus - reference;
-    const float spacing = static_cast<float>(spacingFor(height));
+    const double cell = spacingFor(height);
+    const float spacing = static_cast<float>(cell);
     const float extent = static_cast<float>(kExtentFactor * height);
+
+    // The patch is drawn in reference-relative coordinates, so the pattern only
+    // lands on the world grid if the patch corner's own position is carried into
+    // the shader. The corner and its phase are computed in double: the shader
+    // then works with coordinates of a few cells, not with world positions whose
+    // f32 rounding shifts the antialiased line edges.
+    const glm::dvec2 corner(focus.x - extent + 0.0, focus.y - extent + 0.0);
+    const auto cellFraction = [](double value, double cellSize) {
+        double fraction = std::fmod(value, cellSize);
+        if (fraction < 0.0) fraction += cellSize;
+        return static_cast<float>(fraction / cellSize);
+    };
+    const QVector2D cornerLocal(static_cast<float>(corner.x - reference.x),
+                                static_cast<float>(corner.y - reference.y));
+    const QVector2D cornerPhase(cellFraction(corner.x, cell),
+                                cellFraction(corner.y, cell));
+    const QVector2D majorPhase(cellFraction(corner.x, cell * kMajorEvery),
+                               cellFraction(corner.y, cell * kMajorEvery));
     const float fadeStart = static_cast<float>(kFadeStartFactor * extent);
     const float fadeEnd = static_cast<float>(kFadeEndFactor * extent);
 
@@ -256,6 +277,9 @@ void Grid::draw(QOpenGLFunctions_3_3_Core* gl, const glm::mat4& viewProjection,
     planeProgram_.setUniformValue("uMajorEvery", kMajorEvery);
     planeProgram_.setUniformValue(
         "uFocus", QVector2D(static_cast<float>(localFocus.x), static_cast<float>(localFocus.y)));
+    planeProgram_.setUniformValue("uCorner", cornerLocal);
+    planeProgram_.setUniformValue("uPhase", cornerPhase);
+    planeProgram_.setUniformValue("uMajorPhase", majorPhase);
     planeProgram_.setUniformValue("uExtent", extent);
     // The ground is world z = 0, so its z in reference-relative space is the
     // negated reference height. Anything else draws the grid on a plane that
@@ -266,22 +290,48 @@ void Grid::draw(QOpenGLFunctions_3_3_Core* gl, const glm::mat4& viewProjection,
     planeProgram_.setUniformValue("uMinorColor", QVector3D(0.62f, 0.68f, 0.74f));
     planeProgram_.setUniformValue("uMajorColor", QVector3D(0.45f, 0.52f, 0.60f));
 
+
     gl->glBindVertexArray(planeVao_);
     gl->glDrawArrays(GL_TRIANGLES, 0, 6);
     gl->glBindVertexArray(0);
     planeProgram_.release();
 
-    // Axes.
+    // Axes: segments through the origin that follow the ground point under the
+    // view, so the pipeline never has to clip a kilometre-long line. Offsetting
+    // them by the reference happens here in double.
+    const double reach = std::max(kExtentFactor * height, 1.0);
+    const AxisLine axes[] = {
+        {{focus.x - reach, 0.0, 0.0}, {focus.x + reach, 0.0, 0.0},
+         {0.82f, 0.29f, 0.29f, 0.95f}},  // X, red
+        {{0.0, focus.y - reach, 0.0}, {0.0, focus.y + reach, 0.0},
+         {0.31f, 0.63f, 0.31f, 0.95f}},  // Y, green
+        {{0.0, 0.0, focus.z - reach}, {0.0, 0.0, focus.z + reach},
+         {0.27f, 0.42f, 0.86f, 0.95f}},  // Z, blue
+    };
+    std::vector<float> axisLocal;
+    axisLocal.reserve(std::size(axes) * 2 * kAxisFloatsPerVertex);
+    for (const AxisLine& axis : axes) {
+        for (const glm::dvec3& p : {axis.from, axis.to}) {
+            axisLocal.insert(axisLocal.end(),
+                             {static_cast<float>(p.x - reference.x),
+                              static_cast<float>(p.y - reference.y),
+                              static_cast<float>(p.z - reference.z), axis.color.r, axis.color.g,
+                              axis.color.b, axis.color.a});
+        }
+    }
+
     gl->glDepthMask(GL_TRUE);
     lineProgram_.bind();
     gl->glUniformMatrix4fv(lineProgram_.uniformLocation("uViewProj"), 1, GL_FALSE,
                            glm::value_ptr(viewProjection));
-    lineProgram_.setUniformValue("uOrigin", QVector3D(static_cast<float>(reference.x),
-                                                      static_cast<float>(reference.y),
-                                                      static_cast<float>(reference.z)));
     gl->glBindVertexArray(axisVao_);
+    gl->glBindBuffer(GL_ARRAY_BUFFER, axisVbo_);
+    gl->glBufferData(GL_ARRAY_BUFFER,
+                     static_cast<GLsizeiptr>(axisLocal.size() * sizeof(float)),
+                     axisLocal.data(), GL_DYNAMIC_DRAW);
     gl->glDrawArrays(GL_LINES, 0, axisVertexCount_);
     gl->glBindVertexArray(0);
+    gl->glBindBuffer(GL_ARRAY_BUFFER, 0);
     lineProgram_.release();
 }
 

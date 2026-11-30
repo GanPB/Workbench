@@ -2,9 +2,111 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
-Last updated: 2026-11-30 (session 99: the push/pull distance actually shows; grid still moving)
+Last updated: 2026-11-30 (session 101: the grid is locked to the world again)
 Current milestone: **M1–M6 — done**, edge fillets and multi-loop holes implemented
 Next milestone: reusable component instances and independent component definitions
+
+## Session 101 — the grid is locked to the world again
+
+Reported again: the grid still moves with every draw and every push/pull, after session 98's fix.
+Reproduced by drawing the same frame with two different render references and counting the pixels
+that change.
+
+### The two remaining causes
+
+Both came with the camera-relative renderer (session 93) and were masked while the plane sat at the
+wrong height:
+
+- **The pattern was anchored to the reference.** The fragment shader computed
+  `fract(world / spacing)` from reference-relative coordinates and never added the reference's own
+  phase inside a cell. At the world origin that phase is zero, so the grid looked world-locked;
+  anywhere else the lines were pinned to the model's bounds centre, and every edit that moved that
+  centre slid the whole pattern. A reference at (0.37, 0.23) moved **268,877 of 1,024,000 pixels**
+  at a 4 m view.
+- **The axes were a kilometre long.** Their world coordinates (±1000 m) were offset by the
+  reference in the vertex shader's f32, and at a close view the pipeline had to clip them; the
+  clipped end of a line that long lands on a different pixel when its far endpoints move. At 0.05 m
+  from the origin a reference shift moved 1,599 pixels, every one of them in the two columns the
+  blue axis occupies.
+
+### Fixed
+
+- `Grid::draw` computes the patch's corner and its phase inside a minor cell and inside a major cell
+  in double, and the shader works with `(world - corner) / spacing + phase`. The pattern is locked
+  to the world grid again, and the coordinate stays a few hundred cells wide, so f32 has the
+  precision the antialiased edges need. The patch is still centred on the ground point under the
+  view, which is what the fade measures from.
+- The axes are now segments that follow the view (the patch's own reach) and are offset by the
+  reference in double on the CPU; the vertex shader no longer subtracts a kilometre-scale origin.
+  The colours and the "infinite" look are unchanged.
+
+### Verification
+
+New `render_smoke` case: one camera, seven references (zero, off the axes, at a box centre, each at
+4 m and at 0.05 m, plus two frames with no axes in view), and no pixel may change by more than
+30/765 with at most 1% of the frame differing.
+
+```
+before: 268877, 278164 px differ at 4 m; 4156, 1280 px at 0.05 m
+after:  0, 1, 1, 23, 60, 93, 1 px differ, none of them a moved line
+cmake --build build        -> succeeds
+ctest --output-on-failure  -> 6/6 passed (render_smoke included)
+```
+
+The first attempt at the corner change also moved the patch's centre away from the fade centre,
+which blanked half the patch in three existing grid cases; the patch is centred on the focus again
+and those cases report 0 blank rows.
+
+### Limits
+
+- Not seen in a live window (no display server here); every frame was checked through the FBO.
+- The axes are finite now: they stop at twelve view heights from the ground point under the view.
+  That is well outside the frame at every zoom, but they are no longer a kilometre long.
+- A line lying exactly on a pixel boundary still lands on one of the two columns; that is
+  rasterisation, not the grid moving. The test's close-up cameras are nudged off the origin so they
+  do not sit on that boundary.
+
+## Session 100 — why push/pull refuses a face between other geometry
+
+Asked to check the report that faces "in between other objects" sometimes do not extrude.
+Reproduced with the kernel driven directly (`build/probe/push_probe.cpp`, not committed) and traced
+through a copied `mesh.cpp` that prints each branch and guard.
+
+### What was found
+
+- A 4 x 4 slab with two 1 m walls on top, the 4 x 2 floor between them stitched on all four sides
+  (16 faces, valid). Pushing that floor up: +0.1, +0.5 and +0.9 m all succeed and move the face,
+  stretching the inner walls; **exactly 1.0 m, 1.1 and 2.0 m are refused**. The trace names the
+  guard: `neighbourEffect` becomes `Flip` at 1.0 m, and `Mesh::extrudeFace` returns -1 for a flip.
+  Raising the floor lifts the inner walls' bottom edges, so at the walls' own height those quads
+  would turn over. Refusing is correct; the surprise is where the boundary sits.
+- Pushing that floor **down** by 0.3 m works (`NeighbourEffect::None`, the walls stretch downward).
+- A plate with a box standing on its top face refuses every push of that top face: the cap would
+  pass through the box. Correct, and a different guard.
+- A square drawn inside a larger face pushes both ways (up makes a step, down a recess), so a face
+  that only *shares a plane* with others is fine; the refusal is about shared **edges** whose
+  neighbours cannot follow.
+- Why it feels intermittent: the same gesture works at 0.9 m and fails at 1.0 m, and the tool snaps
+  the distance onto parallel faces (`snapToParallelPlane`, `measureToFace`), so pulling "level with
+  the walls" lands exactly on the refusing value.
+- It is also silent: `PushPullTool::applyDistance` resets the tool on refusal and `prompt()` then
+  returns the idle sentence, so nothing tells the user why the face did not move. The fillet tool
+  got named refusals in session 94; push/pull has no equivalent.
+
+### Verification
+
+Nothing was changed. `cmake --build build` clean and `ctest --output-on-failure` 6/6 still hold;
+the findings come from the probe above, run both against the current `mesh.cpp` and against a
+patched copy that tightened `faceCoveringLoop` (which did **not** change the flush case, ruling that
+guard out). Session 99's next-up item is now item 6.
+
+### Limits
+
+- Kernel-level only, no window: the dialogue's behaviour around these refusals (the prompt text the
+  user sees) was read, not observed.
+- The probe's first channel was hand-built from polygons with inconsistent winding, so it was not
+  stitched and measured the free-face path instead; the numbers above come from the version rebuilt
+  from a box with `splitEdge`/`splitFace`.
 
 ## Session 99 — the push/pull distance actually shows
 
@@ -46,11 +148,9 @@ could not have been showing: `activeSnap()` returns an empty snap for push/pull 
 ### Still open: the grid moves during an edit
 
 Session 98's fix is measured and correct — the plane really was drawn at the reference's height —
-but the user still sees the grid change while drawing and extruding. That is now item 6 in Next up.
-Two candidates are left: the reference's horizontal shift (the bounds centre moves with every edit,
-and the patch's XY is packed relative to it in f32) and anything else drawn through the same
-reference, the world axes being the only such geometry. Neither has been reproduced without a
-window yet, and the change was not seen live on this machine.
+but the report stood. Session 101 found and fixed the two remaining causes (the pattern's missing
+cell phase and the kilometre-long axes), both of which are reference-dependent, which is why every
+edit moved the grid.
 
 ## Session 98 — the grid stays on the ground
 
@@ -126,14 +226,13 @@ ctest --output-on-failure  -> 6/6 passed (render_smoke included)
 5. **The below-ground note with no tool.** The sentence is part of the tool prompt, so it appears
    while a tool is active and not in navigation mode. Moving it out of the prompt would report it
    for the selection at any time.
-6. **The grid still moves while drawing or extruding.** Session 98 fixed a real error — the ground
-   plane rode on the reference's height — but the report stands on the merged build: the grid is
-   still seen to change with every draw and every push/pull. Not reproduced headlessly yet, so the
-   next step is to find which of the grid's inputs moves: the reference's *horizontal* component
-   (the bounds centre after each edit), the fade centre from `Camera::groundFrame`, or the world
-   axes, which are the only other geometry drawn through the same reference. A comparison of two
-   frames that differ only in the model's bounds would separate them, the way
-   `render_smoke`'s lifted-reference case separated the z error. Session 99.
+6. **A refused push/pull says nothing.** The kernel refuses for real reasons, but the tool resets
+   and the status line falls back to the idle prompt, so a face just does not move. The main case,
+   measured in session 100: a face whose neighbours would have to turn over (`NeighbourEffect::
+   Flip`) — a floor between two walls accepts a push up to the walls' height and is refused at and
+   above it. Giving push/pull the refusal reasons the fillet tool got in session 94 is the cheap
+   half of the fix; making the flip case build a step instead is the real one. Session 100.
+
 
 ## Session 96 — one look for the whole window
 
