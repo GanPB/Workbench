@@ -2,9 +2,118 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
-Last updated: 2026-11-30 (session 105: push/pull probed across scenarios, two defects fixed)
+Last updated: 2026-11-30 (session 107: a fuller Properties panel, and a vertical move you can leave)
 Current milestone: **M1–M6 — done**, edge fillets and multi-loop holes implemented
 Next milestone: reusable component instances and independent component definitions
+
+## Session 107 — a fuller Properties panel, and a vertical drag you can leave
+
+### The Properties panel says more
+
+`PropertiesPanel` was two labels: a count line, or the measurements of one selected entity. It now
+has a Selection half and a Model half.
+
+- **Selection** names what is held by kind ("2 faces, 1 edge") and measures it: total face area and
+  total edge length for a multi-selection, the selection's extent, and how far below the ground it
+  sits. A single face adds its side count, its openings, its normal and the group or component it
+  belongs to; a single edge keeps its length and both endpoints and now says how many faces lie on
+  it; a single vertex says how many faces meet there.
+- **Model** lists faces, edges, vertices, drawn lines, guides, points, labels, groups and
+  components, the model's overall size, the project unit as "mm (1 m = 1000 mm)", and the
+  component being edited.
+- The counts that used to sit under "Nothing selected" moved into the Model rows; an empty selection
+  now shows a one-line hint instead. Rows are a two-column grid, so the numbers line up, and every
+  value is selectable text.
+
+### A vertical drag is a choice, not a latch
+
+Session 106 gave the vertical axis both directions of pointer travel but latched it until the
+button came up. Two changes:
+
+- The height **rounds to the project unit** — 1 mm in a millimetre document, 1 m in a metre one —
+  so a lift lands on a whole step rather than 0.8547 m. `Viewport` passes the step
+  (`MoveTool::setHeightStep`, set when the tool is armed and when the unit changes); a geometry
+  snap still wins, so landing on a corner stays exact.
+- The axis is **released** when the drag turns clearly sideways over empty ground (sideways travel
+  more than 12 px beyond the vertical travel), so the pointer can change its mind and go back to
+  sliding at the height it started from. While a corner, midpoint, edge, point or guide is under the
+  cursor the lift stays, because that is where those targets sit.
+
+`tools_test`'s Move block now sets a 5 cm step, checks the rise is a whole multiple of it, drags
+240 px sideways and checks the axis is released with the base's height. The first attempt released
+on total sideways travel alone and broke `liftSnapsToAnotherCorner` — a corner off to the side is
+exactly the case the lift exists for — which is why a geometry target holds the axis.
+
+### Verification
+
+```
+cmake --build build        -> succeeds, no warnings
+./build/tools_test         -> all checks passed
+./build/kernel_test        -> PASS
+ctest --output-on-failure  -> 6/6 passed (render_smoke included)
+```
+
+### Limits
+
+- No display server here: the panel's layout was compiled and reviewed, not seen. Its numbers come
+  from the same document data the viewport reads.
+- The height step is the project unit, not a view-relative grid, so a very large unit makes vertical
+  moves coarse; a typed distance is always exact.
+- Releasing needs sideways travel over empty ground. A lift aimed at geometry keeps the axis until
+  it is dropped, which is deliberate but means the pointer can feel held while a snap is lit.
+
+
+## Session 106 — a vertical drag moves the selection vertically, both directions
+
+Reported again: moving the pointer vertically still took the object closer or further. Session 104
+had fixed the upward half of it; measured, the downward half was still the ground plane.
+
+A 2 x 2 x 2 box, grabbed on its top, pointer moved 40 px (`build/probe/move_probe.cpp`, not
+committed; plan is the distance moved across the ground):
+
+```
+gesture                  before                            after
+straight up, 40 px       lift, plan 0.000 m, +0.855 m      lift, plan 0.000 m, +0.855 m
+straight down, 40 px     slide, plan 1.750 m               lift, plan 0.000 m, 0.000 m on the ground
+down and right, 40/40 px slide, plan 1.854 m               lift, plan 0.000 m, 0.000 m
+up and right, 40/40 px   lift                              lift
+right, 40 px             slide, plan 0.799 m               slide, plan 0.799 m
+```
+
+The gate in `MoveTool::hover` compared only upward travel, so a downward drag fell through to the
+ray-meets-ground path — which is exactly the "pointer down the screen = object toward the viewer"
+behaviour. It now compares the absolute vertical travel: a drag taller than it is wide belongs to
+the vertical axis through the base in either direction. The floor clamp below is what keeps a
+selection that is already on the ground: the target stays at the base instead of sinking.
+
+`tools_test`'s Move block now drives screen deltas rather than world points, so the gesture is
+pinned: 40 px down reports `lifting()`, the target keeps the base's x and y, and a grounded
+selection keeps its z; 60 px sideways still slides with its height held.
+
+### The trade this makes
+
+Vertical pointer travel always means height now, so dragging down the screen no longer pulls
+something toward you. Moving along the ground in depth is a drag across the screen, an arrow-key
+axis lock, or Ctrl (which stays the free move and the only way below the ground). That follows from
+the report, but it is a behaviour change worth knowing: a user who dragged straight down to bring
+an object nearer will find it stops instead.
+
+### Verification
+
+```
+cmake --build build        -> succeeds, no warnings
+ctest --output-on-failure  -> 6/6 passed (render_smoke included)
+```
+
+### Limits
+
+- Not seen on a screen (no display server here): the gestures were measured through the tool and
+  the camera in screen space, and the status line is compiled only.
+- The latch is still 2 px and still latches for the rest of the drag, so a drag that starts
+  vertically stays vertical even if it later moves sideways more. That is deliberate (unlatching
+  mid-drag would make the object jump back to the ground plane) and is the same rule as before.
+- A vertical drag on the ground measures nothing: the object is clamped, and the status line reads
+  0. Ctrl or the Up lock is how to take it below.
 
 ## Session 105 — push/pull probed, two real defects fixed
 

@@ -1203,9 +1203,11 @@ void moveStaysInTheGroundPlane()
         // Releasing Ctrl restores the plain drag rule: the pointer's own
         // vertical travel sets the height, so a drag that goes up raises the
         // selection instead of taking it further away.
+        const wb::InferQuery grab = queryAt(camera, document, wb::Vec3(2.0, 2.0, highest));
         wb::MoveTool grounded(document);
         grounded.activate();
         grounded.setSelection({0});
+        grounded.setHeightStep(0.05);
         grounded.click(queryAt(camera, document, wb::Vec3(2.0, 2.0, highest)));
         grounded.hover(queryAt(camera, document, wb::Vec3(2.0, 2.0, highest + 2.0)));
         check(grounded.lifting(), "a plain drag upward runs on the vertical axis");
@@ -1214,17 +1216,53 @@ void moveStaysInTheGroundPlane()
                   std::to_string(grounded.snap().point.z) + " from " +
                   std::to_string(grounded.base().z));
 
-        // A drag that comes toward the viewer still slides, and keeps the height
-        // it started with.
+        const double rise = grounded.snap().point.z - grounded.base().z;
+        check(near(rise / 0.05, std::round(rise / 0.05), 1e-9),
+              "a vertical drag rounds to whole steps, got " + std::to_string(rise));
+
+        // The vertical axis is not a one-way latch: a drag that turns clearly
+        // sideways goes back to sliding, at the height it started from.
+        grounded.hover(
+            queryAtScreen(camera, document, grab.screen + glm::dvec2(240.0, -20.0), 4.0));
+        check(!grounded.lifting(), "turning the drag sideways releases the vertical axis");
+        check(near(grounded.snap().point.z, grounded.base().z),
+              "the released drag is back on the ground plane, z = " +
+                  std::to_string(grounded.snap().point.z));
+
+        // Downward travel owns the height too. Dragging down the screen used to
+        // slide the selection toward the viewer, which is the report this fixes:
+        // the pointer going down must not push the object forward.
+        wb::MoveTool lowering(document);
+        lowering.activate();
+        lowering.setSelection({0});
+        lowering.click(grab);
+        check(lowering.hasBase(), "the downward drag has a base point");
+        lowering.hover(queryAtScreen(camera, document, grab.screen + glm::dvec2(0.0, 40.0), 4.0));
+        check(lowering.lifting(), "a downward drag runs on the vertical axis");
+        check(near(lowering.snap().point.x, lowering.base().x) &&
+                  near(lowering.snap().point.y, lowering.base().y),
+              "a downward drag does not take the selection toward the viewer, got (" +
+                  std::to_string(lowering.snap().point.x) + ", " +
+                  std::to_string(lowering.snap().point.y) + ")");
+        check(near(lowering.snap().point.z, lowering.base().z),
+              "a selection already on the ground stays on it, z = " +
+                  std::to_string(lowering.snap().point.z));
+
+        // A sideways drag still slides, at the height it started with.
         wb::MoveTool sliding(document);
         sliding.activate();
         sliding.setSelection({0});
-        sliding.click(queryAt(camera, document, wb::Vec3(2.0, 2.0, highest)));
-        sliding.hover(queryAt(camera, document, wb::Vec3(2.0, 0.0, 0.0)));
-        check(!sliding.lifting(), "a drag toward the viewer slides");
+        sliding.click(grab);
+        check(sliding.hasBase(), "the sideways drag has a base point");
+        sliding.hover(queryAtScreen(camera, document, grab.screen + glm::dvec2(60.0, 0.0), 4.0));
+        check(!sliding.lifting(), "a sideways drag slides");
         check(near(sliding.snap().point.z, sliding.base().z),
               "a sliding move keeps the selection's height, got z = " +
                   std::to_string(sliding.snap().point.z));
+        check(std::abs(sliding.snap().point.x - sliding.base().x) +
+                      std::abs(sliding.snap().point.y - sliding.base().y) >
+                  1e-3,
+              "a sideways drag still moves the selection in plan");
     }
 }
 

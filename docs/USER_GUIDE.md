@@ -207,8 +207,15 @@ that is itself part of an opening's boundary is still refused.
   solid's front face cannot take an edge of its back. Turn X-ray on to pick through surfaces.
 - Shift-click adds or removes an entity.
 - Dragging a selection box selects face centres inside the box.
-- The Properties panel on the right reports dimensions and other details for the selection. It
-  can be minimized with its header button and restored from View -> Properties.
+- The Properties panel on the right has two halves. **Selection** names what you hold — how many
+  faces, edges, vertices and points — and measures it: area and perimeter for a face (with its
+  side count, any openings, its normal and the group or component it belongs to), length and both
+  endpoints for an edge, a position for a vertex or a point, plus the total area, total edge
+  length, extent and how far below the ground anything sits when several things are selected.
+  **Model** reports what the document holds — faces, edges, vertices, drawn lines, guides, points,
+  labels, groups and components — with the model's overall size, the project unit, and the
+  component being edited. It can be minimized with its header button and restored from
+  View -> Properties.
 - Right-clicking a face, edge, vertex, or empty ground opens actions for the current context,
   including Properties, Delete, Move, Push/Pull where applicable, Clear Selection, Zoom Extents,
   and Reset View.
@@ -235,12 +242,24 @@ that is itself part of an opening's boundary is still refused.
 - The selection keeps following the pointer where the view gives it no ground to stand on. Above
   the horizon the cursor ray meets neither the ground nor a face, and a move then slides in the
   plane facing the camera instead of stopping where it was.
-- **Drag up** from where you grabbed and the selection lifts straight up, no key needed: a drag
-  that travels further up than sideways runs along the blue axis through that point, so moving the
-  pointer up raises the selection instead of taking it further away. Keep dragging back down the
-  same column and the selection comes down again. The blue axis is drawn while the lift is active,
-  and the status bar reads how far up or down it has gone. A drag across the screen still slides
-  the selection over the ground at the height it started at.
+- **Drag up or down** from where you grabbed and the selection moves vertically, no key needed: a
+  drag that is taller than it is wide runs along the blue axis through that point, in either
+  direction. Moving the pointer up raises the selection instead of taking it further away, and
+  moving it down lowers it instead of taking it nearer — a selection already on the ground stays on
+  it. The blue axis is drawn while the lift is active, and the status bar reads how far up or down
+  it has gone. A drag across the screen, wider than it is tall, still slides the selection over the
+  ground at the height it started at.
+- A vertical move is **not a latch**. Turn the drag clearly sideways over empty ground — well past
+  square, by about a dozen pixels — and it goes back to sliding at the height it started from, so
+  the pointer can change its mind mid-drag. While the cursor is on another object's corner, edge,
+  point or guide the lift stays on the blue axis, because that is exactly where those targets are
+  and they are what the lift is aiming at.
+- Heights **round to the project unit** while the lift is running: a millimetre in a millimetre
+  document, a metre in a metre one. A lift that would land on 0.8547 m reads 855 mm, and a corner,
+  edge or face under the cursor still takes its own exact height. Typed distances are never rounded.
+- Because vertical pointer travel always means height, a drag down the screen no longer pulls
+  something toward you. To move along the ground in depth, drag across the screen or hold an arrow
+  key for the red or green axis; **Ctrl** remains the free move, and the only way below the ground.
 - Once it is off the floor a lift snaps like any other move: another object's corner, midpoint,
   edge or point within reach under the cursor becomes the landing point, at that point's own
   height, so an object can be set down exactly on another one without typing a distance. Away from

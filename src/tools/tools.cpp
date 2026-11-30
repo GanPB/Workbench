@@ -1137,7 +1137,7 @@ void MoveTool::activate()
     vertexIndices_.clear();
     pointIndices_.clear();
     movingVertexIndices_.clear();
-    liftLocked_ = false;
+    verticalDrag_ = false;
     grabScreen_ = glm::dvec2(0.0);
     selectionLowestZ_ = 0.0;
 }
@@ -1240,7 +1240,7 @@ bool closestOnVerticalAxis(const Camera& camera, const glm::dvec2& screen, const
 
 }  // namespace
 
-bool MoveTool::lifting() const { return hasBase_ && liftLocked_; }
+bool MoveTool::lifting() const { return hasBase_ && verticalDrag_; }
 
 bool MoveTool::hitIsMovingGeometry(const SnapHit& snap) const
 {
@@ -1378,31 +1378,45 @@ void MoveTool::hover(const InferQuery& query)
     // fighting the ground plane as soon as it left the floor.
     //
     // The gate compares the two travels rather than requiring a steep drag: any
-    // upward drag taller than it is wide belongs to the vertical axis. A drag
-    // that has lifted stays vertical until it is dropped, so coming back down
-    // lowers the object instead of snapping it onto the ground plane.
+    // drag taller than it is wide belongs to the vertical axis, in either
+    // direction. Downward travel used to be left to the ground plane, which took
+    // the selection toward the viewer exactly when the pointer went down the
+    // screen; the vertical axis owns it now, and the floor clamp below is what
+    // stops a selection that is already on the ground.
+    //
+    // The axis is entered on a drag taller than it is wide and left again when
+    // the drag turns clearly sideways, so going vertical is a choice the pointer
+    // can undo mid-drag rather than a latch. The release margin is wide enough
+    // that the two rules cannot flicker against each other.
     bool onVerticalAxis = false;
     // A lift that lands on another object's corner or edge: the point carries
     // its own height, so the ground-plane height hold must not flatten it.
     bool geometryTarget = false;
     if (hasBase_ && !freeHeight_ && query.lockedAxis < 0) {
         constexpr double kLiftStartPixels = 2.0;
+        constexpr double kLiftReleasePixels = 12.0;
         const double travelledUp = grabScreen_.y - query.screen.y;
         const double sideways = std::abs(query.screen.x - grabScreen_.x);
-        if (!liftLocked_ && travelledUp >= kLiftStartPixels && travelledUp >= sideways)
-            liftLocked_ = true;
 
-        if (liftLocked_) {
-            // Once the lift is running it gets the same geometry snaps as a
-            // ground move: a corner, midpoint or edge of another object is an
-            // exact place to put the selection down, and the point's own height
-            // is the height it lands at. Only when nothing is within the snap
-            // budget does the base's vertical axis take over, so a plain upward
-            // drag still lifts.
-            const bool onGeometry =
-                hit.valid && (hit.kind == SnapKind::Endpoint ||
-                              hit.kind == SnapKind::Midpoint || hit.kind == SnapKind::OnEdge ||
-                              hit.kind == SnapKind::Point || hit.kind == SnapKind::OnGuide);
+        // A corner, midpoint, edge or point of another object is an exact place
+        // to put a live lift down, and the point's own height is the height it
+        // lands at. It also keeps the lift alive while the pointer is out to the
+        // side, which is where those targets usually are.
+        const bool onGeometry =
+            hit.valid && (hit.kind == SnapKind::Endpoint || hit.kind == SnapKind::Midpoint ||
+                          hit.kind == SnapKind::OnEdge || hit.kind == SnapKind::Point ||
+                          hit.kind == SnapKind::OnGuide);
+
+        if (!verticalDrag_) {
+            if (std::abs(travelledUp) >= kLiftStartPixels && std::abs(travelledUp) >= sideways)
+                verticalDrag_ = true;
+        } else if (!onGeometry && sideways > std::abs(travelledUp) + kLiftReleasePixels) {
+            // Over empty ground a plainly sideways drag goes back to sliding, so
+            // the vertical axis is a choice for the drag rather than a latch.
+            verticalDrag_ = false;
+        }
+
+        if (verticalDrag_) {
 
             // A face is a landing surface as well: the lifted selection stops on
             // its plane, so an object can be set down on a table top without a
@@ -1434,6 +1448,14 @@ void MoveTool::hover(const InferQuery& query)
                 hit.kind = SnapKind::Axis;
                 hit.axis = Vec3(0.0, 0.0, 1.0);
                 hit.point = axisPoint;
+                // Whole steps make a vertical move easy to land: the step is the
+                // project unit, set by the viewport. A geometry snap above has
+                // already claimed the point, so exact landings never move.
+                if (heightStep_ > 0.0) {
+                    const double offset = hit.point.z - base_.z;
+                    if (std::abs(offset) > 1e-12)
+                        hit.point.z = base_.z + std::round(offset / heightStep_) * heightStep_;
+                }
                 hit.pixelDistance = axisPixels;
                 onVerticalAxis = true;
             }
@@ -1545,7 +1567,7 @@ bool MoveTool::click(const InferQuery& query)
         base_ = target_;
         hasBase_ = true;
         grabScreen_ = query.screen;
-        liftLocked_ = false;
+        verticalDrag_ = false;
         preview_.clear();
         return false;
     }
@@ -1581,7 +1603,7 @@ bool MoveTool::commit(const Vec3& delta)
             changed = document_.movePoints(pointIndices_, delta) || changed;
     }
     hasBase_ = false;
-    liftLocked_ = false;
+    verticalDrag_ = false;
     preview_.clear();
     if (changed) {
         if (copyMode_)

@@ -374,6 +374,12 @@ public:
     /// below the ground. The tool has no Qt, so the viewport sets this.
     void setFreeHeight(bool on) { freeHeight_ = on; }
     bool freeHeight() const { return freeHeight_; }
+    /// Step a vertical drag rounds its height to, in metres. The viewport sets
+    /// it to the project unit, so a millimetre project rises in millimetres and
+    /// a metre project in metres; a geometry snap still wins over the step.
+    /// Zero turns the rounding off.
+    void setHeightStep(double metres) { heightStep_ = metres > 0.0 ? metres : 0.0; }
+    double heightStep() const { return heightStep_; }
     /// Copy mode leaves the source geometry in place and moves a duplicate.
     void setCopyMode(bool on) { copyMode_ = on; }
     /// The point the selection would land on: the inferred point with its height
@@ -424,10 +430,12 @@ private:
     /// Screen point the base was taken from. The lift is recognised by the
     /// pointer travelling up in that point's own column.
     glm::dvec2 grabScreen_{0.0};
-    /// Once a drag has lifted, it stays on the vertical axis for the rest of
-    /// the drag, so coming back down lowers the selection instead of snapping
-    /// it back to the ground plane.
-    bool liftLocked_ = false;
+    /// The drag is running on the vertical axis through the base. It is entered
+    /// by a drag taller than it is wide and left again once the drag turns
+    /// clearly sideways, so going vertical is not a one-way latch.
+    bool verticalDrag_ = false;
+    /// Height step for a vertical drag, in metres; zero disables the rounding.
+    double heightStep_ = 0.01;
     /// Lowest point of the selection as it stands, so a plain lift stops at the
     /// ground instead of sinking the object through it.
     double selectionLowestZ_ = 0.0;

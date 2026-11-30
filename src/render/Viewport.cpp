@@ -764,9 +764,13 @@ void Viewport::setTool(ToolKind tool)
     // Move, Rotate and Scale work on the current selection; picking it up front
     // means the user can select, hit the tool key, and click a base point
     // without re-picking anything.
-    if (tool_ == ToolKind::Move)
+    if (tool_ == ToolKind::Move) {
         moveTool_.setSelection(selectTool_.selection(), selectTool_.edgeSelection(),
                                selectTool_.vertexSelection(), selectTool_.pointSelection());
+        // A vertical drag rounds to the project unit, so a lift can be landed
+        // on a whole millimetre (or metre) without typing it.
+        moveTool_.setHeightStep(wb::unitInMeters(unit_));
+    }
     else if (tool_ == ToolKind::Rotate)
         rotateTool_.setSelection(selectTool_.selection(), selectTool_.edgeSelection(),
                                  selectTool_.vertexSelection());
@@ -786,6 +790,7 @@ void Viewport::setUnit(wb::Unit unit)
     if (unit == unit_) return;
 
     unit_ = unit;
+    moveTool_.setHeightStep(wb::unitInMeters(unit_));
     emitToolStatus();
     emit viewChanged();
     update();

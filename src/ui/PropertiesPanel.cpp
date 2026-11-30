@@ -2,6 +2,7 @@
 
 #include <QFrame>
 #include <QFont>
+#include <QGridLayout>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QToolButton>
@@ -96,6 +97,102 @@ QString number(double value)
     return QString::number(value, 'f', 3);
 }
 
+QString sizeText(const wb::Vec3& minimum, const wb::Vec3& maximum, wb::Unit unit)
+{
+    return QStringLiteral("%1 × %2 × %3")
+        .arg(length(maximum.x - minimum.x, unit), length(maximum.y - minimum.y, unit),
+             length(maximum.z - minimum.z, unit));
+}
+
+QString itemCount(std::size_t count, const QString& singular, const QString& plural)
+{
+    return QStringLiteral("%1 %2")
+        .arg(static_cast<qulonglong>(count))
+        .arg(count == 1 ? singular : plural);
+}
+
+/// How many faces meet at a vertex: a corner of a solid, or the junction of
+/// several walls.
+int facesAtVertex(const wb::Mesh& mesh, int vertex)
+{
+    int count = 0;
+    for (int face = 0; face < mesh.faceCount(); ++face) {
+        for (const std::vector<int>& loop : mesh.faceLoops(face)) {
+            if (std::find(loop.begin(), loop.end(), vertex) != loop.end()) {
+                ++count;
+                break;
+            }
+        }
+    }
+    return count;
+}
+
+/// The box around everything that is selected, faces, edges, vertices and
+/// points alike. False when nothing selected has a position.
+bool selectionBounds(const wb::Document& document, wb::Vec3* minimum, wb::Vec3* maximum)
+{
+    const wb::Mesh& mesh = document.mesh();
+    const wb::Selection& selection = document.selection();
+
+    bool found = false;
+    wb::Vec3 low(0.0);
+    wb::Vec3 high(0.0);
+    const auto include = [&](const wb::Vec3& point) {
+        if (!found) {
+            low = high = point;
+            found = true;
+            return;
+        }
+        low = glm::min(low, point);
+        high = glm::max(high, point);
+    };
+
+    for (int face : selection.faces) {
+        if (face < 0 || face >= mesh.faceCount()) continue;
+        for (const std::vector<int>& loop : mesh.faceLoops(face))
+            for (int vertex : loop) include(mesh.vertices()[vertex].position);
+    }
+    for (int halfEdge : selection.edges) {
+        if (halfEdge < 0 || halfEdge >= mesh.halfEdgeCount()) continue;
+        const wb::HalfEdge& edge = mesh.halfEdges()[halfEdge];
+        if (edge.next < 0 || edge.next >= mesh.halfEdgeCount()) continue;
+        include(mesh.vertices()[edge.origin].position);
+        include(mesh.vertices()[mesh.halfEdges()[edge.next].origin].position);
+    }
+    for (int vertex : selection.vertices) {
+        if (vertex >= 0 && vertex < mesh.vertexCount()) include(mesh.vertices()[vertex].position);
+    }
+    for (int point : selection.points) {
+        const int index = static_cast<int>(point);
+        if (index >= 0 && index < static_cast<int>(document.points().size()))
+            include(document.points()[index].position);
+    }
+
+    if (found) {
+        *minimum = low;
+        *maximum = high;
+    }
+    return found;
+}
+
+/// Name of the group or component a face belongs to, or an empty string.
+QString collectionOf(const wb::Document& document, int face)
+{
+    if (face < 0 || face >= document.mesh().faceCount()) return {};
+    const int faceId = document.mesh().faces()[face].id;
+
+    for (const wb::Group& group : document.groups()) {
+        if (std::find(group.faceIds.begin(), group.faceIds.end(), faceId) != group.faceIds.end())
+            return QObject::tr("Group “%1”").arg(QString::fromStdString(group.name));
+    }
+    for (const wb::Component& component : document.components()) {
+        if (std::find(component.faceIds.begin(), component.faceIds.end(), faceId) !=
+            component.faceIds.end())
+            return QObject::tr("Component “%1”").arg(QString::fromStdString(component.name));
+    }
+    return {};
+}
+
 }  // namespace
 
 PropertiesPanel::PropertiesPanel(QWidget* parent)
@@ -109,14 +206,18 @@ PropertiesPanel::PropertiesPanel(QWidget* parent)
         "#propertiesPanel { background: #f7f9fc; border: 1px solid #b9c5d5; "
         "border-radius: 15px; }"
         "QLabel#propertiesTitle { color: #273449; font-size: 14px; font-weight: 600; }"
-        "QLabel#propertiesSummary { color: #526176; font-size: 12px; }"
+        "QLabel#propertiesSection { color: #3a60a8; font-size: 11px; font-weight: 600; }"
+        "QLabel#propertiesSummary { color: #273449; font-size: 12px; font-weight: 600; }"
         "QLabel#propertiesDetails { color: #273449; font-size: 12px; }"
+        "QLabel#propertiesKey { color: #526176; font-size: 12px; }"
+        "QLabel#propertiesValue { color: #273449; font-size: 12px; }"
+        "QLabel#propertiesHint { color: #7a8798; font-size: 11px; }"
         "QToolButton { border: none; color: #526176; font-size: 16px; padding: 1px 6px; }"
         "QToolButton:hover { background: #dce6f5; border-radius: 4px; }"));
 
     auto* layout = new QVBoxLayout(this);
     layout->setContentsMargins(14, 12, 14, 14);
-    layout->setSpacing(8);
+    layout->setSpacing(6);
 
     auto* header = new QHBoxLayout();
     header->setContentsMargins(0, 0, 0, 0);
@@ -132,10 +233,21 @@ PropertiesPanel::PropertiesPanel(QWidget* parent)
     header->addWidget(collapse);
     layout->addLayout(header);
 
-    auto* separator = new QFrame(this);
-    separator->setFrameShape(QFrame::HLine);
-    separator->setFrameShadow(QFrame::Plain);
-    layout->addWidget(separator);
+    const auto rule = [this, layout]() {
+        auto* separator = new QFrame(this);
+        separator->setFrameShape(QFrame::HLine);
+        separator->setFrameShadow(QFrame::Plain);
+        separator->setObjectName(QStringLiteral("propertiesRule"));
+        layout->addWidget(separator);
+    };
+    const auto heading = [this, layout](const QString& text) {
+        auto* label = new QLabel(text, this);
+        label->setObjectName(QStringLiteral("propertiesSection"));
+        layout->addWidget(label);
+    };
+
+    rule();
+    heading(tr("SELECTION"));
 
     summary_ = new QLabel(tr("Nothing selected"), this);
     summary_->setObjectName(QStringLiteral("propertiesSummary"));
@@ -148,6 +260,44 @@ PropertiesPanel::PropertiesPanel(QWidget* parent)
     details_->setTextInteractionFlags(Qt::TextSelectableByMouse);
     details_->setWordWrap(true);
     layout->addWidget(details_);
+
+    rule();
+    heading(tr("MODEL"));
+
+    auto* grid = new QGridLayout();
+    grid->setContentsMargins(0, 0, 0, 0);
+    grid->setHorizontalSpacing(10);
+    grid->setVerticalSpacing(2);
+    grid->setColumnStretch(1, 1);
+
+    int row = 0;
+    const auto addRow = [this, grid, &row](const QString& name, QLabel** value) {
+        auto* key = new QLabel(name, this);
+        key->setObjectName(QStringLiteral("propertiesKey"));
+        auto* entry = new QLabel(QStringLiteral("—"), this);
+        entry->setObjectName(QStringLiteral("propertiesValue"));
+        entry->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+        entry->setTextInteractionFlags(Qt::TextSelectableByMouse);
+        grid->addWidget(key, row, 0);
+        grid->addWidget(entry, row, 1);
+        *value = entry;
+        ++row;
+    };
+
+    addRow(tr("Faces"), &facesValue_);
+    addRow(tr("Edges"), &edgesValue_);
+    addRow(tr("Vertices"), &verticesValue_);
+    addRow(tr("Drawn lines"), &linesValue_);
+    addRow(tr("Guides"), &guidesValue_);
+    addRow(tr("Points"), &pointsValue_);
+    addRow(tr("Labels"), &labelsValue_);
+    addRow(tr("Groups"), &groupsValue_);
+    addRow(tr("Components"), &componentsValue_);
+    addRow(tr("Size"), &extentValue_);
+    addRow(tr("Unit"), &unitValue_);
+    addRow(tr("Editing"), &editingValue_);
+
+    layout->addLayout(grid);
     layout->addStretch(1);
 }
 
@@ -155,20 +305,87 @@ void PropertiesPanel::setDocument(const wb::Document& document, wb::Unit unit)
 {
     const wb::Selection& selection = document.selection();
     const wb::Mesh& mesh = document.mesh();
+
+    // --- what the model holds ------------------------------------------------
+    facesValue_->setText(QString::number(mesh.faceCount()));
+    edgesValue_->setText(QString::number(mesh.edgeCount()));
+    verticesValue_->setText(QString::number(mesh.vertexCount()));
+    linesValue_->setText(QString::number(document.looseEdges().size()));
+    guidesValue_->setText(QString::number(document.guides().size()));
+    pointsValue_->setText(QString::number(document.points().size()));
+    labelsValue_->setText(QString::number(document.texts().size()));
+    groupsValue_->setText(QString::number(document.groups().size()));
+    componentsValue_->setText(QString::number(document.components().size()));
+
+    wb::Vec3 low(0.0);
+    wb::Vec3 high(0.0);
+    document.bounds(low, high);
+    const bool hasGeometry = mesh.faceCount() > 0 || !document.looseEdges().empty() ||
+                             !document.points().empty() || !document.guides().empty();
+    extentValue_->setText(hasGeometry ? sizeText(low, high, unit) : tr("—"));
+
+    unitValue_->setText(tr("%1 (1 m = %2)")
+                            .arg(QString::fromLatin1(wb::unitSuffix(unit)),
+                                 QString::fromStdString(wb::formatLength(1.0, unit))));
+
+    const int editing = document.activeComponent();
+    const std::string editingName = editing >= 0 ? document.componentName(editing) : std::string();
+    editingValue_->setText(editingName.empty() ? tr("—")
+                                               : QString::fromStdString(editingName));
+    editingValue_->setToolTip(editingName.empty() ? tr("Not editing a component")
+                                                  : tr("Editing this component"));
+
+    // --- what is selected ----------------------------------------------------
     const std::size_t total = selection.faces.size() + selection.edges.size() +
                               selection.vertices.size() + selection.points.size();
 
     if (total == 0) {
         summary_->setText(tr("Nothing selected"));
-        details_->setText(tr("%1 face(s)<br>%2 edge(s)<br>%3 vertex/vertices")
-                              .arg(mesh.faceCount())
-                              .arg(mesh.edgeCount())
-                              .arg(mesh.vertexCount()));
+        details_->setText(tr("Click a face, edge, vertex or point to see what it measures."));
         return;
     }
 
-    summary_->setText(tr("%1 selected", nullptr, static_cast<int>(total)));
+    QStringList parts;
+    const auto addPart = [&parts](std::size_t count, const QString& singular,
+                                  const QString& plural) {
+        if (count > 0) parts << itemCount(count, singular, plural);
+    };
+    addPart(selection.faces.size(), tr("face"), tr("faces"));
+    addPart(selection.edges.size(), tr("edge"), tr("edges"));
+    addPart(selection.vertices.size(), tr("vertex"), tr("vertices"));
+    addPart(selection.points.size(), tr("point"), tr("points"));
+    summary_->setText(parts.join(QStringLiteral(", ")));
+
     QStringList lines;
+
+    // Totals for a multi-selection: the sum is usually the reason several faces
+    // were selected in the first place.
+    if (selection.faces.size() > 1) {
+        double totalArea = 0.0;
+        for (int face : selection.faces)
+            if (face >= 0 && face < mesh.faceCount()) totalArea += faceArea(mesh, face);
+        lines << tr("Total area: <b>%1</b>").arg(area(totalArea, unit));
+    }
+    if (selection.edges.size() > 1) {
+        double totalLength = 0.0;
+        for (int halfEdge : selection.edges) {
+            if (halfEdge < 0 || halfEdge >= mesh.halfEdgeCount()) continue;
+            const wb::HalfEdge& edge = mesh.halfEdges()[halfEdge];
+            if (edge.next < 0 || edge.next >= mesh.halfEdgeCount()) continue;
+            totalLength += glm::length(mesh.vertices()[mesh.halfEdges()[edge.next].origin].position -
+                                       mesh.vertices()[edge.origin].position);
+        }
+        lines << tr("Total length: <b>%1</b>").arg(length(totalLength, unit));
+    }
+
+    wb::Vec3 selectionLow(0.0);
+    wb::Vec3 selectionHigh(0.0);
+    if (selectionBounds(document, &selectionLow, &selectionHigh))
+        lines << tr("Extent: <b>%1</b>").arg(sizeText(selectionLow, selectionHigh, unit));
+
+    double lowest = 0.0;
+    if (document.selectionLowestZ(&lowest) && lowest < -1e-9)
+        lines << tr("Below the ground: <b>%1</b>").arg(length(-lowest, unit));
 
     if (selection.edges.size() == 1) {
         const int halfEdge = selection.edges.front();
@@ -181,50 +398,46 @@ void PropertiesPanel::setDocument(const wb::Document& document, wb::Unit unit)
                                               mesh.halfEdges()[edge.twin].face >= 0
                                           ? 2
                                           : (edge.face >= 0 ? 1 : 0);
-                lines << tr("<b>Edge</b>")
-                      << tr("Length: %1").arg(length(glm::length(second - first), unit))
+                lines << tr("Length: %1").arg(length(glm::length(second - first), unit))
                       << tr("Start: %1").arg(coordinate(first, unit))
                       << tr("End: %1").arg(coordinate(second, unit))
-                      << tr("Adjacent faces: %1").arg(adjacent);
+                      << tr("Faces on this edge: %1").arg(adjacent);
             }
         }
-    } else if (!selection.edges.empty()) {
-        lines << tr("<b>%1 edges</b>").arg(selection.edges.size());
     }
 
     if (selection.faces.size() == 1) {
         const int face = selection.faces.front();
         if (face >= 0 && face < mesh.faceCount()) {
-            lines << tr("<b>Face</b>")
-                  << tr("Area: %1").arg(area(faceArea(mesh, face), unit))
+            const std::vector<std::vector<int>> loops = mesh.faceLoops(face);
+            const std::size_t sides = loops.empty() ? 0 : loops.front().size();
+            const std::size_t openings = loops.size() > 1 ? loops.size() - 1 : 0;
+
+            lines << tr("Area: <b>%1</b>").arg(area(faceArea(mesh, face), unit))
                   << tr("Perimeter: %1").arg(length(facePerimeter(mesh, face), unit))
-                  << tr("Normal: (%1, %2, %3)")
+                  << tr("Sides: %1").arg(sides);
+            if (openings > 0) lines << tr("Openings: %1").arg(openings);
+            lines << tr("Normal: (%1, %2, %3)")
                          .arg(number(mesh.faceNormal(face).x))
                          .arg(number(mesh.faceNormal(face).y))
                          .arg(number(mesh.faceNormal(face).z));
+            const QString collection = collectionOf(document, face);
+            if (!collection.isEmpty()) lines << tr("In: <b>%1</b>").arg(collection);
         }
-    } else if (!selection.faces.empty()) {
-        lines << tr("<b>%1 faces</b>").arg(selection.faces.size());
     }
 
     if (selection.vertices.size() == 1) {
         const int vertex = selection.vertices.front();
         if (vertex >= 0 && vertex < mesh.vertexCount())
-            lines << tr("<b>Vertex</b>")
-                  << tr("Position: %1")
-                         .arg(coordinate(mesh.vertices()[vertex].position, unit));
-    } else if (!selection.vertices.empty()) {
-        lines << tr("<b>%1 vertices</b>").arg(selection.vertices.size());
+            lines << tr("Position: %1").arg(coordinate(mesh.vertices()[vertex].position, unit))
+                  << tr("Faces at this point: %1").arg(facesAtVertex(mesh, vertex));
     }
 
     if (selection.points.size() == 1) {
         const int point = selection.points.front();
         if (point >= 0 && point < static_cast<int>(document.points().size()))
-            lines << tr("<b>Point</b>")
-                  << tr("Position: %1")
+            lines << tr("Position: %1")
                          .arg(coordinate(document.points()[point].position, unit));
-    } else if (!selection.points.empty()) {
-        lines << tr("<b>%1 points</b>").arg(selection.points.size());
     }
 
     details_->setText(lines.join(QStringLiteral("<br>")));
