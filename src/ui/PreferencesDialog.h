@@ -1,17 +1,24 @@
 #pragma once
 
 #include <QDialog>
+#include <QPair>
+#include <QString>
+#include <QVector>
 
 #include "render/Camera.h"
 
 class QCheckBox;
 class QDoubleSpinBox;
+class QKeySequenceEdit;
 
 /// Options that change how the program feels rather than what the document
-/// contains: how fast the camera orbits, pans and zooms, and the display
-/// toggles that also live in the Settings menu. The shell owns the values: it
-/// loads them with QSettings at start, applies them to the live camera, and
-/// saves whatever this dialog returns.
+/// contains: camera speeds, the display toggles that also live in the Settings
+/// menu, and the key each tool answers to. The shell owns the values: it loads
+/// them with QSettings at start, applies them to the live camera and palette,
+/// and saves whatever this dialog returns.
+///
+/// The controls are grouped into tabs so the three kinds of setting do not sit
+/// in one column: Camera, Display, and Key bindings.
 class PreferencesDialog : public QDialog {
     Q_OBJECT
 
@@ -23,6 +30,11 @@ public:
         bool xray = false;
         bool referenceLines = false;
         bool cursorDot = false;
+        /// Tool name and key sequence in palette order. `shortcuts` is what the
+        /// dialog shows and returns; `defaultShortcuts` is what Restore Defaults
+        /// puts back. Both are built by the shell, which owns the tool list.
+        QVector<QPair<QString, QString>> shortcuts;
+        QVector<QPair<QString, QString>> defaultShortcuts;
     };
 
     explicit PreferencesDialog(const Settings& current, QWidget* parent = nullptr);
@@ -40,4 +52,7 @@ private:
     QCheckBox* xray_ = nullptr;
     QCheckBox* referenceLines_ = nullptr;
     QCheckBox* cursorDot_ = nullptr;
+    QVector<QPair<QString, QKeySequenceEdit*>> shortcutEdits_;
+    /// The built-in key per tool, kept so Restore Defaults can put them back.
+    QVector<QPair<QString, QString>> defaultShortcuts_;
 };

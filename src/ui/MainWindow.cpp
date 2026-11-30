@@ -53,24 +53,26 @@ struct ToolEntry {
     const char* milestone;
     bool implemented = false;
     ToolKind kind = ToolKind::None;
+    /// The built-in key, spelled the way QKeySequence reads it.
+    const char* key = "";
 };
 
 const ToolEntry kTools[] = {
-    {"Select", "", true, ToolKind::Select},
-    {"Eraser", "", true, ToolKind::Eraser},
-    {"Line", "", true, ToolKind::Line},
-    {"Rectangle", "", true, ToolKind::Rectangle},
-    {"Circle", "", true, ToolKind::Circle},
-    {"Arc", "", true, ToolKind::Arc},
-    {"Polygon", "", true, ToolKind::Polygon},
-    {"Push/Pull", "", true, ToolKind::PushPull},
-    {"Move", "", true, ToolKind::Move},
-    {"Rotate", "", true, ToolKind::Rotate},
-    {"Scale", "", true, ToolKind::Scale},
-    {"Tape Measure", "", true, ToolKind::TapeMeasure},
-    {"Offset", "", true, ToolKind::Offset},
-    {"Fillet", "", true, ToolKind::Fillet},
-    {"Text", "", true, ToolKind::Text},
+    {"Select", "", true, ToolKind::Select, "Space"},
+    {"Eraser", "", true, ToolKind::Eraser, "E"},
+    {"Line", "", true, ToolKind::Line, "L"},
+    {"Rectangle", "", true, ToolKind::Rectangle, "R"},
+    {"Circle", "", true, ToolKind::Circle, "C"},
+    {"Arc", "", true, ToolKind::Arc, "A"},
+    {"Polygon", "", true, ToolKind::Polygon, "G"},
+    {"Push/Pull", "", true, ToolKind::PushPull, "P"},
+    {"Move", "", true, ToolKind::Move, "M"},
+    {"Rotate", "", true, ToolKind::Rotate, "Q"},
+    {"Scale", "", true, ToolKind::Scale, "S"},
+    {"Tape Measure", "", true, ToolKind::TapeMeasure, "T"},
+    {"Offset", "", true, ToolKind::Offset, "F"},
+    {"Fillet", "", true, ToolKind::Fillet, "I"},
+    {"Text", "", true, ToolKind::Text, "X"},
 };
 
 /// Icons drawn from simple geometry rather than loaded from files, so the tool
@@ -565,6 +567,18 @@ void MainWindow::loadPreferences()
         settings.value(QStringLiteral("display/referenceLines"), false).toBool());
     cursorDotAct_->setChecked(
         settings.value(QStringLiteral("display/cursorDot"), false).toBool());
+
+    // Tool keys: one setting per tool, by name. A tool with no saved key keeps
+    // its built-in one, so an old settings file still gets a working palette.
+    toolShortcuts_.clear();
+    for (const ToolEntry& entry : kTools) {
+        if (!entry.implemented) continue;
+        const QString name = QString::fromUtf8(entry.name);
+        toolShortcuts_.insert(
+            name, settings
+                      .value(QStringLiteral("shortcuts/") + name, QString::fromLatin1(entry.key))
+                      .toString());
+    }
 }
 
 void MainWindow::savePreferences() const
@@ -578,6 +592,59 @@ void MainWindow::savePreferences() const
     settings.setValue(QStringLiteral("display/xray"), xrayAct_->isChecked());
     settings.setValue(QStringLiteral("display/referenceLines"), referenceLinesAct_->isChecked());
     settings.setValue(QStringLiteral("display/cursorDot"), cursorDotAct_->isChecked());
+
+    for (const ToolEntry& entry : kTools) {
+        if (!entry.implemented) continue;
+        const QString name = QString::fromUtf8(entry.name);
+        QAction* action = toolActions_.value(name, nullptr);
+        if (!action) continue;
+        settings.setValue(QStringLiteral("shortcuts/") + name,
+                          action->shortcut().toString(QKeySequence::PortableText));
+    }
+}
+
+QVector<QPair<QString, QString>> MainWindow::defaultToolShortcuts()
+{
+    QVector<QPair<QString, QString>> list;
+    for (const ToolEntry& entry : kTools) {
+        if (!entry.implemented) continue;
+        list.append({QString::fromUtf8(entry.name), QString::fromLatin1(entry.key)});
+    }
+    return list;
+}
+
+QVector<QPair<QString, QString>> MainWindow::currentToolShortcuts() const
+{
+    QVector<QPair<QString, QString>> list;
+    for (const ToolEntry& entry : kTools) {
+        if (!entry.implemented) continue;
+        const QString name = QString::fromUtf8(entry.name);
+        QAction* action = toolActions_.value(name, nullptr);
+        list.append({name, action ? action->shortcut().toString(QKeySequence::PortableText)
+                                  : QString()});
+    }
+    return list;
+}
+
+void MainWindow::applyToolShortcuts(const QVector<QPair<QString, QString>>& shortcuts)
+{
+    for (const QPair<QString, QString>& entry : shortcuts) {
+        QAction* action = toolActions_.value(entry.first, nullptr);
+        if (!action) continue;
+
+        const QKeySequence sequence(entry.second);
+        action->setShortcut(sequence);
+        action->setShortcutContext(Qt::WidgetWithChildrenShortcut);
+        toolShortcuts_[entry.first] = entry.second;
+        action->setToolTip(sequence.isEmpty()
+                               ? entry.first
+                               : tr("%1 (%2)").arg(entry.first, sequence.toString()));
+
+        // A key that was cleared and set again has to be reachable from the
+        // viewport, which is the only widget the tool keys are scoped to.
+        if (!sequence.isEmpty() && !viewport_->actions().contains(action))
+            viewport_->addAction(action);
+    }
 }
 
 void MainWindow::editPreferences()
@@ -590,6 +657,8 @@ void MainWindow::editPreferences()
     current.xray = xrayAct_->isChecked();
     current.referenceLines = referenceLinesAct_->isChecked();
     current.cursorDot = cursorDotAct_->isChecked();
+    current.shortcuts = currentToolShortcuts();
+    current.defaultShortcuts = defaultToolShortcuts();
 
     PreferencesDialog dialog(current, this);
     if (dialog.exec() != QDialog::Accepted) return;
@@ -604,6 +673,7 @@ void MainWindow::editPreferences()
     xrayAct_->setChecked(chosen.xray);
     referenceLinesAct_->setChecked(chosen.referenceLines);
     cursorDotAct_->setChecked(chosen.cursorDot);
+    applyToolShortcuts(chosen.shortcuts);
 
     savePreferences();
     statusBar()->showMessage(tr("Preferences saved."), 2000);
@@ -658,78 +728,25 @@ void MainWindow::createToolBar()
         action->setIcon(toolIcon(entry.kind));
         if (entry.implemented) {
             action->setCheckable(true);
-            const char* shortcut = entry.kind == ToolKind::Select     ? "Space"
-                                   : entry.kind == ToolKind::Line     ? "L"
-                                   : entry.kind == ToolKind::Rectangle ? "R"
-                                   : entry.kind == ToolKind::Eraser   ? "E"
-                                   : entry.kind == ToolKind::Circle   ? "C"
-                                   : entry.kind == ToolKind::Arc      ? "A"
-                                   : entry.kind == ToolKind::Polygon  ? "G"
-                                   : entry.kind == ToolKind::PushPull ? "P"
-                                   : entry.kind == ToolKind::Move     ? "M"
-                                   : entry.kind == ToolKind::Rotate   ? "Q"
-                                   : entry.kind == ToolKind::Scale    ? "S"
-                                   : entry.kind == ToolKind::TapeMeasure ? "T"
-                                   : entry.kind == ToolKind::Offset      ? "F"
-                                   : entry.kind == ToolKind::Fillet      ? "I"
-                                   : entry.kind == ToolKind::Text        ? "X"
-                                                                         : "";
-            action->setToolTip(*shortcut ? tr("%1 (%2)")
-                                               .arg(QString::fromUtf8(entry.name),
-                                                    QString::fromLatin1(shortcut))
-                                         : QString::fromUtf8(entry.name));
+            const QString toolName = QString::fromUtf8(entry.name);
+            const QString key = toolShortcuts_.value(toolName, QString::fromLatin1(entry.key));
+            action->setToolTip(key.isEmpty() ? toolName
+                                             : tr("%1 (%2)").arg(
+                                                   toolName, QKeySequence(key).toString()));
             toolGroup->addAction(action);
             const ToolKind kind = entry.kind;
             connect(action, &QAction::triggered, this, [this, kind] { activateTool(kind); });
 
-            if (kind == ToolKind::Select) {
-                // Space is SketchUp's select key. Scope it to the viewport so it
-                // does not swallow spaces typed into the measurements box.
-                action->setShortcut(QKeySequence(Qt::Key_Space));
+            // Tool keys are viewport-scoped: a letter typed into the measurements
+            // box ("250cm") must not switch tools. The sequences come from the
+            // settings map, so Preferences can rebind them.
+            if (!key.isEmpty()) {
+                action->setShortcut(QKeySequence(key));
                 action->setShortcutContext(Qt::WidgetWithChildrenShortcut);
                 viewport_->addAction(action);
-            } else if (kind == ToolKind::Line) {
-                lineAct_ = action;
-                action->setShortcut(QKeySequence(Qt::Key_L));
-            } else if (kind == ToolKind::Rectangle) {
-                rectangleAct_ = action;
-                action->setShortcut(QKeySequence(Qt::Key_R));
-            } else if (kind == ToolKind::Eraser) {
-                action->setShortcut(QKeySequence(Qt::Key_E));
-            } else if (kind == ToolKind::Circle) {
-                action->setShortcut(QKeySequence(Qt::Key_C));
-            } else if (kind == ToolKind::Arc) {
-                action->setShortcut(QKeySequence(Qt::Key_A));
-            } else if (kind == ToolKind::Polygon) {
-                action->setShortcut(QKeySequence(Qt::Key_G));
-            } else if (kind == ToolKind::PushPull) {
-                pushPullAct_ = action;
-                action->setShortcut(QKeySequence(Qt::Key_P));
-            } else if (kind == ToolKind::Move) {
-                action->setShortcut(QKeySequence(Qt::Key_M));
-            } else if (kind == ToolKind::Rotate) {
-                action->setShortcut(QKeySequence(Qt::Key_Q));
-            } else if (kind == ToolKind::Scale) {
-                action->setShortcut(QKeySequence(Qt::Key_S));
-            } else if (kind == ToolKind::TapeMeasure) {
-                action->setShortcut(QKeySequence(Qt::Key_T));
-            } else if (kind == ToolKind::Offset) {
-                action->setShortcut(QKeySequence(Qt::Key_F));
-            } else if (kind == ToolKind::Fillet) {
-                action->setShortcut(QKeySequence(Qt::Key_I));
-            } else if (kind == ToolKind::Text) {
-                action->setShortcut(QKeySequence(Qt::Key_X));
             }
-
-            // Tool keys are viewport-scoped: a letter typed into the
-            // measurements box ("250cm") must not switch tools.
-            if (kind != ToolKind::Select) {
-                action->setShortcutContext(Qt::WidgetWithChildrenShortcut);
-                viewport_->addAction(action);
-                shortcutActions_.append(action);
-            } else {
-                shortcutActions_.append(action);
-            }
+            toolActions_.insert(toolName, action);
+            shortcutActions_.append(action);
         } else {
             action->setEnabled(false);
             action->setToolTip(tr("%1 — planned for %2")

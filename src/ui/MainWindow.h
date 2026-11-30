@@ -2,7 +2,10 @@
 
 #include <QList>
 #include <QMainWindow>
+#include <QMap>
+#include <QPair>
 #include <QString>
+#include <QVector>
 
 #include <cstdint>
 
@@ -70,10 +73,16 @@ private:
     void setCollectionsVisible(bool visible);
     void refreshCollections();
     void updateMeasurementPreview();
-    /// Camera speed and display toggles, saved with QSettings under the
-    /// application's own organisation and name.
+    /// Camera speed, display toggles and tool keys, saved with QSettings under
+    /// the application's own organisation and name.
     void loadPreferences();
     void savePreferences() const;
+    /// Applies tool keys to the palette actions and keeps their tooltips in
+    /// step. `shortcuts` is (tool name, key sequence) in palette order.
+    void applyToolShortcuts(const QVector<QPair<QString, QString>>& shortcuts);
+    /// The keys the palette actions carry right now, and the built-in ones.
+    QVector<QPair<QString, QString>> currentToolShortcuts() const;
+    static QVector<QPair<QString, QString>> defaultToolShortcuts();
 
     /// True when the model has changed since it was last saved (or created).
     bool isModified() const;
@@ -103,12 +112,13 @@ private:
     QLineEdit* measurements_ = nullptr;
     QComboBox* units_ = nullptr;
     QLabel* modeLabel_ = nullptr;
-    QAction* lineAct_ = nullptr;
-    QAction* rectangleAct_ = nullptr;
-    QAction* pushPullAct_ = nullptr;
     /// Tool shortcuts, disabled while the Text tool is running so letters can
     /// be typed into a label instead of switching tools.
     QList<QAction*> shortcutActions_;
+    /// Tool name -> palette action, and the key each tool answers to. The keys
+    /// are settings, so they are read before the palette is built.
+    QMap<QString, QAction*> toolActions_;
+    QMap<QString, QString> toolShortcuts_;
     /// Whether the first show has already handed the keyboard to the viewport.
     bool canvasFocused_ = false;
 
