@@ -2,9 +2,59 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
-Last updated: 2026-11-30 (session 102: four pending items closed)
+Last updated: 2026-11-30 (session 104: the rotation angle on screen, and a move that rises)
 Current milestone: **M1–M6 — done**, edge fillets and multi-loop holes implemented
 Next milestone: reusable component instances and independent component definitions
+
+## Session 104 — an angle you can see and hit, and a move that goes where the pointer goes
+
+Requested: Rotate should read out its angle on the canvas like Line and Push/Pull, and snap to
+quarter and half turns; Move should take the selection up and down when the pointer moves
+vertically, instead of sending it further away.
+
+### Rotate
+
+- `RotateTool::hover` snaps the pointer's angle to whole 15° steps when it is within 4° of one, so
+  90°, 180° and 270° are exact by hand; angles between steps are left alone. The preview rotates to
+  the snapped angle, so the turn, the status line and the readout cannot disagree.
+- `Viewport::paintGL` draws the angle at the cursor while the pivot is held, in the same label
+  style as the line's length and push/pull's distance, trimming a trailing `.0` (`45°`, `47.5°`).
+- Measured through the tool: a hover at 89.1° gives exactly 90°, one at 178.6° gives 180°, one at
+  79.5° stays 79.5°. The new checks live in `tools_test::rotateAndScaleSelection`.
+
+### Move
+
+- The lift gate used to need a drag more than twice as vertical as sideways, so an ordinary upward
+  drag stayed on the ground plane and the selection went deeper. It now engages once the upward
+  travel is at least the sideways travel: the pointer's own vertical movement raises the selection
+  along the blue axis through the base. A drag that comes toward the viewer still slides, at the
+  height it started with.
+- The closing check in `tools_test::moveIsNotCapturedByAWorldAxis` was rewritten to the new rule:
+  a drag straight up reports `lifting()` and a target above the base, and a drag toward the viewer
+  keeps the base's height.
+
+### Behaviour worth knowing
+
+- The lift takes the base's column, so a long diagonal drag that climbs more than it slides is a
+  lift rather than a slide. Sliding is still a drag across the screen, and Ctrl remains the free
+  move for anything that has to go sideways *and* up at once.
+- Move's vertical travel is still taken from the vertical axis through the base, so the height per
+  pixel depends on how far the axis is from the cursor ray: close to the axis it is fine, far down
+  a long axis the same pixel moves further. Typing a distance remains the exact way.
+
+### Verification
+
+```
+cmake --build build        -> succeeds, no warnings
+ctest --output-on-failure  -> 6/6 passed (render_smoke included)
+```
+
+### Limits
+
+- No display server here: the cursor label is Qt paint code, compiled but not seen. The snapping
+  and the move rule are checked through the tools and the camera.
+- Rotation snapping is measured in degrees, not screen pixels, so on a very short lever arm the
+  4° window is a few pixels wide.
 
 ## Session 103 — a display setting lives in Preferences only
 

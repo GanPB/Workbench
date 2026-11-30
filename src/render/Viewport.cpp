@@ -431,6 +431,17 @@ void Viewport::paintGL()
                         QColor::fromRgbF(kInk[0], kInk[1], kInk[2]));
     }
 
+    // Rotate reads out its angle the same way, at the cursor, while the pivot is
+    // held. The angle has already been snapped by the tool, so this is the same
+    // number the status line and the preview carry.
+    if (tool_ == ToolKind::Rotate && rotateTool_.hasPivot()) {
+        constexpr double kRadiansToDegrees = 57.2957795130823208768;
+        QString degrees = QString::number(rotateTool_.angle() * kRadiansToDegrees, 'f', 1);
+        if (degrees.endsWith(QLatin1String(".0"))) degrees.chop(2);
+        drawCursorLabel(cursorPosition_, degrees + QStringLiteral("\u00b0"),
+                        QColor::fromRgbF(kInk[0], kInk[1], kInk[2]));
+    }
+
     // Tape measurements remain readable after the guide is committed. The
     // label is screen-facing but rotated to follow the measured segment, with
     // a small light backing so it does not disappear into the model.

@@ -1165,14 +1165,31 @@ void moveStaysInTheGroundPlane()
         check(near(area(document), 16.0, 1e-6), "the free move keeps the face's area");
         checkValid(document, "after a free move below the ground");
 
-        // Releasing Ctrl restores the ground-plane behaviour.
+        // Releasing Ctrl restores the plain drag rule: the pointer's own
+        // vertical travel sets the height, so a drag that goes up raises the
+        // selection instead of taking it further away.
         wb::MoveTool grounded(document);
         grounded.activate();
         grounded.setSelection({0});
         grounded.click(queryAt(camera, document, wb::Vec3(2.0, 2.0, highest)));
-        grounded.hover(queryAt(camera, document, wb::Vec3(2.0, 4.0, 0.0)));
-        check(near(grounded.snap().point.z, grounded.base().z),
-              "a plain move keeps the selection's height once Ctrl is released");
+        grounded.hover(queryAt(camera, document, wb::Vec3(2.0, 2.0, highest + 2.0)));
+        check(grounded.lifting(), "a plain drag upward runs on the vertical axis");
+        check(grounded.snap().point.z > grounded.base().z,
+              "a plain drag upward raises the selection, got z = " +
+                  std::to_string(grounded.snap().point.z) + " from " +
+                  std::to_string(grounded.base().z));
+
+        // A drag that comes toward the viewer still slides, and keeps the height
+        // it started with.
+        wb::MoveTool sliding(document);
+        sliding.activate();
+        sliding.setSelection({0});
+        sliding.click(queryAt(camera, document, wb::Vec3(2.0, 2.0, highest)));
+        sliding.hover(queryAt(camera, document, wb::Vec3(2.0, 0.0, 0.0)));
+        check(!sliding.lifting(), "a drag toward the viewer slides");
+        check(near(sliding.snap().point.z, sliding.base().z),
+              "a sliding move keeps the selection's height, got z = " +
+                  std::to_string(sliding.snap().point.z));
     }
 }
 
@@ -1544,6 +1561,23 @@ void rotateAndScaleSelection()
         check(!rotate.click(queryAt(camera, document, wb::Vec3(0.0, 0.0, 0.0))),
               "the first rotate click only sets the pivot");
         check(rotate.hasPivot(), "the pivot is held");
+
+        // The angle snaps to whole steps while the pointer is near one, so a
+        // quarter turn is easy to hit by hand, and stays free elsewhere.
+        rotate.hover(queryAt(camera, document, wb::Vec3(0.03, 2.0, 0.0)));
+        check(near(rotate.angle(), pi / 2.0, 1e-9),
+              "an angle just short of a quarter turn snaps to it, got " +
+                  std::to_string(rotate.angle() * 180.0 / pi) + " degrees");
+        rotate.hover(queryAt(camera, document, wb::Vec3(-2.0, 0.05, 0.0)));
+        check(near(std::abs(rotate.angle()), pi, 1e-9),
+              "an angle just short of a half turn snaps to it, got " +
+                  std::to_string(rotate.angle() * 180.0 / pi) + " degrees");
+        rotate.hover(queryAt(camera, document, wb::Vec3(0.37, 2.0, 0.0)));
+        check(!near(rotate.angle(), 75.0 * pi / 180.0, 1e-9) &&
+                  !near(rotate.angle(), pi / 2.0, 1e-9),
+              "an angle between steps is left alone, got " +
+                  std::to_string(rotate.angle() * 180.0 / pi) + " degrees");
+
         check(rotate.applyAngle(pi / 2.0), "a quarter turn rotates the face");
 
         // (2,0) turns to (0,2) about the origin, and the face stays a face.

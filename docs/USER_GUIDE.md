@@ -229,11 +229,12 @@ that is itself part of an opening's boundary is still refused.
 - The selection keeps following the pointer where the view gives it no ground to stand on. Above
   the horizon the cursor ray meets neither the ground nor a face, and a move then slides in the
   plane facing the camera instead of stopping where it was.
-- **Drag up** from where you grabbed and the selection lifts straight up, no key needed: the drag
-  leaves the grab point steeply upward, so it runs along the blue axis through that point. Keep
-  dragging back down the same column and the selection comes down again. The blue axis is drawn
-  while the lift is active, and the status bar reads how far up or down it has gone. A sideways or
-  diagonal drag still slides the selection across the ground at the height it started at.
+- **Drag up** from where you grabbed and the selection lifts straight up, no key needed: a drag
+  that travels further up than sideways runs along the blue axis through that point, so moving the
+  pointer up raises the selection instead of taking it further away. Keep dragging back down the
+  same column and the selection comes down again. The blue axis is drawn while the lift is active,
+  and the status bar reads how far up or down it has gone. A drag across the screen still slides
+  the selection over the ground at the height it started at.
 - Once it is off the floor a lift snaps like any other move: another object's corner, midpoint,
   edge or point within reach under the cursor becomes the landing point, at that point's own
   height, so an object can be set down exactly on another one without typing a distance. Away from
@@ -310,8 +311,11 @@ selection; with nothing selected, the first click picks the entity under the cur
 
 - **Rotate**: click the pivot, then click a point whose direction from the pivot sets the angle.
   The pivot click also chooses the axis: on an edge, the rotation turns about that edge; on a face,
-  about the face's normal; in empty space, about the vertical axis. Typing a number enters degrees
-  directly and previews the turn before Enter commits it.
+  about the face's normal; in empty space, about the vertical axis. The live angle is drawn at the
+  cursor as you turn, as well as in the status bar, and it snaps to whole 15° steps while the
+  pointer is within 4° of one, so quarter, half and three-quarter turns are easy to hit by hand;
+  angles between steps are left free. Typing a number enters degrees directly, exactly as typed,
+  and previews the turn before Enter commits it.
 - **Scale**: click the pivot, then a reference point that represents the original size, then a
   point at the new distance. Typing one number enters a uniform factor (for example `2`) once the
   pivot is set; typing three, such as `2,1,1`, scales X, Y and Z separately. Mouse scaling is
@@ -509,7 +513,7 @@ ground instead of letting it drop out around the model.
   bands of stacked Ctrl-pulled volumes; a line that stops short of a face stays a loose line.
 - Loose lines are inferable and can close into faces, but are not yet part of edge/vertex selection.
 - Face box selection does not yet select edges or vertices.
-- Rotate turns about an edge, a face normal, or the vertical axis. Scale is uniform with the
+- Rotate turns about an edge, a face normal, or the vertical axis, and snaps to 15° steps. Scale is uniform with the
   mouse; per-axis factors are typed only, and they follow the world axes.
 - Offset works on one face at a time and uses straight miters; there are no arcs or fillets.
 - Groups are flat and have no nesting, and clicking a group does not move an independent

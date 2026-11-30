@@ -369,6 +369,14 @@ std::string degreesText(double radians)
     return formatNumber(radians * kRadiansToDegrees, Unit::Meter) + "°";
 }
 
+/// Rotation snaps to whole steps of this size. Fifteen degrees keeps a quarter
+/// and a half turn exact without taking free angles away.
+constexpr double kRotateSnapDegrees = 15.0;
+
+/// How close to a step, in degrees, the pointer has to be for the rotation to
+/// take it.
+constexpr double kRotateSnapDegreesTolerance = 4.0;
+
 }  // namespace
 
 // ---------------------------------------------------------------------------
@@ -1362,28 +1370,25 @@ void MoveTool::hover(const InferQuery& query)
     }
 
     // Lifting is not a modifier gesture: the vertical line through the base is
-    // the way up. A drag that leaves the grab point steeply upward runs along
-    // that axis, so an upward drag raises the object while a sideways or
-    // diagonal one still slides it across the ground.
+    // the way up, and it is chosen by which way the pointer travels. A drag
+    // that moves up rather than sideways raises the object; a drag across the
+    // screen still slides it over the ground. Moving the pointer up no longer
+    // takes the selection further away, which was the whole point of the drag
+    // fighting the ground plane as soon as it left the floor.
     //
-    // The gate is the drag's own angle rather than a distance: two pixels of
-    // travel that are more than twice as vertical as sideways. Waiting for a
-    // longer distance first would let the object slide across the ground and
-    // then jump back to the base's column when the lift engaged, so the gate is
-    // as early as it can be while still rejecting a diagonal drag. A drag that
-    // has lifted stays vertical until it is dropped, so coming back down lowers
-    // the object instead of snapping it onto the ground plane.
+    // The gate compares the two travels rather than requiring a steep drag: any
+    // upward drag taller than it is wide belongs to the vertical axis. A drag
+    // that has lifted stays vertical until it is dropped, so coming back down
+    // lowers the object instead of snapping it onto the ground plane.
     bool onVerticalAxis = false;
     // A lift that lands on another object's corner or edge: the point carries
     // its own height, so the ground-plane height hold must not flatten it.
     bool geometryTarget = false;
     if (hasBase_ && !freeHeight_ && query.lockedAxis < 0) {
         constexpr double kLiftStartPixels = 2.0;
-        constexpr double kLiftSidewaysShare = 0.45;
         const double travelledUp = grabScreen_.y - query.screen.y;
         const double sideways = std::abs(query.screen.x - grabScreen_.x);
-        if (!liftLocked_ && travelledUp >= kLiftStartPixels &&
-            sideways <= travelledUp * kLiftSidewaysShare)
+        if (!liftLocked_ && travelledUp >= kLiftStartPixels && travelledUp >= sideways)
             liftLocked_ = true;
 
         if (liftLocked_) {
@@ -2939,8 +2944,17 @@ void RotateTool::hover(const InferQuery& query)
     const Vec3 u = glm::normalize(glm::cross(helper, axis_));
     const Vec3 v = glm::cross(axis_, u);
     const glm::dvec2 components(glm::dot(relative, u), glm::dot(relative, v));
-    if (glm::length(components) > kGeometryEpsilon)
+    if (glm::length(components) > kGeometryEpsilon) {
         angle_ = std::atan2(components.y, components.x);
+
+        // The angle snaps to a whole step while the pointer is near one, so a
+        // quarter turn is easy to hit by hand. The preview rotates to the
+        // snapped angle too, which is what the readout shows.
+        constexpr double step = kRotateSnapDegrees * kDegreesToRadians;
+        constexpr double tolerance = kRotateSnapDegreesTolerance * kDegreesToRadians;
+        const double snapped = std::round(angle_ / step) * step;
+        if (std::abs(angle_ - snapped) <= tolerance) angle_ = snapped;
+    }
     updatePreview();
 }
 
