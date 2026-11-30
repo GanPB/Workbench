@@ -369,12 +369,13 @@ std::string degreesText(double radians)
     return formatNumber(radians * kRadiansToDegrees, Unit::Meter) + "°";
 }
 
-/// Rotation snaps to whole steps of this size. Fifteen degrees keeps a quarter
-/// and a half turn exact without taking free angles away.
-constexpr double kRotateSnapDegrees = 15.0;
+/// Rotation snaps to whole quarter turns only: 90, 180 and 270 degrees. Finer
+/// steps than that made ordinary turning stutter, because the pointer was
+/// pulled away from its own angle every few degrees.
+constexpr double kRotateSnapDegrees = 90.0;
 
-/// How close to a step, in degrees, the pointer has to be for the rotation to
-/// take it.
+/// How close to a quarter turn, in degrees, the pointer has to be for the
+/// rotation to take it.
 constexpr double kRotateSnapDegreesTolerance = 4.0;
 
 }  // namespace
@@ -2206,6 +2207,9 @@ void PushPullTool::hover(const InferQuery& query)
     if (hasScreen_ && glm::distance(query.screen, lastScreen_) <= 1e-9) return;
     lastScreen_ = query.screen;
     hasScreen_ = true;
+    // The pointer moved, so the distance it is asking for is new: the previous
+    // refusal no longer describes what this pull would do.
+    refusal_ = PushPullRefusal::None;
 
     // Pointing at another face snaps the push/pull onto that face's plane, the
     // "push/pull to here" behaviour. Typed distances still win when entered.
@@ -2313,6 +2317,7 @@ void PushPullTool::selectFace(const InferQuery& query)
     }
 
     offset_ = 0.0;
+    refusal_ = PushPullRefusal::None;
     lastScreen_ = query.screen;
     anchorScreen_ = query.screen;
     hasScreen_ = true;
@@ -2378,10 +2383,18 @@ bool PushPullTool::applyDistance(double distance)
 
     PushPullRefusal refusal = PushPullRefusal::None;
     const bool changed = document_.extrudeFace(face, distance, asNew, &refusal) >= 0;
+    if (!changed) {
+        // Keep the pull alive. Putting the tool back to "pick a face" here threw
+        // the gesture away, so a pull that was refused made the user start again
+        // from zero; now they can drag back to a distance that fits, and the
+        // status line says why nothing happened until they do.
+        refusal_ = refusal;
+        return false;
+    }
     activate();
-    // The tool is back to picking a face, but the status line should still say
-    // why the last pull did nothing.
-    refusal_ = changed ? PushPullRefusal::None : refusal;
+    // The tool is back to picking a face, and the refusal belongs to the last
+    // attempt only.
+    refusal_ = PushPullRefusal::None;
     if (changed) {
         hasLast_ = true;
         lastFace_ = face;
@@ -2431,7 +2444,7 @@ static std::string pushPullRefusalText(PushPullRefusal refusal);
 
 std::string PushPullTool::prompt(Unit unit) const
 {
-    if (activeFace_ < 0 && refusal_ != PushPullRefusal::None) return pushPullRefusalText(refusal_);
+    if (refusal_ != PushPullRefusal::None) return pushPullRefusalText(refusal_);
     if (activeFace_ < 0) {
         if (hasLast_)
             return "Push/Pull " + formatLength(lastDistance_, unit) +
@@ -2947,8 +2960,9 @@ void RotateTool::hover(const InferQuery& query)
     if (glm::length(components) > kGeometryEpsilon) {
         angle_ = std::atan2(components.y, components.x);
 
-        // The angle snaps to a whole step while the pointer is near one, so a
-        // quarter turn is easy to hit by hand. The preview rotates to the
+        // The angle snaps to a quarter turn while the pointer is near one, so
+        // right angles are easy to hit by hand and everything between them
+        // turns as freely as the pointer moves. The preview rotates to the
         // snapped angle too, which is what the readout shows.
         constexpr double step = kRotateSnapDegrees * kDegreesToRadians;
         constexpr double tolerance = kRotateSnapDegreesTolerance * kDegreesToRadians;

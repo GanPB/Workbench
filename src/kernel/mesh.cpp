@@ -2560,7 +2560,14 @@ int Mesh::extrudeFace(int face, double distance, bool asNew, PushPullRefusal* re
                 if (halfEdge >= 0 && halfEdges_[halfEdge].twin >= 0) stitched = true;
             }
         }
-        if (asNew || stitched) return extrudeFaceDetached(face, distance, refusal);
+        if (asNew) return extrudeFaceDetached(face, distance, refusal);
+
+        // A stitched ring is part of a surface, so it becomes the top of a
+        // collar: walls stand on both boundaries and the raised cap keeps the
+        // opening. The detached path used to run here, and it copied the ring
+        // first — which left a free rim inside the solid, a second face on the
+        // ring's own patch, and a volume that read far too large.
+        if (stitched) return extrudeFaceStep(face, distance, refusal);
 
         const Vec3 ringNormal = faces_[face].normal;
         const bool ringForward = distance > 0.0;
@@ -2845,25 +2852,32 @@ int Mesh::extrudeFaceStep(int face, double distance, PushPullRefusal* refusal)
     if (distance <= kGeometryEpsilon) return refuse(PushPullRefusal::RecessNeedsFloor);
 
     const std::vector<std::vector<int>> stepLoops = faceLoops(face);
-    if (stepLoops.size() != 1 || stepLoops.front().size() < 3)
+    if (stepLoops.empty() || stepLoops.front().size() < 3)
         return refuse(PushPullRefusal::FaceHasOpening);
-    const std::vector<int>& loop = stepLoops.front();
-    const int count = static_cast<int>(loop.size());
 
     const Vec3 delta = faces_[face].normal * distance;
-    for (int i = 0; i < count; ++i) {
-        if (wallSweepsIntoNeighbour(face, loop[i], loop[(i + 1) % count], delta))
-            return refuse(PushPullRefusal::SweepsIntoNeighbour);
+    for (const std::vector<int>& loop : stepLoops) {
+        const int count = static_cast<int>(loop.size());
+        for (int i = 0; i < count; ++i) {
+            if (wallSweepsIntoNeighbour(face, loop[i], loop[(i + 1) % count], delta))
+                return refuse(PushPullRefusal::SweepsIntoNeighbour);
+        }
     }
 
-    std::vector<int> topLoop;
-    topLoop.reserve(static_cast<std::size_t>(count));
-    for (int index : loop)
-        topLoop.push_back(addVertexWelded(vertices_[index].position + delta));
+    // Every loop of the face gets its own raised copy. A simple face is the
+    // one-loop case; a ring becomes a collar whose outer and inner walls stand
+    // on the two boundaries and whose cap keeps the opening.
+    std::vector<std::vector<int>> topLoops(stepLoops.size());
+    for (std::size_t li = 0; li < stepLoops.size(); ++li) {
+        topLoops[li].reserve(stepLoops[li].size());
+        for (int index : stepLoops[li])
+            topLoops[li].push_back(addVertexWelded(vertices_[index].position + delta));
+    }
 
     // A step whose top would land on existing geometry has nowhere to stand: a
     // cap there would duplicate the face it touches. Refuse rather than stack.
-    if (faceCoveringLoop(topLoop, face) >= 0) return refuse(PushPullRefusal::LandsOnFace);
+    if (faceCoveringLoop(topLoops.front(), face) >= 0)
+        return refuse(PushPullRefusal::LandsOnFace);
 
     // The face leaves the surface and becomes the step's top: same id, so its
     // colour, its selection and its group membership travel with it. The walls
@@ -2872,24 +2886,45 @@ int Mesh::extrudeFaceStep(int face, double distance, PushPullRefusal* refusal)
     const int faceId = faces_[face].id;
 
     std::vector<std::vector<int>> loops;
+    std::vector<std::vector<std::vector<int>>> holes;
     std::vector<int> faceIds;
-    loops.reserve(faces_.size() + static_cast<std::size_t>(count));
-    faceIds.reserve(faces_.size() + static_cast<std::size_t>(count));
+    const std::size_t extra = static_cast<std::size_t>(stepLoops.front().size() +
+                                                      stepLoops.size() + 1);
+    loops.reserve(faces_.size() + extra);
+    holes.reserve(faces_.size() + extra);
+    faceIds.reserve(faces_.size() + extra);
     for (int other = 0; other < faceCount(); ++other) {
         if (other == face) continue;
-        loops.push_back(faceLoop(other));
+        // Holes travel with their face: dropping them would turn every ring in
+        // the model into a solid patch just because some other face moved.
+        std::vector<std::vector<int>> all = faceLoops(other);
+        std::vector<int> outerLoop;
+        if (!all.empty()) {
+            outerLoop = std::move(all.front());
+            all.erase(all.begin());
+        }
+        loops.push_back(std::move(outerLoop));
+        holes.push_back(std::move(all));
         faceIds.push_back(faces_[other].id);
     }
-    for (int i = 0; i < count; ++i) {
-        const int j = (i + 1) % count;
-        loops.push_back({loop[i], loop[j], topLoop[j], topLoop[i]});
-        faceIds.push_back(nextFaceId_++);
+    for (std::size_t li = 0; li < stepLoops.size(); ++li) {
+        const int count = static_cast<int>(stepLoops[li].size());
+        for (int i = 0; i < count; ++i) {
+            const int j = (i + 1) % count;
+            loops.push_back({stepLoops[li][static_cast<std::size_t>(i)],
+                             stepLoops[li][static_cast<std::size_t>(j)], topLoops[li][static_cast<std::size_t>(j)],
+                             topLoops[li][static_cast<std::size_t>(i)]});
+            holes.push_back({});
+            faceIds.push_back(nextFaceId_++);
+        }
     }
-    loops.push_back(topLoop);
+    loops.push_back(topLoops.front());
+    holes.push_back(
+        std::vector<std::vector<int>>(topLoops.begin() + 1, topLoops.end()));
     faceIds.push_back(faceId);
 
     const int capIndex = static_cast<int>(loops.size()) - 1;
-    if (!rebuildFromLoops(loops, faceIds)) return refuse(PushPullRefusal::RebuildFailed);
+    if (!rebuildFromLoops(loops, faceIds, &holes)) return refuse(PushPullRefusal::RebuildFailed);
     return capIndex;
 }
 

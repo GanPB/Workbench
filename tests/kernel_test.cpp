@@ -1517,6 +1517,60 @@ void testShapeOverASolidEdgeIsCutAtTheEdge()
 
 }  // namespace
 
+/// A hole cut in the top of a box, then the ring around it pulled up. This used
+/// to take the detached-volume path: the copied base left a free rim inside the
+/// solid, the original ring stayed under its own collar, and the volume came
+/// out 8 m3 too large. The ring now becomes the top of a collar, stitched to the
+/// box along its outer boundary and to itself around the opening.
+void testRingTopPushesIntoCollar()
+{
+    wb::Mesh mesh;
+    mesh.addFaceWelded({{0.0, 0.0, 0.0}, {4.0, 0.0, 0.0}, {4.0, 4.0, 0.0}, {0.0, 4.0, 0.0}});
+    const int top = mesh.extrudeFace(0, 1.0);
+    check(top >= 0, "the plate becomes a box before the hole is cut");
+    if (top < 0) return;
+
+    check(mesh.splitFaceByInnerLoop(top, {{1.0, 1.0, 1.0},
+                                          {2.0, 1.0, 1.0},
+                                          {2.0, 2.0, 1.0},
+                                          {1.0, 2.0, 1.0}}) >= 0,
+          "the box top gets a 1 x 1 opening");
+    check(freeHalfEdges(mesh) == 0, "the box with a filled opening is still closed");
+
+    int ring = -1;
+    for (int face = 0; face < mesh.faceCount(); ++face) {
+        if (mesh.faceHasHoles(face) && mesh.faceNormal(face).z > 0.99) ring = face;
+    }
+    check(ring >= 0, "the ring around the opening is found");
+    if (ring < 0) return;
+
+    const double baseVolume = volumeOf(wb::triangulate(mesh));
+    const int collar = mesh.extrudeFace(ring, 0.5);
+    check(collar >= 0, "the ring pulls up into a collar");
+    check(freeHalfEdges(mesh) == 0, "the collar leaves no free rim, free half-edges = " +
+                                        std::to_string(freeHalfEdges(mesh)));
+    check(mesh.faceCount() == 15, "the collar adds eight walls and a cap, got " +
+                                      topology(mesh));
+    check(near(volumeOf(wb::triangulate(mesh)), baseVolume + 15.0 * 0.5, 1e-6),
+          "the collar adds a ring of 15 m2 raised 0.5 m, got " +
+              std::to_string(volumeOf(wb::triangulate(mesh))));
+    checkValid(mesh, "after pushing a ring with an opening");
+
+    // The collar's cap is a ring as well: pushing it again keeps the opening.
+    int capRing = -1;
+    for (int face = 0; face < mesh.faceCount(); ++face) {
+        if (mesh.faceHasHoles(face) && mesh.faceNormal(face).z > 0.99 &&
+            mesh.faceCenter(face).z > 1.4)
+            capRing = face;
+    }
+    check(capRing >= 0, "the collar's cap is a ring");
+    if (capRing >= 0) {
+        check(mesh.extrudeFace(capRing, 0.5) >= 0, "the ring cap rises again");
+        check(freeHalfEdges(mesh) == 0, "the second collar stays closed");
+        checkValid(mesh, "after pushing a ring cap");
+    }
+}
+
 int main()
 {
     testBoxTopology();
@@ -1533,6 +1587,7 @@ int main()
     testPushingThroughTheFarSide();
     testSplitSidePushDoesNotOverlapBottom();
     testPushOnHalfADividedTopBecomesAStep();
+    testRingTopPushesIntoCollar();
     testPushIntoADividedTopIsRefused();
     testExtrudeChainStandsVolumesApart();
     testPushLandingOnAFaceLeavesOneFace();

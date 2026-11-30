@@ -2,9 +2,102 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
-Last updated: 2026-11-30 (session 104: the rotation angle on screen, and a move that rises)
+Last updated: 2026-11-30 (session 105: push/pull probed across scenarios, two defects fixed)
 Current milestone: **M1–M6 — done**, edge fillets and multi-loop holes implemented
 Next milestone: reusable component instances and independent component definitions
+
+## Session 105 — push/pull probed, two real defects fixed
+
+Asked to go through push/pull across scenarios and make it hold up on faces and objects. A
+scenario probe (`build/probe/push_scenarios.cpp`, not committed) drives the kernel directly: 154
+checks over cube grows and shrinks, pushes onto the far face, sub-epsilon and millimetre
+distances, twenty alternating pushes, a split top, a hole in a box top, a free plate with a hole,
+L prisms, stacked Ctrl volumes, rotated boxes, triangles and 24-gons. Every scenario checks
+`validate`, free half-edges, face counts, volume and surface area.
+
+### Fixed: a ring cut into a solid was pushed into an open, duplicated shell
+
+A 4 x 4 x 1 box with a 1 x 1 opening cut in its top, then the ring pulled up 0.5 m:
+
+```
+before:  V=28 E=40 F=16 free=8  volume 28.50  area 73.0
+         (copied base rim free inside the solid, the old ring left under its own collar)
+after:   V=20 E=32 F=15 free=0  volume 23.50  area 58.0
+         (16 m3 box + a 15 m2 ring raised 0.5 m; the opening is kept through the cap)
+```
+
+Cause: a ring whose boundary edges are already stitched to a solid took `extrudeFaceDetached`,
+which copies the whole boundary first. The copy left eight free half-edges, left the original ring
+in place under the collar, and counted the ring's plane twice. A stitched ring now goes through
+`extrudeFaceStep`, which was extended from one loop to all of them: walls stand on the outer
+boundary *and* around the opening, the cap keeps the opening, and the source face leaves the
+surface, so the neighbours keep their shape. New `kernel_test::testRingTopPushesIntoCollar` pins
+the counts, the closed rim, the volume and a second push of the ring cap.
+
+Fixed with it: `extrudeFaceStep` rebuilt every other face from its outer loop only, so a step
+anywhere in a model silently filled every hole in it. It now carries each face's holes through
+the rebuild.
+
+### Fixed: a refused pull threw the gesture away
+
+`PushPullTool::applyDistance` reset the tool on refusal, so a pull that was too deep put the user
+back to "click a face" and they had to start the drag again from zero. The pull now stays live,
+`prompt` says why ("the faces beside it would fold over at that distance"), and the next pointer
+movement clears the sentence and resumes measuring. Passing a distance that fits commits the same
+drag. New `tools_test::aRefusedPullKeepsTheDrag`: a 2 m box, the top pushed 2 m down (refused with
+`NeighbourWouldFold`), the face still held, the document unchanged, then 0.5 m commits.
+
+### Found, not fixed: the second half of a divided top cannot rise past a step
+
+After one half of a top becomes a step, pushing the other half up is refused with
+`NeighbourWouldFold` — at *any* distance that reaches or passes the step's height, not just when
+it would fold. Measured on a 2 x 2 x 1 box split down the middle, left half raised 0.5 m:
+
+```
+right half +0.5 m -> refused (the dividing wall would collapse to nothing)
+right half +0.1 m -> works (the wall shrinks)
+```
+
+The wall between the two halves has to collapse, or be split where it meets the step's cap, and
+neither exists in the kernel. That is a real operation — "meet a neighbour" — not a guard to
+loosen: moving the face alone would leave a zero-area quad or a wall sticking through the cap.
+It is first in `Next up`, ahead of the blend surface.
+
+### Behaviour confirmed, no change needed
+
+- Pushing the top exactly onto the far face, or a wall onto the far wall, is refused and the mesh
+  is unchanged (the collapse case above, in its simplest form).
+- Sixty-digit distances are not "almost zero": lengths between `kGeometryEpsilon` and 1 mm work
+  and leave a valid solid.
+- Twenty alternating +0.1 / -0.1 pushes on one face keep six faces, a closed rim and the original
+  volume.
+- A rotated (30 degree) box, an L prism, a triangle and a 24-gon all push correctly — the prism
+  and the polygon checks cover the unstitched path and the wall-per-edge counts.
+- A *free* plate with a hole, pulled at one face, leaves an open shell by construction: it is a
+  surface, not a solid. Only validity is meaningful there and it is valid.
+- A Ctrl volume still stands on its face with four free half-edges at its base (session 75's
+  limit). Growing its side wall builds a step on the volume and keeps that rim; closing it would
+  mean putting two faces on the plane beneath, which the format cannot save.
+
+### Verification
+
+```
+cmake --build build                     -> succeeds, no warnings
+./build/kernel_test                     -> PASS (testRingTopPushesIntoCollar included)
+./build/tools_test                      -> all checks passed (aRefusedPullKeepsTheDrag included)
+ctest --output-on-failure               -> 6/6 passed
+build/probe/push_scenarios              -> 154 checks, 5 known-limit failures (all listed above)
+```
+
+### Limits
+
+- No display server here: the status-line sentence and the preview are compiled, not seen. The
+  kernel results and the tool state are checked directly.
+- The probe stays in `build/` and is not part of the repository; the two regression tests carry the
+  findings that matter.
+- Pushing a face *past* a neighbouring face (a wall through a cap, or a half through a step) is
+  still refused rather than split. That is the one structural gap left in the tool.
+
 
 ## Session 104 — an angle you can see and hit, and a move that goes where the pointer goes
 
@@ -14,13 +107,16 @@ vertically, instead of sending it further away.
 
 ### Rotate
 
-- `RotateTool::hover` snaps the pointer's angle to whole 15° steps when it is within 4° of one, so
-  90°, 180° and 270° are exact by hand; angles between steps are left alone. The preview rotates to
-  the snapped angle, so the turn, the status line and the readout cannot disagree.
+- `RotateTool::hover` snaps the pointer's angle to a **quarter turn** when it is within 4° of one,
+  so 90°, 180° and 270° are exact by hand and every angle in between turns freely. A first pass
+  snapped to 15° steps as well; that was too many stops and made ordinary turning stutter, so the
+  finer steps were removed. The preview rotates to the snapped angle, so the turn, the status line
+  and the readout cannot disagree.
 - `Viewport::paintGL` draws the angle at the cursor while the pivot is held, in the same label
   style as the line's length and push/pull's distance, trimming a trailing `.0` (`45°`, `47.5°`).
-- Measured through the tool: a hover at 89.1° gives exactly 90°, one at 178.6° gives 180°, one at
-  79.5° stays 79.5°. The new checks live in `tools_test::rotateAndScaleSelection`.
+- Measured through the tool: a hover at 89.1° gives exactly 90°, one at 178.6° gives 180°, and
+  hovers at 79.5° and 74° stay where they were, so the finer steps are gone. The new checks live in
+  `tools_test::rotateAndScaleSelection`.
 
 ### Move
 
@@ -54,7 +150,7 @@ ctest --output-on-failure  -> 6/6 passed (render_smoke included)
 - No display server here: the cursor label is Qt paint code, compiled but not seen. The snapping
   and the move rule are checked through the tools and the camera.
 - Rotation snapping is measured in degrees, not screen pixels, so on a very short lever arm the
-  4° window is a few pixels wide.
+  4° window is a few pixels wide; with only quarter turns left, that is four stops per revolution.
 
 ## Session 103 — a display setting lives in Preferences only
 
@@ -366,11 +462,17 @@ ctest --output-on-failure  -> 6/6 passed (render_smoke included)
 
 ## Next up (not started)
 
-1. **No blend surface where two fillets meet.** A second fillet on an edge that ends at a rounded
+1. **A face cannot be pushed past a neighbouring face.** Two shapes of it: the second half of a
+   divided top cannot rise to or above an existing step (refused with `NeighbourWouldFold`, its
+   dividing wall would collapse), and a push that would sweep a wall through a cap is refused the
+   same way. Both need a "meet a neighbour" operation — collapse the wall that lands flat, split the
+   one that is passed — rather than a looser guard. Measured in session 105 on a 2 x 2 x 1 box: +0.1
+   works, +0.5 (the step's own height) is refused.
+2. **No blend surface where two fillets meet.** A second fillet on an edge that ends at a rounded
    corner goes through only while its radius fits the first fillet's arc segments, and the corner is
    then a shared face rather than a rounded patch. Larger radii are refused, and now say so.
    Sessions 87 and 94.
-2. **A recess on a stitched face.** A face drawn inside another does push down (session 102 measured
+3. **A recess on a stitched face.** A face drawn inside another does push down (session 102 measured
    a 0.5 m recess as 11 valid faces), but a face of the solid itself pushed into it is still
    refused: its neighbours would fold, and only a forward step is built. A recess needs walls that
    drop into the solid and a floor that follows. Sessions 100 and 102.

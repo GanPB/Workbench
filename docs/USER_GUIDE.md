@@ -138,15 +138,21 @@ pull still builds the volume; Ctrl does not carry over to the next pull.
 A push that can do neither — move the face, or build a step out of it — is refused, and nothing is
 added to the model: the same goes for a push through the far side of a solid, and for pushing a
 divided face into the figure, which would need a recess rather than a step. Hold **Ctrl** for those
-if a new volume is what you want.
+if a new volume is what you want. A refused pull keeps the face grabbed: the status bar says why
+nothing happened, and you can drag back to a distance that fits (or type one) without starting
+again.
+
+A face with an opening — the ring left around a shape cut into a solid — pulls up into a collar:
+walls rise on both the outside boundary and around the opening, and the new top keeps the opening.
 
 A pull that ends exactly on another face leaves **one** face there, not two: the face it lands on is
 the end of the new volume. That is what lets a bar be pulled until it meets another part; the two
 surfaces meet without a second, hidden copy of the same face.
 
 A face with openings is a ring, and every boundary gets its own wall: pulling it up builds a hollow
-ring-shaped solid whose cap has the same opening. A ring that is already stitched to neighbouring
-faces gets a detached ring volume instead, so the neighbours are not folded into the opening.
+ring-shaped solid whose cap has the same opening. A ring cut into a solid — the border left around a
+shape cut into a box top — becomes a collar instead: walls rise on the outside boundary and around
+the opening, the neighbours keep their shape, and the new top keeps the opening.
 
 While a push/pull is in progress the distance is shown at the cursor, in the same box the line tool
 uses for a length. A negative distance is a push and keeps its sign, so the readout also says which
@@ -312,9 +318,9 @@ selection; with nothing selected, the first click picks the entity under the cur
 - **Rotate**: click the pivot, then click a point whose direction from the pivot sets the angle.
   The pivot click also chooses the axis: on an edge, the rotation turns about that edge; on a face,
   about the face's normal; in empty space, about the vertical axis. The live angle is drawn at the
-  cursor as you turn, as well as in the status bar, and it snaps to whole 15° steps while the
-  pointer is within 4° of one, so quarter, half and three-quarter turns are easy to hit by hand;
-  angles between steps are left free. Typing a number enters degrees directly, exactly as typed,
+  cursor as you turn, as well as in the status bar, and it snaps to a quarter turn — 90°, 180°,
+  270° — while the pointer is within 4° of one; every other angle turns as freely as the pointer
+  moves. Typing a number enters degrees directly, exactly as typed,
   and previews the turn before Enter commits it.
 - **Scale**: click the pivot, then a reference point that represents the original size, then a
   point at the new distance. Typing one number enters a uniform factor (for example `2`) once the
@@ -513,7 +519,7 @@ ground instead of letting it drop out around the model.
   bands of stacked Ctrl-pulled volumes; a line that stops short of a face stays a loose line.
 - Loose lines are inferable and can close into faces, but are not yet part of edge/vertex selection.
 - Face box selection does not yet select edges or vertices.
-- Rotate turns about an edge, a face normal, or the vertical axis, and snaps to 15° steps. Scale is uniform with the
+- Rotate turns about an edge, a face normal, or the vertical axis, and snaps to quarter turns. Scale is uniform with the
   mouse; per-axis factors are typed only, and they follow the world axes.
 - Offset works on one face at a time and uses straight miters; there are no arcs or fillets.
 - Groups are flat and have no nesting, and clicking a group does not move an independent

@@ -439,6 +439,41 @@ void triangleClosesIntoFace()
     checkValid(document, "after closing a triangle");
 }
 
+/// A pull the kernel refuses keeps the gesture. It used to drop the face and go
+/// back to "click a face", so a pull that was too deep made the user start the
+/// whole thing again from zero.
+void aRefusedPullKeepsTheDrag()
+{
+    wb::Document document;
+    Camera camera = testCamera();
+    document.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(2.0, 0.0, 0.0),
+                      wb::Vec3(2.0, 2.0, 0.0), wb::Vec3(0.0, 2.0, 0.0)});
+    check(document.extrudeFace(0, 2.0) >= 0, "the box is built");
+
+    wb::PushPullTool tool(document);
+    tool.activate();
+    const wb::InferQuery top = queryAt(camera, document, wb::Vec3(1.0, 1.0, 2.0));
+    tool.hover(top);
+    check(tool.hoveredFace() >= 0, "the top of the box is picked");
+    check(!tool.click(top), "the first click selects the top");
+    check(tool.hasFace(), "the top is armed for pulling");
+
+    const std::uint64_t revision = document.revision();
+    check(!tool.applyDistance(-2.0), "a push through the box is refused");
+    check(tool.hasFace(), "the refused pull keeps its face");
+    check(tool.refusal() != wb::PushPullRefusal::None, "the refusal is recorded for the status line");
+    check(tool.prompt(wb::Unit::Meter).find("fold") != std::string::npos,
+          "the status line says why, got: " + tool.prompt(wb::Unit::Meter));
+    check(document.revision() == revision, "a refused pull changes nothing");
+    checkValid(document, "after a refused pull");
+
+    // The same drag can be finished at a distance that fits, with no re-click.
+    check(tool.applyDistance(0.5), "the kept pull commits at a distance that fits");
+    check(!tool.hasFace(), "the tool resets after committing");
+    check(tool.refusal() == wb::PushPullRefusal::None, "the refusal is cleared by a commit");
+    checkValid(document, "after finishing the kept pull");
+}
+
 void pushPullExtrudesFace()
 {
     wb::Document document;
@@ -1562,8 +1597,8 @@ void rotateAndScaleSelection()
               "the first rotate click only sets the pivot");
         check(rotate.hasPivot(), "the pivot is held");
 
-        // The angle snaps to whole steps while the pointer is near one, so a
-        // quarter turn is easy to hit by hand, and stays free elsewhere.
+        // The angle snaps to a quarter turn while the pointer is near one, and
+        // turns freely everywhere in between, so ordinary turning stays smooth.
         rotate.hover(queryAt(camera, document, wb::Vec3(0.03, 2.0, 0.0)));
         check(near(rotate.angle(), pi / 2.0, 1e-9),
               "an angle just short of a quarter turn snaps to it, got " +
@@ -1573,9 +1608,13 @@ void rotateAndScaleSelection()
               "an angle just short of a half turn snaps to it, got " +
                   std::to_string(rotate.angle() * 180.0 / pi) + " degrees");
         rotate.hover(queryAt(camera, document, wb::Vec3(0.37, 2.0, 0.0)));
+        check(!near(rotate.angle(), pi / 2.0, 1e-9),
+              "an angle below a quarter turn is left alone, got " +
+                  std::to_string(rotate.angle() * 180.0 / pi) + " degrees");
+        rotate.hover(queryAt(camera, document, wb::Vec3(0.55, 1.92, 0.0)));
         check(!near(rotate.angle(), 75.0 * pi / 180.0, 1e-9) &&
                   !near(rotate.angle(), pi / 2.0, 1e-9),
-              "an angle between steps is left alone, got " +
+              "a step the tool no longer takes is left free, got " +
                   std::to_string(rotate.angle() * 180.0 / pi) + " degrees");
 
         check(rotate.applyAngle(pi / 2.0), "a quarter turn rotates the face");
@@ -4457,6 +4496,7 @@ int main()
     axisGuidesAndLock();
     lineSplitsFace();
     triangleClosesIntoFace();
+    aRefusedPullKeepsTheDrag();
     pushPullExtrudesFace();
     pushPullSnapsToAParallelPlane();
     pushPullWorksAtCloseZoom();
