@@ -2,7 +2,7 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
-Last updated: 2026-11-30 (session 91: the grid follows the ground the view shows)
+Last updated: 2026-11-30 (session 92: grid fix committed; the corner fillet and camera-relative rendering scoped)
 Current milestone: **M1–M6 — done**, edge fillets and multi-loop holes implemented
 Next milestone: reusable component instances and independent component definitions
 
@@ -22,6 +22,46 @@ Next milestone: reusable component instances and independent component definitio
 5. **The below-ground note with no tool.** The sentence is part of the tool prompt, so it appears
    while a tool is active and not in navigation mode. Moving it out of the prompt would report it
    for the selection at any time.
+
+## Session 92 — the grid fix committed, and two follow-ups scoped
+
+The grid/zoom fix from session 91 was committed as `67a3d5b` (9 files, `ctest` 6/6). Two
+follow-ups were then started and neither is finished; both are scoped below so the next session can
+pick one up without re-deriving it.
+
+### A second fillet at a filleted corner (defect 4 of session 87)
+
+Reproduced on a 2 x 2 x 2 box with a temporary probe (`build/probe/fillet_probe.cpp`, not
+committed). Filleting the vertical edge at (2, 2) with radius 0.1 and 4 segments leaves the corner
+as the walls x = 2 and y = 2 stopping at y = 1.9 and x = 1.9, four vertical strip quads, and the top
+face carrying the arc `(2,1.9) (1.992,1.938) (1.971,1.971) (1.938,1.992) (1.9,2)` in its loop.
+Filleting the top edge of the +X wall (the edge from vertex 4 to vertex 7) then returns -1 before
+any vertex is added. The refusal is the end-cap search in `Mesh::filletEdge`: at the rounded end the
+face holding the edge's end vertex is a strip quad, whose neighbours there are arc vertices, not
+the `prevB`/`nextB` pair the search accepts.
+
+Relaxing that check is not the fix. The second fillet's end cross-section is a quarter arc in the
+plane y = 1.9, and the first fillet's surface is a vertical cylinder that the plane only touches
+along a line, so a flat end cap would leave the mesh open. A closed result needs the surface swept
+between the two cylinders - a fillet-fillet blend, the corner patch a CAD kernel generates; the
+planar-face kernel has nothing to build it from. The options, in increasing order of work: keep
+refusing but say so in the tool prompt; build a rolling-ball corner for equal radii and blend it
+into both strips; or add a corner patch as a triangle fan. Left unfixed rather than shipping an
+open mesh.
+
+### Camera-relative rendering
+
+Measured in session 91: with the view 5 km from the origin and 5 mm tall the grid draws nothing at
+all, and the projection itself is already unusable. The precision is lost in four places:
+`wb::RenderMesh` stores positions as `float` (rounded when `wb::triangulate` packs them),
+`Viewport::updateOverlay` packs the overlay as `float`, the world axes are float vertices at
++-1000, and `Camera::viewProjection` converts a double `lookAt` into a float matrix. A correct fix
+moves all four to a reference point: `RenderMesh` keeps `double` positions,
+`MeshRenderer::setMesh` subtracts the reference while packing the GPU buffers, `Grid::draw` takes
+the reference for the axes plus a reference-relative focus, and the viewport builds its matrices
+with `Camera::viewMatrixRelative(reference)` for the grid, the model and the overlay. `Camera::
+project`, `rayThrough` and the pickers also use the float matrix, so picking needs the same
+treatment: this is a render-path change, not a local one. Not started.
 
 ## Session 91 — the grid follows the ground the view shows
 
