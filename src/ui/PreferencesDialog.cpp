@@ -85,7 +85,7 @@ PreferencesDialog::PreferencesDialog(const Settings& current, QWidget* parent)
     auto* displayLayout = new QVBoxLayout(displayTab);
     auto* displayBox = new QGroupBox(tr("Scene"), displayTab);
     auto* displayBoxLayout = new QVBoxLayout(displayBox);
-    xray_ = new QCheckBox(tr("X-ray: draw faces as glass"), displayBox);
+    xray_ = new QCheckBox(tr("X-ray: draw faces as glass (Ctrl+Shift+X)"), displayBox);
     xray_->setChecked(current.xray);
     xray_->setObjectName(QStringLiteral("xray"));
     referenceLines_ = new QCheckBox(tr("Reference lines while drawing"), displayBox);
@@ -99,7 +99,7 @@ PreferencesDialog::PreferencesDialog(const Settings& current, QWidget* parent)
     displayBoxLayout->addWidget(cursorDot_);
 
     auto* displayNote = new QLabel(
-        tr("These three also have entries in the Settings menu; the two stay in step."),
+        tr("These are saved with the camera speeds and key bindings when you press OK."),
         displayTab);
     displayNote->setWordWrap(true);
     displayLayout->addWidget(displayBox);

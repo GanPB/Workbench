@@ -36,7 +36,7 @@ checks use a separate offscreen harness.
 | Frame a face | Double-click it (Select tool or no tool) |
 | Perspective/parallel | View menu |
 | Frame model | View -> Zoom Extents |
-| X-ray on/off | Settings -> X-Ray, or Ctrl+Shift+X |
+| X-ray on/off | Preferences -> Display, or Ctrl+Shift+X |
 | Preferences (camera speed, display) | Settings -> Preferences..., or Ctrl+, |
 | Context menu | Right-click an object or empty ground |
 | Cancel the current tool action | Esc, or choose Cancel Current Tool from the context menu |
@@ -99,8 +99,8 @@ letters typed into the Measurements box do not change tools.
 Drawing tools use a small crosshair cursor with an open centre: the arms stop short of the hotspot
 so the snap or anchor marker under the cursor stays visible while you aim. The Eraser and Push/Pull
 tools carry a small badge in the cursor's lower-right corner so they are recognisable at a glance;
-Select and no-tool mode keep the ordinary arrow. **Settings -> Cursor Dot** adds a tiny dot at the
-hotspot for very precise aiming — it is smaller than a snap marker, so the marker still shows.
+Select and no-tool mode keep the ordinary arrow. **Preferences -> Display** can add a tiny dot at
+the hotspot for very precise aiming — it is smaller than a snap marker, so the marker still shows.
 
 A point where a line ends, or where a click lands part-way along an edge, stays in the model as a
 real vertex even if the line itself adds nothing: the edge is split there. Selecting that point
@@ -456,7 +456,7 @@ Shift, and draw without fighting inference.
 
 ### Reference lines
 
-Dotted alignment lines can be switched on in **Settings -> Reference Lines**. They are off by
+Dotted alignment lines can be switched on in **Preferences -> Display -> Reference lines**. They are off by
 default because they are a reading aid and can pull attention away from the drawing. While a line
 is being drawn, an inferred midpoint or point on an edge gets a dotted line through it, perpendicular
 to that edge in the face's plane. The line is long enough to cross its face, so the one from an edge

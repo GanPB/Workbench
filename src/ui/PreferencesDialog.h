@@ -12,8 +12,9 @@ class QDoubleSpinBox;
 class QKeySequenceEdit;
 
 /// Options that change how the program feels rather than what the document
-/// contains: camera speeds, the display toggles that also live in the Settings
-/// menu, and the key each tool answers to. The shell owns the values: it loads
+/// contains: camera speeds, the display toggles, and the key each tool answers
+/// to. These are the only place the display toggles are changed; the shell owns
+/// the values, so it loads
 /// them with QSettings at start, applies them to the live camera and palette,
 /// and saves whatever this dialog returns.
 ///

@@ -6,6 +6,43 @@ Last updated: 2026-11-30 (session 102: four pending items closed)
 Current milestone: **M1–M6 — done**, edge fillets and multi-loop holes implemented
 Next milestone: reusable component instances and independent component definitions
 
+## Session 103 — a display setting lives in Preferences only
+
+Reported: the Settings menu repeats what Preferences already offers. It did — X-ray, Reference
+Lines and Cursor Dot were checkable menu items *and* the Display page of the dialog.
+
+### Changed
+
+- The three menu items are gone; Settings now holds Preferences (Ctrl+,) and nothing else.
+- Their `QAction`s stay alive but are no longer added to a menu: they are added to the window, so
+  Ctrl+Shift+X still toggles X-ray, and they still carry the check state the dialog reads and the
+  settings file stores. Nothing in the load/save/edit paths moved.
+- The Preferences checkbox now names the shortcut ("X-ray: draw faces as glass (Ctrl+Shift+X)"),
+  since the menu no longer advertises it, and the Display note says what OK does instead of
+  claiming the two places stay in step.
+- `docs/USER_GUIDE.md` points at Preferences -> Display for X-ray, reference lines and the cursor
+  dot.
+
+### Not added
+
+Nothing important turned out to be missing from Preferences. The other menu entries are commands
+(zoom extents, reset view, panels, perspective/parallel) rather than settings, and a toggle that
+has no feature behind it yet would be new behaviour, not a moved setting — worth asking for
+separately.
+
+### Verification
+
+```
+cmake --build build        -> succeeds
+ctest --output-on-failure  -> 6/6 passed (render_smoke included)
+```
+
+### Limits
+
+- No display server here, so the menus and the dialog were compiled, not seen. The removed items
+  are the only three statements that added them, and the actions are referenced by the same
+  load/save/edit code as before.
+
 ## Session 102 — four pending items closed
 
 Asked to work through the pending list. Four items are done, one was already done and one was

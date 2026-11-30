@@ -503,18 +503,24 @@ void MainWindow::createMenus()
     viewMenu->addAction(propertiesAct_);
     viewMenu->addAction(collectionsAct_);
 
+    // The three display toggles are settings, so they live on the Preferences
+    // Display page and are not menu items as well: one place to change them, not
+    // two that can drift apart. Their actions stay alive because the window owns
+    // the state (the dialog reads and writes it through these) and because X-ray
+    // has a shortcut that has to keep working.
     QMenu* settingsMenu = menuBar()->addMenu(tr("&Settings"));
-    xrayAct_ = settingsMenu->addAction(tr("&X-Ray"));
+    xrayAct_ = new QAction(tr("&X-Ray"), this);
     xrayAct_->setCheckable(true);
     xrayAct_->setShortcut(QKeySequence(tr("Ctrl+Shift+X")));
     xrayAct_->setStatusTip(
         tr("Draw faces as glass so every edge and corner of the model is visible."));
+    addAction(xrayAct_);
     connect(xrayAct_, &QAction::toggled, this, [this](bool on) {
         viewport_->setXray(on);
         statusBar()->showMessage(on ? tr("X-ray on") : tr("X-ray off"), 2000);
     });
 
-    referenceLinesAct_ = settingsMenu->addAction(tr("&Reference Lines"));
+    referenceLinesAct_ = new QAction(tr("&Reference Lines"), this);
     referenceLinesAct_->setCheckable(true);
     referenceLinesAct_->setChecked(false);
     referenceLinesAct_->setStatusTip(
@@ -525,7 +531,7 @@ void MainWindow::createMenus()
                                  2000);
     });
 
-    cursorDotAct_ = settingsMenu->addAction(tr("Cursor &Dot"));
+    cursorDotAct_ = new QAction(tr("Cursor &Dot"), this);
     cursorDotAct_->setCheckable(true);
     cursorDotAct_->setChecked(false);
     cursorDotAct_->setStatusTip(
@@ -535,7 +541,6 @@ void MainWindow::createMenus()
         statusBar()->showMessage(on ? tr("Cursor dot on") : tr("Cursor dot off"), 2000);
     });
 
-    settingsMenu->addSeparator();
     preferencesAct_ = settingsMenu->addAction(tr("&Preferences..."));
     preferencesAct_->setShortcut(QKeySequence::Preferences);
     preferencesAct_->setStatusTip(
@@ -560,8 +565,8 @@ void MainWindow::loadPreferences()
     camera.setZoomSpeed(
         settings.value(QStringLiteral("camera/zoomSpeed"), Camera::kDefaultZoomSpeed).toDouble());
 
-    // The display toggles keep their menu items, so a saved state still shows
-    // there and the menu and the dialog never disagree.
+    // The display toggles keep their check state here, which is what the
+    // Preferences dialog reads and what drives the viewport.
     xrayAct_->setChecked(settings.value(QStringLiteral("display/xray"), false).toBool());
     referenceLinesAct_->setChecked(
         settings.value(QStringLiteral("display/referenceLines"), false).toBool());
@@ -669,7 +674,7 @@ void MainWindow::editPreferences()
     live.setPanSpeed(chosen.panSpeed);
     live.setZoomSpeed(chosen.zoomSpeed);
 
-    // Going through the actions keeps the Settings menu check marks in step.
+    // Going through the actions keeps the state Preferences reads next time in step.
     xrayAct_->setChecked(chosen.xray);
     referenceLinesAct_->setChecked(chosen.referenceLines);
     cursorDotAct_->setChecked(chosen.cursorDot);
