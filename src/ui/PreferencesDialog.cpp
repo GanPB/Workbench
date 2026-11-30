@@ -7,13 +7,17 @@
 #include <QGroupBox>
 #include <QHBoxLayout>
 #include <QHeaderView>
+#include <QFontMetrics>
 #include <QKeySequenceEdit>
 #include <QLabel>
+#include <QListWidget>
 #include <QPushButton>
-#include <QTabWidget>
+#include <QStackedWidget>
 #include <QTableWidget>
 #include <QTableWidgetItem>
 #include <QVBoxLayout>
+
+#include <algorithm>
 
 namespace {
 
@@ -137,11 +141,38 @@ PreferencesDialog::PreferencesDialog(const Settings& current, QWidget* parent)
     keysLayout->addWidget(table);
     keysLayout->addWidget(keysNote);
 
-    auto* tabs = new QTabWidget(this);
-    tabs->setObjectName(QStringLiteral("preferenceTabs"));
-    tabs->addTab(cameraTab, tr("Camera"));
-    tabs->addTab(displayTab, tr("Display"));
-    tabs->addTab(keysTab, tr("Key bindings"));
+    // A list of pages down the left rather than a tab bar: the names read
+    // horizontally, and adding a page costs one row of a list that scrolls
+    // instead of squeezing the ones already there.
+    auto* pageList = new QListWidget(this);
+    pageList->setObjectName(QStringLiteral("preferencePages"));
+    pageList->setSelectionMode(QAbstractItemView::SingleSelection);
+    pageList->setUniformItemSizes(true);
+    pageList->addItem(tr("Camera"));
+    pageList->addItem(tr("Display"));
+    pageList->addItem(tr("Key bindings"));
+
+    auto* pages = new QStackedWidget(this);
+    pages->setObjectName(QStringLiteral("preferencePageStack"));
+    pages->addWidget(cameraTab);
+    pages->addWidget(displayTab);
+    pages->addWidget(keysTab);
+
+    pageList->setCurrentRow(0);
+    connect(pageList, &QListWidget::currentRowChanged, pages, &QStackedWidget::setCurrentIndex);
+
+    // Wide enough for the longest page name, and no wider: the pages get the
+    // rest of the dialog.
+    int listWidth = 0;
+    for (int row = 0; row < pageList->count(); ++row) {
+        const QFontMetrics metrics(pageList->font());
+        listWidth = std::max(listWidth, metrics.horizontalAdvance(pageList->item(row)->text()));
+    }
+    pageList->setFixedWidth(listWidth + 34);
+
+    auto* body = new QHBoxLayout;
+    body->addWidget(pageList);
+    body->addWidget(pages, 1);
 
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
     QPushButton* defaults = buttons->addButton(tr("Restore Defaults"),
@@ -151,9 +182,11 @@ PreferencesDialog::PreferencesDialog(const Settings& current, QWidget* parent)
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
 
     auto* layout = new QVBoxLayout(this);
-    layout->addWidget(tabs);
+    layout->addLayout(body, 1);
     layout->addWidget(buttons);
-    setMinimumWidth(460);
+    // The page list takes a column of its own, so the pages need a little more
+    // room than they did when they filled the dialog on their own.
+    setMinimumWidth(560);
 }
 
 void PreferencesDialog::restoreDefaults()

@@ -35,7 +35,10 @@ Three requests, each with a defect behind it.
   lists every implemented tool with a `QKeySequenceEdit`. Bindings live on the palette actions and
   are saved as `shortcuts/<tool name>` in `QSettings`; a tool with nothing saved keeps the built-in
   key. The tool list and its built-in keys are one table (`kTools`), so the dialog does not carry a
-  second copy that can drift, and `MainWindow::applyToolShortcuts` keeps tooltips in step.
+  second copy that can drift, and `MainWindow::applyToolShortcuts` keeps tooltips in step. The
+  pages are a list down the left side (`QListWidget` plus a `QStackedWidget`) rather than a tab bar,
+  so the names read horizontally and another page costs one row of a list that scrolls instead of a
+  slice of the dialog's width.
 - **A point a line leaves on an edge is real geometry.** `Document::addEdgeInternal` now splits any
   mesh edge that a drawn endpoint lands on, even when the line itself adds nothing (a piece of an
   existing edge), and returns "changed" so the split records its own undo step. `Mesh::eraseSplitVertex`

@@ -17,8 +17,9 @@ class QKeySequenceEdit;
 /// them with QSettings at start, applies them to the live camera and palette,
 /// and saves whatever this dialog returns.
 ///
-/// The controls are grouped into tabs so the three kinds of setting do not sit
-/// in one column: Camera, Display, and Key bindings.
+/// The controls are grouped into pages so the three kinds of setting do not sit
+/// in one column. The pages are listed down the left side and shown one at a
+/// time: Camera, Display, and Key bindings.
 class PreferencesDialog : public QDialog {
     Q_OBJECT
 
