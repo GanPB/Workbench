@@ -128,8 +128,11 @@ public:
     /// the old and new boundary, all in the face plane. Positive moves the
     /// boundary outward, negative inward. Every loop of a face with openings is
     /// offset together, so growing the face shrinks its openings and shrinking
-    /// it grows them. The inner face keeps the original face's id. Returns the
-    /// inner face index, or -1 when the offset is degenerate or self-intersecting.
+    /// it grows them. An opening that another coplanar face fills (a plate with
+    /// a shape drawn inside it) stays where it is: the plane there is already
+    /// covered, so only the outer boundary moves. The inner face keeps the
+    /// original face's id. Returns the inner face index, or -1 when the offset is
+    /// degenerate or self-intersecting.
     int offsetFace(int face, double distance);
 
     /// Rounds the edge at `halfEdge` by replacing it with a strip of `segments`

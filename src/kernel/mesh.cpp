@@ -1910,6 +1910,20 @@ int Mesh::offsetFace(int face, double distance)
     const bool outward = distance > 0.0;
     const std::ptrdiff_t loopCount = static_cast<std::ptrdiff_t>(boundaryLoops.size());
 
+    // An opening that another coplanar face fills is not an outline of the
+    // surface: the plane there is already covered, so there is nothing for this
+    // face to grow into. A plate with a rectangle drawn inside it is the
+    // everyday case - the plate carries the rectangle as a hole and the
+    // rectangle itself is a face. Offsetting that opening dragged it under the
+    // fill, which the rebuild refused. Such an opening stays where it is, no
+    // ring is built around it, and only the outer boundary moves: growing the
+    // plate leaves the drawn square untouched.
+    std::vector<bool> loopMoves(static_cast<std::size_t>(loopCount), true);
+    for (std::ptrdiff_t li = 1; li < loopCount; ++li) {
+        loopMoves[static_cast<std::size_t>(li)] =
+            faceCoveringLoop(boundaryLoops[static_cast<std::size_t>(li)], face) < 0;
+    }
+
     std::vector<std::vector<int>> oldLoops = boundaryLoops;
     std::vector<std::vector<int>> newLoops(boundaryLoops.size());
     std::vector<std::vector<int>> faceBoundaries;
@@ -1920,6 +1934,11 @@ int Mesh::offsetFace(int face, double distance)
     for (std::ptrdiff_t li = 0; li < loopCount; ++li) {
         const std::vector<int>& loop = boundaryLoops[static_cast<std::size_t>(li)];
         const bool hole = li > 0;
+
+        if (!loopMoves[static_cast<std::size_t>(li)]) {
+            newLoops[static_cast<std::size_t>(li)] = loop;
+            continue;
+        }
 
         std::vector<Vec3> positions;
         positions.reserve(loop.size());
@@ -1973,6 +1992,41 @@ int Mesh::offsetFace(int face, double distance)
     for (std::size_t li = 1; li < faceBoundaries.size(); ++li)
         holesForRebuild[0].push_back(faceBoundaries[li]);
 
+    // Shrinking the face moves its outer boundary toward the openings that stay
+    // put. Refuse the edit rather than leave an opening outside the face that
+    // carries it.
+    if (!outward) {
+        const std::vector<int>& outerLoop = faceBoundaries.front();
+        const Vec3 normal = faces_[face].normal;
+        const Vec3 origin = vertices_[outerLoop.front()].position;
+        const Vec3 helper = std::abs(normal.x) < 0.9 ? Vec3(1.0, 0.0, 0.0) : Vec3(0.0, 1.0, 0.0);
+        const Vec3 u = glm::normalize(glm::cross(helper, normal));
+        const Vec3 v = glm::cross(normal, u);
+        const auto flatten = [&](int index) {
+            const Vec3 relative = vertices_[index].position - origin;
+            return glm::dvec2(glm::dot(relative, u), glm::dot(relative, v));
+        };
+        std::vector<glm::dvec2> outer2;
+        outer2.reserve(outerLoop.size());
+        for (int index : outerLoop) outer2.push_back(flatten(index));
+
+        for (std::ptrdiff_t li = 1; li < loopCount; ++li) {
+            if (loopMoves[static_cast<std::size_t>(li)]) continue;
+            for (int index : faceBoundaries[static_cast<std::size_t>(li)]) {
+                const glm::dvec2 point = flatten(index);
+                bool inside = pointInPolygon2(outer2, point);
+                for (std::size_t i = 0; inside && i < outer2.size(); ++i) {
+                    if (pointOnSegment2(outer2[i], outer2[(i + 1) % outer2.size()], point, 1e-9))
+                        inside = false;
+                }
+                if (!inside) {
+                    rollbackVertices();
+                    return -1;
+                }
+            }
+        }
+    }
+
     std::vector<std::vector<int>> loops = allLoops();
     std::vector<int> faceIds;
     faceIds.reserve(faces_.size() + static_cast<std::size_t>(boundaryLoops.size()));
@@ -1995,6 +2049,7 @@ int Mesh::offsetFace(int face, double distance)
     loops[face] = faceBoundaries.front();
 
     for (std::ptrdiff_t li = 0; li < loopCount; ++li) {
+        if (!loopMoves[static_cast<std::size_t>(li)]) continue;  // nothing moved, no ring
         const std::vector<int>& inner = outward ? oldLoops[static_cast<std::size_t>(li)]
                                                 : newLoops[static_cast<std::size_t>(li)];
         const std::vector<int>& outer = outward ? newLoops[static_cast<std::size_t>(li)]

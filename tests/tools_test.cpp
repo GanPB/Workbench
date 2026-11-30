@@ -1307,6 +1307,34 @@ void offsetKeepsThePlaneTiled()
               "undo restores the single face");
     }
 
+    // A plate with a rectangle drawn inside it is a ring plus the fill face.
+    // That opening is covered, so it is not an outline of the surface: the
+    // offset grows the plate and leaves the drawn face where it is.
+    {
+        wb::Document document;
+        Camera camera = testCamera();
+        document.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(10.0, 0.0, 0.0),
+                          wb::Vec3(10.0, 10.0, 0.0), wb::Vec3(0.0, 10.0, 0.0)});
+        check(document.addFace({wb::Vec3(4.0, 4.0, 0.0), wb::Vec3(6.0, 4.0, 0.0),
+                                wb::Vec3(6.0, 6.0, 0.0), wb::Vec3(4.0, 6.0, 0.0)}),
+              "a rectangle is drawn inside the plate");
+        check(document.mesh().faceCount() == 2 && document.mesh().faceHasHoles(0),
+              "the plate is a ring with the drawn fill");
+
+        wb::OffsetTool offset(document);
+        offset.activate();
+        offset.hover(queryAt(camera, document, wb::Vec3(1.0, 1.0, 0.0)));
+        check(offset.hoveredFace() == 0, "the ring is the face under the cursor");
+        offset.click(queryAt(camera, document, wb::Vec3(1.0, 1.0, 0.0)));
+        check(offset.applyDistance(0.5), "a plate with a filled opening offsets outward");
+        check(document.mesh().faceCount() == 6, "four ring quads are added, got " +
+                                                    std::to_string(document.mesh().faceCount()));
+        check(near(area(document), 121.0, 1e-9),
+              "the plate covers 11x11 with the drawn square in place, got " +
+                  std::to_string(area(document)));
+        checkValid(document, "after offsetting a plate with a filled opening");
+    }
+
     {
         wb::Document document;
         Camera camera = testCamera();

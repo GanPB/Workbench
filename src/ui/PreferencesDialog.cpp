@@ -42,18 +42,20 @@ PreferencesDialog::PreferencesDialog(const Settings& current, QWidget* parent)
         tr("How far the view turns for each pixel the middle mouse button is dragged.\n"
            "Lower is calmer."));
     orbit_->setObjectName(QStringLiteral("orbitSpeed"));
-    cameraForm->addRow(tr("Orbit speed"), orbit_);
+    cameraForm->addRow(tr("Orbit (middle-drag)"), orbit_);
 
     pan_ = makeSpeedBox(
         cameraBox, current.panSpeed, 0.20, 3.00, 0.05, QStringLiteral("x"),
-        tr("How far the view slides while panning, relative to the drag distance."));
+        tr("How far the view slides for each pixel of a Shift + middle-drag, relative to\n"
+           "the drag distance."));
     pan_->setObjectName(QStringLiteral("panSpeed"));
-    cameraForm->addRow(tr("Pan speed"), pan_);
+    cameraForm->addRow(tr("Pan (Shift + middle-drag)"), pan_);
 
     zoom_ = makeSpeedBox(cameraBox, current.zoomSpeed, 0.20, 3.00, 0.05, QStringLiteral("x"),
-                         tr("How far one wheel notch zooms."));
+                         tr("How far one wheel notch zooms. Shift + wheel is a quarter notch\n"
+                            "and follows this setting too."));
     zoom_->setObjectName(QStringLiteral("zoomSpeed"));
-    cameraForm->addRow(tr("Zoom speed"), zoom_);
+    cameraForm->addRow(tr("Zoom (wheel)"), zoom_);
 
     auto* displayBox = new QGroupBox(tr("Display"), this);
     auto* displayLayout = new QVBoxLayout(displayBox);

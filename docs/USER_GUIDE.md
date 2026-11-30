@@ -58,10 +58,11 @@ The closest zoom keeps roughly 5 mm of world height visible. This is intentional
 to draw and push/pull thin geometry reliably. Shift + wheel remains useful for approaching that
 limit in smaller steps.
 
-How fast the view moves is adjustable in **Settings -> Preferences** (Ctrl+,). Orbit speed is given
-in degrees of turn per pixel of drag, pan and zoom are multipliers on their natural behaviour, and
-all three are saved for the next session; Restore Defaults in the dialog brings back the shipped
-values. The defaults are calm, about a quarter of a degree per pixel, and the mouse distance is
+How fast the view moves is adjustable in **Settings -> Preferences** (Ctrl+,). Each control names
+the gesture it governs: **Orbit (middle-drag)** is given in degrees of turn per pixel of drag, and
+**Pan (Shift + middle-drag)** and **Zoom (wheel)** are multipliers on their natural behaviour, so
+the Shift + middle-drag pan is tuned with the same Pan setting. All three are saved for the next
+session; Restore Defaults in the dialog brings back the shipped values. The defaults are calm, about a quarter of a degree per pixel, and the mouse distance is
 measured in screen pixels, so an orbit turns at the same rate on a scaled display as on an ordinary
 one.
 
@@ -306,8 +307,11 @@ move the boundary outward, negative inward (for example `-10`). The face is reti
 boundary stays one face and a ring of quads fills the space out to the original or new boundary, so
 a face that is part of a box keeps the solid closed. Every boundary of a face with openings offsets
 together: growing the face moves the outer boundary out and shrinks its openings, and shrinking it
-moves the outer boundary in and grows the openings. An offset that would collapse the face, turn
-it inside out, or make the boundary cross itself is refused and changes nothing.
+moves the outer boundary in and grows the openings. An opening that another face fills - a shape
+drawn inside a larger face leaves a ring around it - is not an outline of that surface, so it stays
+where it is and only the outer boundary moves: offsetting a plate with a rectangle drawn in it
+grows or shrinks the plate and leaves the rectangle alone. An offset that would collapse the face,
+turn it inside out, or make the boundary cross itself is refused and changes nothing.
 
 ### Tape Measure
 

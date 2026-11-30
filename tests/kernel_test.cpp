@@ -1102,6 +1102,51 @@ void testOffsetAndPushOnAHoledFace()
     checkValid(solid, "after extruding a holed face");
 }
 
+/// A plate with a shape drawn inside it is a ring plus the drawn face. That
+/// opening is filled, so it is not an outline of the surface: an offset moves
+/// the outer boundary and leaves the drawn square where it is.
+void testOffsetWithAFilledOpening()
+{
+    const std::vector<wb::Vec3> outer = {wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(10.0, 0.0, 0.0),
+                                        wb::Vec3(10.0, 10.0, 0.0), wb::Vec3(0.0, 10.0, 0.0)};
+    const std::vector<wb::Vec3> drawn = {wb::Vec3(4.0, 4.0, 0.0), wb::Vec3(6.0, 4.0, 0.0),
+                                        wb::Vec3(6.0, 6.0, 0.0), wb::Vec3(4.0, 6.0, 0.0)};
+    const auto makePlate = [&] {
+        wb::Mesh mesh;
+        mesh.addFaceWelded(outer);
+        mesh.splitFaceByInnerLoop(0, drawn);
+        return mesh;
+    };
+
+    wb::Mesh plate = makePlate();
+    check(plate.faceCount() == 2 && plate.faceHasHoles(0),
+          "the plate is a ring plus the drawn fill, got " + topology(plate));
+
+    check(plate.offsetFace(0, 0.5) >= 0, "a plate with a filled opening offsets outward");
+    check(plate.faceHasHoles(0) && plate.faceLoops(0).size() == 2,
+          "the ring keeps its opening");
+    check(plate.faceCount() == 6,
+          "only the outer boundary gains ring quads, got " + topology(plate));
+    check(near(areaOf(wb::triangulate(plate)), 121.0, 1e-9),
+          "the plate covers 11x11 with the drawn square in place, got " +
+              std::to_string(areaOf(wb::triangulate(plate))));
+    checkValid(plate, "after offsetting a plate with a filled opening");
+
+    wb::Mesh inward = makePlate();
+    check(inward.offsetFace(0, -1.0) >= 0, "the plate offsets inward too");
+    check(near(areaOf(wb::triangulate(inward)), 100.0, 1e-9),
+          "the plate still covers its original 10x10 once, got " +
+              std::to_string(areaOf(wb::triangulate(inward))));
+    checkValid(inward, "after an inward offset with a filled opening");
+
+    wb::Mesh refused = makePlate();
+    check(refused.offsetFace(0, -4.5) < 0,
+          "an inward offset that would cross the drawn square is refused");
+    check(refused.faceCount() == 2 && near(areaOf(wb::triangulate(refused)), 100.0, 1e-9),
+          "a refused offset leaves the plate alone");
+    checkValid(refused, "after a refused offset past a filled opening");
+}
+
 /// Drawing across a face boundary subdivides the union instead of stacking a
 /// second coplanar face over the first.
 void testPolygonCrossingAFaceBoundary()
@@ -1416,6 +1461,7 @@ int main()
     testNoOpEditsAndRefusedFaces();
     testMultipleHoles();
     testOffsetAndPushOnAHoledFace();
+    testOffsetWithAFilledOpening();
     testPolygonCrossingAFaceBoundary();
     testSplittingAndErasingHoleBoundaries();
     testFilletingAHoledFace();

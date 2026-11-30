@@ -2,28 +2,79 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
-Last updated: 2026-11-29 (session 88: hidden snaps, and shapes cut at a solid's edge)
+Last updated: 2026-11-30 (session 90: offsetting a plate with a shape drawn inside it)
 Current milestone: **M1–M6 — done**, edge fillets and multi-loop holes implemented
 Next milestone: reusable component instances and independent component definitions
 
 ## Next up (not started)
 
-1. **Offset refuses a filled opening.** A plate whose hole was drawn as a rectangle (ring plus fill
-   face) refuses to offset; the same ring with an open hole offsets fine. Session 87, defect 3.
-2. **A second fillet at a filleted corner is refused.** Two edges meeting at a corner cannot both
+1. **A second fillet at a filleted corner is refused.** Two edges meeting at a corner cannot both
    be rounded, although each works on its own and every non-adjacent pair works. Session 87,
    defect 4.
-3. **A guide in front of a face cannot be erased.** The eraser picks the face before the guide
+2. **A guide in front of a face cannot be erased.** The eraser picks the face before the guide
    list. Session 87, defect 5.
-4. **A recess under a drawn shape.** A push into a face drawn inside another is still refused:
+3. **A recess under a drawn shape.** A push into a face drawn inside another is still refused:
    only the forward step is built, so the shape can be raised but not sunk. A recess needs walls
    that drop into the solid and a floor that follows.
-5. **A face as a lift target.** A lift now takes vertices, midpoints, edges, points and guides; a
+4. **A face as a lift target.** A lift now takes vertices, midpoints, edges, points and guides; a
    face under the cursor still means the base's vertical axis, so landing a lifted object *onto* a
    face needs a typed distance.
-6. **The below-ground note with no tool.** The sentence is part of the tool prompt, so it appears
+5. **The below-ground note with no tool.** The sentence is part of the tool prompt, so it appears
    while a tool is active and not in navigation mode. Moving it out of the prompt would report it
    for the selection at any time.
+
+## Session 90 — offsetting a plate that has a shape drawn inside it
+
+Session 87's defect 3, the first item on the old Next up list. A 10 x 10 plate with a 2 x 2
+rectangle drawn inside it is a ring plus the fill face; selecting the ring and running
+`OffsetTool::applyDistance(0.5)` did nothing, while the same ring with an open opening offset out
+to 120 m² and back to 100.
+
+Cause: `Mesh::offsetFace` offsets every loop of the face. An opening that another coplanar face
+fills is not an outline of the surface - the plane there is already covered by the drawn face - so
+moving that boundary inward dragged the ring's new edge underneath the fill, and the rebuild
+refused the whole edit.
+
+`offsetFace` now decides per loop whether it moves. A loop that `faceCoveringLoop` reports as
+covered by another face stays put, gets no ring of quads, and the face keeps it as an opening, so a
+plate grows to 11 x 11 (121 m², the drawn 2 x 2 square in place) or shrinks back to 100 m² with the
+drawn face untouched. Shrinking moves the outer boundary toward an opening that is staying put, so
+the edit is now tested: when an opening's vertices no longer lie strictly inside the new outer
+boundary the offset is refused, a case the old code accepted and left overlapping.
+
+Tests: `kernel_test::testOffsetWithAFilledOpening`, and a block in
+`tools_test::offsetKeepsThePlaneTiled` that drives the real `OffsetTool` through the same plate.
+Against the previous `mesh.cpp` they report 5 and 3 failures: the offset is refused, the plate
+stays at 2 faces and 100 m², and the over-large inward offset is accepted.
+
+Verified: `cmake --build build` clean, `ctest --output-on-failure` 6/6.
+
+Limits: an opening covered only *partly* by coplanar faces is still offset as an open one and will
+be refused by the rebuild rather than handled; the case the audit found, one fill face covering the
+whole opening, is the one that works now. Not seen on screen (no display server here): the offset is
+checked through the kernel, the document and the tool.
+
+## Session 89 — the Shift + middle-drag pan is adjustable, and the dialog says so
+
+Asked whether the camera movement from a Shift + middle-drag while the mouse moves is adjustable.
+It already is, under the existing **Pan speed** setting: `Viewport::mousePressEvent` sets
+`panning_ = shift` for the middle button, `mouseMoveEvent` hands the delta to `Camera::pan`, and
+`Camera::pan` scales it by `worldPerPixel() * panSpeed_`. Nothing new had to be tracked, so no
+second control was added; two knobs for one gesture would only drift apart.
+
+What was missing was the signpost. The dialog called the controls "Orbit speed", "Pan speed" and
+"Zoom speed", so a Shift + middle-drag could not be traced to any of them. The three rows now read
+"Orbit (middle-drag)", "Pan (Shift + middle-drag)" and "Zoom (wheel)", and the pan tooltip gives
+the rate per pixel of that drag. The Zoom tooltip also records that Shift + wheel is a quarter notch
+that follows the same setting. `docs/USER_GUIDE.md` states the mapping in its Preferences paragraph.
+
+Only the dialog's labels and tooltips changed; the values, ranges (orbit 0.05–1.5 deg/px, pan and
+zoom 0.2x–3.0x), object names and QSettings keys are untouched, so saved preferences still load.
+`camera_test::testCameraSpeedsScaleTheDrag` already pins that pan and zoom scale real drags and
+that orbit turns the configured degrees per pixel.
+
+Verified: `cmake --build build` clean, `ctest --output-on-failure` 6/6. Not seen on a display (none
+here): the relabelled rows and tooltips are compiled only.
 
 ## Session 88 — hidden snaps, and shapes cut at a solid's edge
 
