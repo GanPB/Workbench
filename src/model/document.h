@@ -100,7 +100,9 @@ public:
 
     /// Rounds the edge at `halfEdge` by replacing it with a strip of `segments`
     /// quad faces approximating a circular arc of `radius`, as one undo step.
-    int filletEdge(int halfEdge, double radius, int segments = 4);
+    /// `refusal`, when given, says why the kernel said no.
+    int filletEdge(int halfEdge, double radius, int segments = 4,
+                   FilletRefusal* refusal = nullptr);
 
     /// Move: translates the given faces by `delta` as one undo step. False when
     /// the kernel refuses it (a neighbour would be left non-planar).

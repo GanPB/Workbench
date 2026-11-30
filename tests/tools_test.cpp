@@ -3199,6 +3199,17 @@ void filletToolRoundsAnEdge()
     check(document.redo(), "fillet can be redone");
     check(document.mesh().faceCount() == 10, "redo restores 10-face filleted box");
     checkValid(document, "redone mesh validates");
+
+    // A refused commit explains itself, so the tool does not look broken.
+    tool.activate();
+    tool.hover(query);
+    tool.click(query);
+    check(tool.hasEdge(), "an edge is selected again");
+    check(!tool.applyRadius(5.0), "an over-large radius is refused");
+    const std::string refused = tool.prompt(wb::Unit::Millimeter);
+    check(refused.find("refused") != std::string::npos,
+          "the status line explains the refusal, got: " + refused);
+    checkValid(document, "a refused fillet leaves the mesh valid");
 }
 
 /// A transform with no effect must not be recorded as an undo step or bump the

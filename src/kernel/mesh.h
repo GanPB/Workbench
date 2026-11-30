@@ -11,6 +11,24 @@
 
 namespace wb {
 
+/// Why `filletEdge` refused, so a tool can say something instead of doing
+/// nothing. `None` means the call was accepted.
+///
+/// `RoundedCorner` is the case where the edge ends at a corner that is already
+/// rounded and the faces around that end do not line up with the ones a flat end
+/// cap would replace. It is a deliberate refusal, not a failure of the edit.
+enum class FilletRefusal {
+    None,
+    InvalidEdge,
+    BorderEdge,
+    CoplanarFaces,
+    ConcaveEdge,
+    RadiusTooLarge,
+    OpeningBoundary,
+    RoundedCorner,
+    RebuildFailed
+};
+
 /// A vertex on the surface. `halfEdge` is any outgoing half-edge, used to walk
 /// the one-ring around this vertex.
 struct Vertex {
@@ -140,9 +158,13 @@ public:
     /// shrink to meet the fillet's tangent lines, and any end cap faces meeting
     /// the edge at its endpoints have their corners rounded.
     /// Refuses non-manifold edges, border edges (no twin), coplanar faces, concave
-    /// edges, or a radius too large for the adjacent faces.
+    /// edges, or a radius too large for the adjacent faces. An edge that ends at
+    /// an already-rounded corner can be refused as well, when the faces at that
+    /// end are the previous fillet's strip rather than a two-sided cap.
+    /// `refusal`, when given, says which of these it was.
     /// Returns the face index of the first fillet face, or -1 on failure.
-    int filletEdge(int halfEdge, double radius, int segments = 4);
+    int filletEdge(int halfEdge, double radius, int segments = 4,
+                   FilletRefusal* refusal = nullptr);
 
     /// The offset polygon for a planar closed loop, in its own plane. Empty when
     /// the loop is degenerate, the offset collapses, or the result would cross

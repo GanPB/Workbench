@@ -955,8 +955,12 @@ void testFilletingEdges()
     }
     check(edgeToFillet >= 0, "found vertical edge on box corner");
 
-    // Refuse an over-large radius.
-    check(box.filletEdge(edgeToFillet, 1.5, 4) == -1, "over-large radius is refused");
+    // Refuse an over-large radius, and say why.
+    wb::FilletRefusal bigRefusal = wb::FilletRefusal::None;
+    check(box.filletEdge(edgeToFillet, 1.5, 4, &bigRefusal) == -1,
+          "over-large radius is refused");
+    check(bigRefusal == wb::FilletRefusal::RadiusTooLarge,
+          "the refusal names the over-large radius");
     checkValid(box, "after refused fillet");
     check(box.faceCount() == 6, "refused fillet leaves face count unchanged");
 
@@ -982,6 +986,47 @@ void testFilletingEdges()
     sheet.addFaceWelded({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(1.0, 0.0, 0.0),
                          wb::Vec3(1.0, 1.0, 0.0), wb::Vec3(0.0, 1.0, 0.0)});
     check(sheet.filletEdge(0, 0.1, 4) == -1, "border edge without twin is refused");
+
+    // A second fillet on an edge that ends at the first one. The kernel can
+    // either round it or refuse it, depending on how it sits against the first
+    // fillet's strip; what it must not do is apply half an edit. Both outcomes
+    // are pinned here.
+    int topEdge = -1;
+    for (int h = 0; h < box.halfEdgeCount(); ++h) {
+        const wb::HalfEdge& edge = box.halfEdges()[h];
+        if (edge.twin < 0) continue;
+        const wb::Vec3& p0 = box.vertices()[edge.origin].position;
+        const wb::Vec3& p1 = box.vertices()[box.halfEdges()[edge.twin].origin].position;
+        // The first fillet shortened this edge: it now starts where the arc
+        // meets the wall, at (1, 0.2, 1), and runs to the far corner.
+        if ((near(p0.x, 1.0) && near(p0.z, 1.0) && near(p0.y, 0.2) &&
+             near(p1.x, 1.0) && near(p1.z, 1.0) && near(p1.y, 1.0)) ||
+            (near(p1.x, 1.0) && near(p1.z, 1.0) && near(p1.y, 0.2) &&
+             near(p0.x, 1.0) && near(p0.z, 1.0) && near(p0.y, 1.0))) {
+            topEdge = h;
+            break;
+        }
+    }
+    check(topEdge >= 0, "found the top edge that ends at the fillet");
+
+    // A radius too large for the first fillet's arc segments is refused, and the
+    // refusal says which limit it hit.
+    wb::FilletRefusal cornerRefusal = wb::FilletRefusal::None;
+    check(box.filletEdge(topEdge, 0.5, 4, &cornerRefusal) == -1,
+          "a second fillet that does not fit the rounded corner is refused");
+    check(cornerRefusal == wb::FilletRefusal::RadiusTooLarge,
+          "the refusal names the radius against the neighbouring edges");
+    checkValid(box, "the box is untouched after the corner refusal");
+    check(box.faceCount() == 10, "the refused corner fillet changes nothing");
+
+    // With a radius that fits, the second fillet goes through and the first
+    // fillet's strip supplies the end cap. That is not a true blend surface —
+    // the corner is a shared face, not a rounded patch — but the result is a
+    // closed, valid mesh.
+    check(box.filletEdge(topEdge, 0.05, 4) >= 0,
+          "a second fillet that fits the rounded corner is applied");
+    checkValid(box, "the mesh stays valid after the second fillet");
+    check(box.faceCount() == 14, "the second fillet adds four more faces");
 }
 
 /// A face can carry several inner boundaries, and the render mesh leaves the

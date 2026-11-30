@@ -491,6 +491,8 @@ public:
     bool previewRadius(double radius);
 
     const std::vector<Vec3>& previewLines() const { return preview_; }
+    /// After a refused commit this is the sentence that says why, so the status
+    /// line can explain a fillet that did not happen.
     std::string prompt(Unit unit) const;
 
 private:
@@ -505,6 +507,7 @@ private:
     Vec3 edgeEnd_{0.0};
     Vec3 TA_{0.0};
     double radius_ = 0.0;
+    FilletRefusal refusal_ = FilletRefusal::None;
     std::vector<Vec3> preview_;
 };
 

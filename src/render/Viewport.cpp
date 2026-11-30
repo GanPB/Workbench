@@ -1698,6 +1698,9 @@ bool Viewport::submitMeasurement(const QString& text, QString* error)
         if (values.size() != 1) return fail(tr("Fillet takes a single radius."));
         if (!filletTool_.hasEdge()) return fail(tr("Click an edge first."));
         changed = filletTool_.applyRadius(values.front());
+        // A refused fillet carries its own sentence; the generic message below
+        // would throw it away.
+        if (!changed) return fail(QString::fromStdString(filletTool_.prompt(unit_)));
     } else if (tool_ == ToolKind::Eraser || tool_ == ToolKind::Select) {
         return fail(tr("This tool takes no typed input."));
     } else {

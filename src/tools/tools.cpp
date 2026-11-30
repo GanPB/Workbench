@@ -2544,11 +2544,38 @@ std::string OffsetTool::prompt(Unit unit) const
 // Fillet
 // ---------------------------------------------------------------------------
 
+/// Plain sentences for the status line. A refusal is not an error the user can
+/// see otherwise: the toolbar says what the tool is for, not what it just did.
+static std::string filletRefusalText(FilletRefusal refusal)
+{
+    switch (refusal) {
+        case FilletRefusal::None:
+            return {};
+        case FilletRefusal::BorderEdge:
+            return "Fillet: refused — an open edge has no second face to round into";
+        case FilletRefusal::CoplanarFaces:
+            return "Fillet: refused — those two faces are flat against each other";
+        case FilletRefusal::ConcaveEdge:
+            return "Fillet: refused — that edge is concave, so a round would dig in";
+        case FilletRefusal::RadiusTooLarge:
+            return "Fillet: refused — the radius is too big for the faces beside it";
+        case FilletRefusal::OpeningBoundary:
+            return "Fillet: refused — an edge on an opening cannot be rounded yet";
+        case FilletRefusal::RoundedCorner:
+            return "Fillet: refused — the corner at this end is already rounded";
+        case FilletRefusal::InvalidEdge:
+        case FilletRefusal::RebuildFailed:
+            break;
+    }
+    return "Fillet: refused — the corner could not be built";
+}
+
 void FilletTool::activate()
 {
     hoveredEdge_ = -1;
     activeEdge_ = -1;
     radius_ = 0.0;
+    refusal_ = FilletRefusal::None;
     preview_.clear();
 }
 
@@ -2562,6 +2589,7 @@ void FilletTool::selectEdge(const InferQuery& query)
     if (edge.twin < 0) return;  // cannot fillet border edge
 
     activeEdge_ = picked;
+    refusal_ = FilletRefusal::None;
     edgeStart_ = query.mesh->vertices()[edge.origin].position;
     edgeEnd_ = query.mesh->vertices()[query.mesh->halfEdges()[edge.twin].origin].position;
     const Vec3 normalA = query.mesh->faceNormal(edge.face);
@@ -2728,8 +2756,12 @@ bool FilletTool::applyRadius(double radius)
         return false;
     }
 
-    const bool changed = document_.filletEdge(activeEdge_, radius, 4) >= 0;
+    FilletRefusal refusal = FilletRefusal::None;
+    const bool changed = document_.filletEdge(activeEdge_, radius, 4, &refusal) >= 0;
     activate();
+    // The tool is back to picking an edge, but the status line should still say
+    // why the last commit did nothing.
+    refusal_ = changed ? FilletRefusal::None : refusal;
     return changed;
 }
 
@@ -2743,6 +2775,7 @@ bool FilletTool::previewRadius(double radius)
 
 std::string FilletTool::prompt(Unit unit) const
 {
+    if (refusal_ != FilletRefusal::None) return filletRefusalText(refusal_);
     if (activeEdge_ < 0) return "Fillet: click an edge to round";
     return "Fillet: " + formatLength(radius_, unit) + " — click to commit, or type radius";
 }

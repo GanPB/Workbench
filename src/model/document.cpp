@@ -796,11 +796,11 @@ int Document::offsetFace(int face, double distance)
     return inner;
 }
 
-int Document::filletEdge(int halfEdge, double radius, int segments)
+int Document::filletEdge(int halfEdge, double radius, int segments, FilletRefusal* refusal)
 {
     const Snapshot before = snapshot();
     const SelectionIds selected = selectionIds();
-    const int firstFace = mesh_.filletEdge(halfEdge, radius, segments);
+    const int firstFace = mesh_.filletEdge(halfEdge, radius, segments, refusal);
     if (firstFace < 0) return -1;
 
     reconcileEntities(selected);

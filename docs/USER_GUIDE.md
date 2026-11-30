@@ -500,6 +500,9 @@ group-level transform.
   dissolves that opening. Fillet, coplanar merging, and cuts that run through an opening still
   refuse rather than guess at new topology. Scale handles are not implemented; per-axis scaling is
   typed only.
+- Two fillets that meet at a corner share a face there instead of blending into a rounded one. The
+  second fillet goes through while its radius fits the first fillet's arc segments; a larger radius
+  is refused. When a fillet is refused, the status line says which limit it hit.
 - There is no SketchUp file compatibility, parametric history, materials, or web stack.
 
 For architecture and design constraints, see [PROJECT_GUIDE.md](PROJECT_GUIDE.md). For the current

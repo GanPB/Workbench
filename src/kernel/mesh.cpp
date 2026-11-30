@@ -2079,23 +2079,30 @@ int Mesh::offsetFace(int face, double distance)
     return face;
 }
 
-int Mesh::filletEdge(int halfEdge, double radius, int segments)
+int Mesh::filletEdge(int halfEdge, double radius, int segments, FilletRefusal* refusal)
 {
-    if (halfEdge < 0 || halfEdge >= halfEdgeCount()) return -1;
-    if (radius <= kGeometryEpsilon || segments < 1) return -1;
+    const auto refuse = [refusal](FilletRefusal reason) {
+        if (refusal) *refusal = reason;
+        return -1;
+    };
+    if (refusal) *refusal = FilletRefusal::None;
+
+    if (halfEdge < 0 || halfEdge >= halfEdgeCount()) return refuse(FilletRefusal::InvalidEdge);
+    if (radius <= kGeometryEpsilon || segments < 1) return refuse(FilletRefusal::InvalidEdge);
 
     const int hA = halfEdge;
     const int hB = halfEdges_[hA].twin;
-    if (hB < 0) return -1;  // Border edge cannot be filleted
+    if (hB < 0) return refuse(FilletRefusal::BorderEdge);
 
     const int faceA = halfEdges_[hA].face;
     const int faceB = halfEdges_[hB].face;
-    if (faceA < 0 || faceB < 0 || faceA == faceB) return -1;
+    if (faceA < 0 || faceB < 0 || faceA == faceB) return refuse(FilletRefusal::InvalidEdge);
 
     const Vec3 normalA = faces_[faceA].normal;
     const Vec3 normalB = faces_[faceB].normal;
     const double normalDot = glm::dot(normalA, normalB);
-    if (normalDot > 1.0 - 1e-7 || normalDot < -1.0 + 1e-7) return -1;  // Coplanar or back-to-back
+    if (normalDot > 1.0 - 1e-7 || normalDot < -1.0 + 1e-7)
+        return refuse(FilletRefusal::CoplanarFaces);
 
     const int a = halfEdges_[hA].origin;
     const int b = halfEdges_[hB].origin;
@@ -2103,7 +2110,7 @@ int Mesh::filletEdge(int halfEdge, double radius, int segments)
     const Vec3 posB = vertices_[b].position;
     const Vec3 edgeVec = posB - posA;
     const double edgeLength = glm::length(edgeVec);
-    if (edgeLength <= kGeometryEpsilon) return -1;
+    if (edgeLength <= kGeometryEpsilon) return refuse(FilletRefusal::InvalidEdge);
     const Vec3 E = edgeVec / edgeLength;
 
     // Check convexity: in Face A, the edge runs a -> b along +E.
@@ -2111,16 +2118,16 @@ int Mesh::filletEdge(int halfEdge, double radius, int segments)
     const Vec3 TA = glm::normalize(glm::cross(normalA, E));
 
     const Vec3 crossN = glm::cross(normalA, normalB);
-    if (glm::dot(crossN, E) <= 1e-7) return -1;  // Not strictly convex
+    if (glm::dot(crossN, E) <= 1e-7) return refuse(FilletRefusal::ConcaveEdge);
 
     const double cosPhi = std::clamp(normalDot, -1.0, 1.0);
     const double phi = std::acos(cosPhi);
     const double alpha = M_PI - phi;
     const double tanHalfAlpha = std::tan(alpha * 0.5);
-    if (tanHalfAlpha <= 1e-9) return -1;
+    if (tanHalfAlpha <= 1e-9) return refuse(FilletRefusal::InvalidEdge);
 
     const double d = radius / tanHalfAlpha;
-    if (d <= kGeometryEpsilon) return -1;
+    if (d <= kGeometryEpsilon) return refuse(FilletRefusal::RadiusTooLarge);
 
     // In Face A: ... prevA -> a -> b -> nextB ...
     const int prevA = halfEdges_[halfEdges_[hA].prev].origin;
@@ -2139,7 +2146,7 @@ int Mesh::filletEdge(int halfEdge, double radius, int segments)
 
     if (d >= lenPrevA - 1e-7 || d >= lenNextB - 1e-7 ||
         d >= lenPrevB - 1e-7 || d >= lenNextA - 1e-7) {
-        return -1;  // Radius too large for adjacent edges
+        return refuse(FilletRefusal::RadiusTooLarge);  // Too large for adjacent edges
     }
 
     std::vector<std::vector<int>> loops = allLoops();
@@ -2156,7 +2163,7 @@ int Mesh::filletEdge(int halfEdge, double radius, int segments)
         return false;
     };
     if (!hasDirectedEdge(loops[faceA], a, b) || !hasDirectedEdge(loops[faceB], b, a))
-        return -1;
+        return refuse(FilletRefusal::OpeningBoundary);
 
     // Check end cap faces at vertex b and vertex a.
     int endCapB = -1;
@@ -2171,15 +2178,17 @@ int Mesh::filletEdge(int halfEdge, double radius, int segments)
             const int p = loop[(idx - 1 + count) % count];
             const int s = loop[(idx + 1) % count];
             if (p == nextB && s == prevB) {
-                if (endCapB >= 0) return -1;
+                if (endCapB >= 0) return refuse(FilletRefusal::RebuildFailed);
                 endCapB = f;
                 endCapBForward = true;
             } else if (p == prevB && s == nextB) {
-                if (endCapB >= 0) return -1;
+                if (endCapB >= 0) return refuse(FilletRefusal::RebuildFailed);
                 endCapB = f;
                 endCapBForward = false;
             } else {
-                return -1;  // Unsupported corner topology at b
+                // The corner already carries a fillet: its walls stop at the
+                // arc instead of running to b, so a flat cap cannot close it.
+                return refuse(FilletRefusal::RoundedCorner);
             }
         }
     }
@@ -2196,15 +2205,15 @@ int Mesh::filletEdge(int halfEdge, double radius, int segments)
             const int p = loop[(idx - 1 + count) % count];
             const int s = loop[(idx + 1) % count];
             if (p == prevA && s == nextA) {
-                if (endCapA >= 0) return -1;
+                if (endCapA >= 0) return refuse(FilletRefusal::RebuildFailed);
                 endCapA = f;
                 endCapAForward = true;
             } else if (p == nextA && s == prevA) {
-                if (endCapA >= 0) return -1;
+                if (endCapA >= 0) return refuse(FilletRefusal::RebuildFailed);
                 endCapA = f;
                 endCapAForward = false;
             } else {
-                return -1;  // Unsupported corner topology at a
+                return refuse(FilletRefusal::RoundedCorner);
             }
         }
     }
@@ -2250,19 +2259,23 @@ int Mesh::filletEdge(int halfEdge, double radius, int segments)
         return true;
     };
 
-    if (!replaceDirectedEdge(loops[faceA], a, b, v0[0], v1[0])) return -1;
-    if (!replaceDirectedEdge(loops[faceB], b, a, v1[segments], v0[segments])) return -1;
+    if (!replaceDirectedEdge(loops[faceA], a, b, v0[0], v1[0]))
+        return refuse(FilletRefusal::RebuildFailed);
+    if (!replaceDirectedEdge(loops[faceB], b, a, v1[segments], v0[segments]))
+        return refuse(FilletRefusal::RebuildFailed);
 
     if (endCapB >= 0) {
         std::vector<int> seq = v1;
         if (!endCapBForward) std::reverse(seq.begin(), seq.end());
-        if (!replaceVertexWithSequence(loops[endCapB], b, seq)) return -1;
+        if (!replaceVertexWithSequence(loops[endCapB], b, seq))
+            return refuse(FilletRefusal::RebuildFailed);
     }
 
     if (endCapA >= 0) {
         std::vector<int> seq = v0;
         if (!endCapAForward) std::reverse(seq.begin(), seq.end());
-        if (!replaceVertexWithSequence(loops[endCapA], a, seq)) return -1;
+        if (!replaceVertexWithSequence(loops[endCapA], a, seq))
+            return refuse(FilletRefusal::RebuildFailed);
     }
 
     std::vector<int> faceIds;
@@ -2275,7 +2288,7 @@ int Mesh::filletEdge(int halfEdge, double radius, int segments)
         faceIds.push_back(nextFaceId_++);
     }
 
-    if (!rebuildFromLoops(loops, faceIds)) return -1;
+    if (!rebuildFromLoops(loops, faceIds)) return refuse(FilletRefusal::RebuildFailed);
 
     if (hasFaceColor(faceA)) {
         const Vec3 color = faceColor(faceA);

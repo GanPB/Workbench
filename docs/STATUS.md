@@ -2,15 +2,16 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
-Last updated: 2026-11-30 (session 93: the render path is camera-relative)
+Last updated: 2026-11-30 (session 94: fillet refusals report their reason)
 Current milestone: **M1–M6 — done**, edge fillets and multi-loop holes implemented
 Next milestone: reusable component instances and independent component definitions
 
 ## Next up (not started)
 
-1. **A second fillet at a filleted corner is refused.** Two edges meeting at a corner cannot both
-   be rounded, although each works on its own and every non-adjacent pair works. Session 87,
-   defect 4.
+1. **No blend surface where two fillets meet.** A second fillet on an edge that ends at a rounded
+   corner goes through only while its radius fits the first fillet's arc segments, and the corner is
+   then a shared face rather than a rounded patch. Larger radii are refused, and now say so.
+   Sessions 87 and 94.
 2. **A guide in front of a face cannot be erased.** The eraser picks the face before the guide
    list. Session 87, defect 5.
 3. **A recess under a drawn shape.** A push into a face drawn inside another is still refused:
@@ -22,6 +23,37 @@ Next milestone: reusable component instances and independent component definitio
 5. **The below-ground note with no tool.** The sentence is part of the tool prompt, so it appears
    while a tool is active and not in navigation mode. Moving it out of the prompt would report it
    for the selection at any time.
+
+## Session 94 — fillets say why they were refused
+
+The last open item from session 92: a second fillet at a corner that is already rounded. Probing it
+properly changed the finding, and the kernel now reports every refusal.
+
+- The second fillet is **not** always refused. On a 1 m box, filleting the vertical edge at (1, 0)
+  with radius 0.2 and then the top edge of the +X wall: radius 0.5 is refused, radius 0.05 goes
+  through and leaves a closed, valid 14-face mesh, with the first fillet's strip quad serving as the
+  end cap.
+- The refusal recorded in session 92 was the radius check. A fillet's arc segments are short
+  (`radius * pi / 2 / segments`, 0.0785 m at radius 0.2), and a second radius above that fails
+  `d >= lenPrev...` before the corner topology is looked at. The topology refusal recorded in
+  session 92 is the other end of the same case; both are real.
+- `wb::FilletRefusal` (new) names the reason for every `-1` in `Mesh::filletEdge`: invalid edge,
+  border edge, coplanar faces, concave edge, radius too large, opening boundary, rounded corner,
+  rebuild failed. `Mesh::filletEdge` and `Document::filletEdge` take an optional out-parameter.
+- `FilletTool` keeps the reason and its `prompt()` returns a sentence, so the status line says why a
+  fillet did nothing instead of the tool appearing broken. A refused typed radius shows the same
+  sentence in place of "Those dimensions were not usable."
+
+New assertions: `kernel_test::testFilletingEdges` checks that the over-large refusal is named
+`RadiusTooLarge`, and pins both outcomes at the rounded corner (0.5 refused with `RadiusTooLarge`,
+0.05 applied, 14 faces, mesh valid). `tools_test::filletToolRoundsAnEdge` checks the status line
+contains "refused" after a refused commit.
+
+Verified: `cmake --build build` clean, `ctest --output-on-failure` 6/6.
+
+Still not built: a real fillet-fillet blend. Where the small radius fits, the corner is a shared
+face between the two strips: watertight, and flat-capped where a blend would be spherical. A
+rolling-ball patch remains the open item, and unequal radii are no closer.
 
 ## Session 93 — the render path is camera-relative
 
@@ -83,6 +115,11 @@ planar-face kernel has nothing to build it from. The options, in increasing orde
 refusing but say so in the tool prompt; build a rolling-ball corner for equal radii and blend it
 into both strips; or add a corner patch as a triangle fan. Left unfixed rather than shipping an
 open mesh.
+
+**Correction (session 94).** The refusal above is the radius check, not only the end-cap search: on
+a 1 m box, the same second fillet is applied when the radius is small enough for the first fillet's
+arc segments (0.05 against 0.0785 m segments), producing a valid 14-face mesh whose end cap is the
+first fillet's strip quad. The tool now reports every refusal by reason.
 
 ### Camera-relative rendering
 
