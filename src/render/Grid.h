@@ -21,7 +21,8 @@ public:
     /// size when the target is above the ground. `viewProjection` and
     /// `reference` must come from `Camera::viewProjectionRelative(reference)`:
     /// the pattern and the axes are then drawn around that point, so the f32
-    /// maths stays precise far from the world origin.
+    /// maths stays precise far from the world origin. The patch is the world
+    /// ground, z = 0, whatever the reference's height is.
     void draw(QOpenGLFunctions_3_3_Core* gl, const glm::mat4& viewProjection,
               const glm::dvec3& focus, double viewHeight,
               const glm::dvec3& reference = glm::dvec3(0.0));

@@ -482,6 +482,46 @@ int main(int argc, char** argv)
         ok = ok && closeEnough;
     }
 
+    // --- The ground stays on z = 0 whatever the reference is -----------------
+    // Regression test: the patch was emitted with z = 0 in reference-relative
+    // space, so it was drawn at world z = reference.z. The viewport's reference
+    // is the document's bounds centre, so every draw or push/pull that moved
+    // that centre up hoisted the whole grid with the model.
+    {
+        Camera groundCamera;
+        groundCamera.setViewport(kWidth, kHeight);
+        groundCamera.setTarget({0.0, 0.0, 0.0});
+        groundCamera.setDistance(4.0);
+
+        renderFrame(gl, grid, groundCamera);
+        const QImage base = fbo.toImage().convertToFormat(QImage::Format_RGB32);
+        base.save(QStringLiteral("render_grid_reference_zero.png"));
+
+        // A 3 m tall solid puts its bounds centre 1.5 m up, which is what the
+        // viewport hands the grid as the reference.
+        const glm::dvec3 lifted{0.0, 0.0, 1.5};
+        renderFrame(gl, grid, groundCamera, nullptr, lifted);
+        const QImage liftedFrame = fbo.toImage().convertToFormat(QImage::Format_RGB32);
+        liftedFrame.save(QStringLiteral("render_grid_reference_lifted.png"));
+
+        long changed = 0;
+        for (int y = 0; y < kHeight; ++y) {
+            const auto* a = reinterpret_cast<const QRgb*>(base.constScanLine(y));
+            const auto* b = reinterpret_cast<const QRgb*>(liftedFrame.constScanLine(y));
+            for (int x = 0; x < kWidth; ++x) {
+                const int delta = std::abs(qRed(a[x]) - qRed(b[x])) +
+                                  std::abs(qGreen(a[x]) - qGreen(b[x])) +
+                                  std::abs(qBlue(a[x]) - qBlue(b[x]));
+                if (delta > 6) ++changed;
+            }
+        }
+        const long total = static_cast<long>(kWidth) * kHeight;
+        const bool stable = changed <= total / 100;
+        std::printf("render_smoke: grid with a lifted reference, %ld of %ld px differ: %s\n",
+                    changed, total, stable ? "ok" : "GRID MOVED");
+        ok = ok && stable;
+    }
+
     // --- Solid rendering: faces lit, edges darker ---------------------------
     const wb::Mesh box = wb::makeBox(wb::Vec3(-0.5, -0.5, 0.0), wb::Vec3(0.5, 0.5, 1.0));
     MeshRenderer meshRenderer;

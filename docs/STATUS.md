@@ -2,9 +2,94 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
-Last updated: 2026-11-30 (session 97: the local documentation commit joins upstream)
+Last updated: 2026-11-30 (session 99: the push/pull distance actually shows; grid still moving)
 Current milestone: **M1–M6 — done**, edge fillets and multi-loop holes implemented
 Next milestone: reusable component instances and independent component definitions
+
+## Session 99 — the push/pull distance actually shows
+
+Requested: the push/pull should read out its distance while extruding, like the line tool reads out a
+length. Session 95 had already written that readout, and `docs/USER_GUIDE.md` documented it, but it
+never appeared in the viewport.
+
+### Cause
+
+The label was drawn inside the block shared with the snap label, which runs only when
+`snap.valid`. `Viewport::activeSnap()` deliberately returns an empty snap for push/pull ("push/pull,
+rotate and scale have no snap marker"), so `showPushPullMeasurement` was true and the surrounding
+`snap.valid` gate was false for every frame: the readout was unreachable code.
+
+### Fixed
+
+- `paintGL` now has one `drawCursorLabel` lambda for both readouts: the same dark box, coloured
+  edge and cursor offset, so the line length and the push/pull distance cannot drift apart.
+- The snap/length label keeps its `snap.valid` gate. The push/pull readout is drawn on its own
+  condition — a live face — at `cursorPosition_`, in the overlay ink the push/pull preview uses.
+  It follows the typed distance as well, because typed input goes through `previewDistance` and so
+  through the same `offset()`.
+
+### Verification
+
+```
+cmake --build build        -> succeeds
+ctest --output-on-failure  -> 6/6 passed (render_smoke included)
+```
+
+### Limits
+
+- Not seen on a screen (no display server here, and `QOpenGLWidget` gets no surface under the
+offscreen platform), so this path is compiled and read, not observed. The old gate is the proof it
+could not have been showing: `activeSnap()` returns an empty snap for push/pull by design.
+- The readout appears once a face is picked, which is when there is a distance to report; hovering a
+  face with nothing picked still shows only the face highlight.
+
+### Still open: the grid moves during an edit
+
+Session 98's fix is measured and correct — the plane really was drawn at the reference's height —
+but the user still sees the grid change while drawing and extruding. That is now item 6 in Next up.
+Two candidates are left: the reference's horizontal shift (the bounds centre moves with every edit,
+and the patch's XY is packed relative to it in f32) and anything else drawn through the same
+reference, the world axes being the only such geometry. Neither has been reproduced without a
+window yet, and the change was not seen live on this machine.
+
+## Session 98 — the grid stays on the ground
+
+Reported: the grid visibly changes with every draw and every push/pull.
+
+### Cause
+
+Since session 93 the render path is camera-relative. `Grid::draw` built its patch around
+`focus - reference` in XY, but emitted `z = 0` for the plane while the view matrix was built around
+the reference too, so the ground was drawn at world `z = reference.z` instead of `z = 0`.
+`Viewport::rebuildModel` sets that reference to the document's bounds centre, so the plane's height
+followed the model's vertical centre: drawing flat on the ground left it near zero, and the first
+push/pull that raised the bounds centre hoisted the whole grid with the model. Measured on the same
+frame with the reference 1.5 m up (a 3 m solid), 182,883 of 1,024,000 pixels moved — 18% of the
+view.
+
+### Fixed
+
+- The plane's vertex shader takes `uPlaneZ`, the ground's z in reference-relative space, and
+  `Grid::draw` sets it to `-reference.z`. The patch is the world ground again whatever the
+  reference's height is; the XY pattern and the fade were already reference-relative and are
+  unchanged.
+- New `render_smoke` case: the same camera drawn with the reference at zero and 1.5 m up must give
+  the same frame (at most 1% differing pixels).
+
+### Verification
+
+```
+cmake --build build        -> succeeds
+ctest --output-on-failure  -> 6/6 passed (render_smoke included)
+```
+
+The new case reports 182,883 differing pixels before the change and 2 after (rounding).
+
+### Limits
+
+- Not seen in a live window (no display server here); the frame was checked through the FBO.
+- Shot through the widget's own paint path this would be one frame's difference; the fix is in the
+  grid's vertex shader, so nothing in the model, picking or the camera changed.
 
 ## Session 97 — the local documentation commit joins upstream
 
@@ -41,6 +126,14 @@ ctest --output-on-failure  -> 6/6 passed (render_smoke included)
 5. **The below-ground note with no tool.** The sentence is part of the tool prompt, so it appears
    while a tool is active and not in navigation mode. Moving it out of the prompt would report it
    for the selection at any time.
+6. **The grid still moves while drawing or extruding.** Session 98 fixed a real error — the ground
+   plane rode on the reference's height — but the report stands on the merged build: the grid is
+   still seen to change with every draw and every push/pull. Not reproduced headlessly yet, so the
+   next step is to find which of the grid's inputs moves: the reference's *horizontal* component
+   (the bounds centre after each edit), the fade centre from `Camera::groundFrame`, or the world
+   axes, which are the only other geometry drawn through the same reference. A comparison of two
+   frames that differ only in the model's bounds would separate them, the way
+   `render_smoke`'s lifted-reference case separated the z error. Session 99.
 
 ## Session 96 — one look for the whole window
 

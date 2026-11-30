@@ -23,13 +23,17 @@ layout(location = 0) in vec2 aPos;   // unit quad, -1..1
 uniform mat4  uViewProj;
 uniform vec2  uFocus;                // ground point under the view
 uniform float uExtent;               // half-size of the grid patch
+uniform float uPlaneZ;               // z of the ground in reference-relative space
 out vec2 vGround;
 void main()
 {
     // The patch follows the view, but positions stay in world space so the
-    // lines never slide: the pattern is locked to the world grid.
+    // lines never slide: the pattern is locked to the world grid. The ground
+    // is the z = 0 plane, and the reference is subtracted from its z as well:
+    // giving it z = 0 here would put it at world z = reference.z, which lifted
+    // the whole grid whenever the reference (the model's centre) moved up.
     vGround = aPos * uExtent + uFocus;
-    gl_Position = uViewProj * vec4(vGround, 0.0, 1.0);
+    gl_Position = uViewProj * vec4(vGround, uPlaneZ, 1.0);
 }
 )";
 
@@ -253,6 +257,10 @@ void Grid::draw(QOpenGLFunctions_3_3_Core* gl, const glm::mat4& viewProjection,
     planeProgram_.setUniformValue(
         "uFocus", QVector2D(static_cast<float>(localFocus.x), static_cast<float>(localFocus.y)));
     planeProgram_.setUniformValue("uExtent", extent);
+    // The ground is world z = 0, so its z in reference-relative space is the
+    // negated reference height. Anything else draws the grid on a plane that
+    // rides on the model's bounds centre.
+    planeProgram_.setUniformValue("uPlaneZ", static_cast<float>(-reference.z));
     planeProgram_.setUniformValue("uFadeStart", fadeStart);
     planeProgram_.setUniformValue("uFadeEnd", fadeEnd);
     planeProgram_.setUniformValue("uMinorColor", QVector3D(0.62f, 0.68f, 0.74f));
