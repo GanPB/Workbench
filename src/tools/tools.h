@@ -764,6 +764,8 @@ public:
     bool hasLastDistance() const { return hasLast_ && activeFace_ < 0; }
 
     double offset() const { return offset_; }
+    /// Why the last attempt did nothing, for the status line.
+    PushPullRefusal refusal() const { return refusal_; }
     /// Face whose plane the push/pull is currently snapping to, or -1.
     int targetFace() const { return targetFace_; }
     const std::vector<Vec3>& previewLines() const { return preview_; }
@@ -803,6 +805,7 @@ private:
     int lastFace_ = -1;
     double lastDistance_ = 0.0;
     bool lastAsNew_ = false;
+    PushPullRefusal refusal_ = PushPullRefusal::None;
     std::vector<Vec3> lastBoundary_;
     Vec3 lastNormal_{0.0, 0.0, 1.0};
     std::uint64_t lastRevision_ = 0;

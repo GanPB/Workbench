@@ -2529,17 +2529,24 @@ bool Mesh::wallSweepsIntoNeighbour(int face, int from, int to, const Vec3& delta
     return false;
 }
 
-int Mesh::extrudeFace(int face, double distance, bool asNew)
+int Mesh::extrudeFace(int face, double distance, bool asNew, PushPullRefusal* refusal)
 {
-    if (face < 0 || face >= faceCount()) return -1;
-    if (std::abs(distance) <= kGeometryEpsilon) return -1;
+    const auto refuse = [refusal](PushPullRefusal reason) {
+        if (refusal) *refusal = reason;
+        return -1;
+    };
+    if (refusal) *refusal = PushPullRefusal::None;
+
+    if (face < 0 || face >= faceCount()) return refuse(PushPullRefusal::InvalidFace);
+    if (std::abs(distance) <= kGeometryEpsilon) return refuse(PushPullRefusal::NoDistance);
 
     // A face with openings is a ring: every boundary needs its own wall, and a
     // cap needs the same openings. A stitched ring is pushed as a new volume so
     // its neighbours are not dragged into a fold.
     if (faceHasHoles(face)) {
         const std::vector<std::vector<int>> ringLoops = faceLoops(face);
-        if (ringLoops.empty() || ringLoops.front().size() < 3) return -1;
+        if (ringLoops.empty() || ringLoops.front().size() < 3)
+            return refuse(PushPullRefusal::FaceHasOpening);
 
         bool stitched = false;
         for (const std::vector<int>& cycle : ringLoops) {
@@ -2553,7 +2560,7 @@ int Mesh::extrudeFace(int face, double distance, bool asNew)
                 if (halfEdge >= 0 && halfEdges_[halfEdge].twin >= 0) stitched = true;
             }
         }
-        if (asNew || stitched) return extrudeFaceDetached(face, distance);
+        if (asNew || stitched) return extrudeFaceDetached(face, distance, refusal);
 
         const Vec3 ringNormal = faces_[face].normal;
         const bool ringForward = distance > 0.0;
@@ -2609,13 +2616,13 @@ int Mesh::extrudeFace(int face, double distance, bool asNew)
         faceIds.push_back(nextFaceId_++);
 
         const int capIndex = static_cast<int>(loops.size()) - 1;
-        if (!rebuildFromLoops(loops, faceIds, &holes)) return -1;
+        if (!rebuildFromLoops(loops, faceIds, &holes)) return refuse(PushPullRefusal::RebuildFailed);
         return capIndex;
     }
 
     const std::vector<int> loop = faceLoop(face);
     const int count = static_cast<int>(loop.size());
-    if (count < 3) return -1;
+    if (count < 3) return refuse(PushPullRefusal::InvalidFace);
 
     int stitched = 0;
     int border = 0;
@@ -2656,14 +2663,14 @@ int Mesh::extrudeFace(int face, double distance, bool asNew)
         // be built (a push into the figure, or walls that would land on another
         // face) the edit is refused. Ctrl is the way to ask for new geometry, so
         // nothing appears in the model that the user did not ask for.
-        if (border > 0) return extrudeFaceStep(face, distance);
+        if (border > 0) return extrudeFaceStep(face, distance, refusal);
 
         switch (neighbourEffect(*this, loop, delta)) {
-            case NeighbourEffect::Flip: return -1;
-            case NeighbourEffect::Tilt: return extrudeFaceStep(face, distance);
+            case NeighbourEffect::Flip: return refuse(PushPullRefusal::NeighbourWouldFold);
+            case NeighbourEffect::Tilt: return extrudeFaceStep(face, distance, refusal);
             case NeighbourEffect::None: break;
         }
-        return moveFaceAlongNormal(face, distance) ? face : -1;
+        return moveFaceAlongNormal(face, distance) ? face : refuse(PushPullRefusal::RebuildFailed);
     }
 
     const Vec3 normal = faces_[face].normal;
@@ -2720,19 +2727,26 @@ int Mesh::extrudeFace(int face, double distance, bool asNew)
     }
 
     const int capIndex = static_cast<int>(loops.size()) - 1;
-    if (!rebuildFromLoops(loops, faceIds)) return -1;
+    if (!rebuildFromLoops(loops, faceIds)) return refuse(PushPullRefusal::RebuildFailed);
     // Dropping the source slot shifts every later face down by one.
     if (highCover >= 0) return lowCover >= 0 && highCover > face ? highCover - 1 : highCover;
     return capIndex;  // the cap at the far end
 }
 
-int Mesh::extrudeFaceDetached(int face, double distance)
+int Mesh::extrudeFaceDetached(int face, double distance, PushPullRefusal* refusal)
 {
-    if (face < 0 || face >= faceCount()) return -1;
-    if (std::abs(distance) <= kGeometryEpsilon) return -1;
+    const auto refuse = [refusal](PushPullRefusal reason) {
+        if (refusal) *refusal = reason;
+        return -1;
+    };
+    if (refusal) *refusal = PushPullRefusal::None;
+
+    if (face < 0 || face >= faceCount()) return refuse(PushPullRefusal::InvalidFace);
+    if (std::abs(distance) <= kGeometryEpsilon) return refuse(PushPullRefusal::NoDistance);
 
     const std::vector<std::vector<int>> detachedLoops = faceLoops(face);
-    if (detachedLoops.empty() || detachedLoops.front().size() < 3) return -1;
+    if (detachedLoops.empty() || detachedLoops.front().size() < 3)
+        return refuse(PushPullRefusal::FaceHasOpening);
 
     const Vec3 normal = faces_[face].normal;
     const bool forward = distance > 0.0;
@@ -2751,7 +2765,7 @@ int Mesh::extrudeFaceDetached(int face, double distance)
             if (wallSweepsIntoNeighbour(face, cycle[static_cast<std::size_t>(i)],
                                         cycle[static_cast<std::size_t>((i + 1) % cycleCount)],
                                         delta))
-                return -1;
+                return refuse(PushPullRefusal::SweepsIntoNeighbour);
         }
     }
 
@@ -2812,25 +2826,34 @@ int Mesh::extrudeFaceDetached(int face, double distance)
     }
 
     const int capIndex = static_cast<int>(loops.size()) - 1;
-    if (!rebuildFromLoops(loops, faceIds, &holes)) return -1;
+    if (!rebuildFromLoops(loops, faceIds, &holes))
+        return refuse(PushPullRefusal::RebuildFailed);
     return cover >= 0 ? cover : capIndex;
 }
 
-int Mesh::extrudeFaceStep(int face, double distance)
+int Mesh::extrudeFaceStep(int face, double distance, PushPullRefusal* refusal)
 {
-    if (face < 0 || face >= faceCount()) return -1;
+    const auto refuse = [refusal](PushPullRefusal reason) {
+        if (refusal) *refusal = reason;
+        return -1;
+    };
+    if (refusal) *refusal = PushPullRefusal::None;
+
+    if (face < 0 || face >= faceCount()) return refuse(PushPullRefusal::InvalidFace);
     // Only a forward push makes a step. Pushing into a solid carves a recess,
     // where the walls are not all new faces; that case keeps the old path.
-    if (distance <= kGeometryEpsilon) return -1;
+    if (distance <= kGeometryEpsilon) return refuse(PushPullRefusal::RecessNeedsFloor);
 
     const std::vector<std::vector<int>> stepLoops = faceLoops(face);
-    if (stepLoops.size() != 1 || stepLoops.front().size() < 3) return -1;
+    if (stepLoops.size() != 1 || stepLoops.front().size() < 3)
+        return refuse(PushPullRefusal::FaceHasOpening);
     const std::vector<int>& loop = stepLoops.front();
     const int count = static_cast<int>(loop.size());
 
     const Vec3 delta = faces_[face].normal * distance;
     for (int i = 0; i < count; ++i) {
-        if (wallSweepsIntoNeighbour(face, loop[i], loop[(i + 1) % count], delta)) return -1;
+        if (wallSweepsIntoNeighbour(face, loop[i], loop[(i + 1) % count], delta))
+            return refuse(PushPullRefusal::SweepsIntoNeighbour);
     }
 
     std::vector<int> topLoop;
@@ -2840,7 +2863,7 @@ int Mesh::extrudeFaceStep(int face, double distance)
 
     // A step whose top would land on existing geometry has nowhere to stand: a
     // cap there would duplicate the face it touches. Refuse rather than stack.
-    if (faceCoveringLoop(topLoop, face) >= 0) return -1;
+    if (faceCoveringLoop(topLoop, face) >= 0) return refuse(PushPullRefusal::LandsOnFace);
 
     // The face leaves the surface and becomes the step's top: same id, so its
     // colour, its selection and its group membership travel with it. The walls
@@ -2866,7 +2889,7 @@ int Mesh::extrudeFaceStep(int face, double distance)
     faceIds.push_back(faceId);
 
     const int capIndex = static_cast<int>(loops.size()) - 1;
-    if (!rebuildFromLoops(loops, faceIds)) return -1;
+    if (!rebuildFromLoops(loops, faceIds)) return refuse(PushPullRefusal::RebuildFailed);
     return capIndex;
 }
 

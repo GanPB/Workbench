@@ -158,7 +158,9 @@ to exactly the height of the half beside it. Pointing at a face also snaps to it
 to here"). Moving away, or typing a distance, restores the free cursor measurement. A solid cannot
 be collapsed onto its own opposite wall this way: the degenerate side faces are refused. The same
 guard stops a push from turning a solid inside out: pushing a box top past its bottom is refused and
-the box is unchanged.
+the box is unchanged. A refused push/pull says why in the status line: the faces beside it would
+fold over, a wall would land in the plane of a face beside it, the far face would land on one that
+is already there, or a recess needs a floor only a forward push builds.
 
 ### Points
 
@@ -182,7 +184,9 @@ under the cursor is highlighted, and clicking it removes the edge. Two coplanar 
 the line that split a face can be erased again. A hard edge, such as the corner of a box, takes its
 two faces with it; a border edge takes the single face behind it. Drawing that hard edge back with
 the Line tool restores both faces: each one's remaining boundary is a closed loop still in the mesh,
-and the new segment closes it again. Every erase is one undo step.
+and the new segment closes it again. A tape-measure guide is drawn over the model, so the eraser
+takes a guide before the face it crosses, and clicking it removes the guide only. Every erase is one
+undo step.
 
 ### Fillets on faces with openings
 
@@ -242,6 +246,9 @@ that is itself part of an opening's boundary is still refused.
   face, edge, or vertex at any height. When the view is level enough that the cursor never meets the
   ground, the selection travels in the plane facing the camera instead, so a free move still goes
   sideways and up together. Release Ctrl to return to moving along the ground.
+- A lift stops on a face: drag up the blue axis and point at a face, and the selection is set down
+  on that face's plane, still directly above its base. Corners, midpoints, edges, points and guides
+  still take their exact point instead.
 - **Up** locks the blue axis explicitly, for a vertical move that does not start with an upward
   drag, and typing a distance then applies to it; Up-arrow again releases the lock.
 - Move preserves planar faces. A move that would bend a connected face is refused and leaves the

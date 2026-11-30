@@ -29,6 +29,27 @@ enum class FilletRefusal {
     RebuildFailed
 };
 
+/// Why `extrudeFace` refused. A push/pull that the step rule cannot build is a
+/// deliberate answer, not a failure, and the tool reports it instead of the
+/// face simply not moving.
+enum class PushPullRefusal {
+    None,
+    InvalidFace,
+    NoDistance,
+    /// A neighbour would have to turn over: the push reaches the height of the
+    /// geometry standing beside the face, so its walls would fold through it.
+    NeighbourWouldFold,
+    /// A wall the push would build lies in the plane of a neighbouring face.
+    SweepsIntoNeighbour,
+    /// The new cap would land on a face that is already there.
+    LandsOnFace,
+    /// A push into the solid, which would need a floor of its own.
+    RecessNeedsFloor,
+    /// A ring face, or a face whose step cannot be closed.
+    FaceHasOpening,
+    RebuildFailed
+};
+
 /// A vertex on the surface. `halfEdge` is any outgoing half-edge, used to walk
 /// the one-ring around this vertex.
 struct Vertex {
@@ -197,22 +218,24 @@ public:
     ///   volume the same way instead of pulling its base off the floor. `asNew`
     ///   asks for a separate volume standing on the face instead of a step.
     ///
-    /// Returns the moved face index, or -1.
-    int extrudeFace(int face, double distance, bool asNew = false);
+    /// Returns the moved face index, or -1. `refusal`, when given, says which
+    /// guard said no.
+    int extrudeFace(int face, double distance, bool asNew = false,
+                    PushPullRefusal* refusal = nullptr);
 
     /// Builds a new volume standing on `face` without disturbing the face or
     /// its neighbours. The source face stays where it is and becomes the floor
     /// of the new volume, which is what Ctrl asks for. The volume's boundary is
     /// a copy, so it is a separate figure, not a step. Returns -1 when a swept
     /// wall would overlap a coplanar neighbouring face.
-    int extrudeFaceDetached(int face, double distance);
+    int extrudeFaceDetached(int face, double distance, PushPullRefusal* refusal = nullptr);
 
     /// Raises `face` into the top of a step on the figure it belongs to: the
     /// face is replaced by walls standing on its own boundary and a cap, so the
     /// neighbours keep their shape and the result stays one closed solid. Only
     /// forward pushes; a push into the solid keeps the old behaviour. Returns
     /// the cap face index, or -1 when the walls cannot be placed.
-    int extrudeFaceStep(int face, double distance);
+    int extrudeFaceStep(int face, double distance, PushPullRefusal* refusal = nullptr);
 
     /// Translates the given vertices by `delta`. Connected faces are dragged
     /// with them and the move is refused (and rolled back) when any face would

@@ -2,9 +2,77 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
-Last updated: 2026-11-30 (session 101: the grid is locked to the world again)
+Last updated: 2026-11-30 (session 102: four pending items closed)
 Current milestone: **M1–M6 — done**, edge fillets and multi-loop holes implemented
 Next milestone: reusable component instances and independent component definitions
+
+## Session 102 — four pending items closed
+
+Asked to work through the pending list. Four items are done, one was already done and one was
+settled by measurement.
+
+### The eraser takes a guide before the face behind it
+
+Guides were picked last, after faces, so a guide lying across a surface could never be removed —
+the click always took the face. `EraserTool::findTarget` now checks guides where a label is checked,
+before the face, with the same 8 px reach a drawn line gets. New
+`tools_test::eraserErasesAGuideInFrontOfAFace`: a guide across a 4 x 4 face is picked, erased and
+undone, and the face survives.
+
+### A lift lands on a face
+
+`MoveTool::hover` treated a face under the cursor as "no target" while lifting, so the selection
+could only be set down on a corner, midpoint, edge, point or guide, or with a typed height. A face
+is now a landing surface: the vertical line through the base is intersected with that face's plane
+and the selection stops there, still directly above its base. The ground-plane height hold that
+follows a move now skips a target that already has its own height (`geometryTarget`) — without that
+it flattened the landing back to the base's height. New `tools_test::aLiftLandsOnAFace`: a plate on
+the ground, a shelf 3 m up, a drag up the column to lock the lift, then a hover on the shelf; the
+target is (2, 2, 3) and the commit puts the plate on it.
+
+### A refused push/pull says why
+
+New `wb::PushPullRefusal` (`None`, `InvalidFace`, `NoDistance`, `NeighbourWouldFold`,
+`SweepsIntoNeighbour`, `LandsOnFace`, `RecessNeedsFloor`, `FaceHasOpening`, `RebuildFailed`).
+`Mesh::extrudeFace`, `extrudeFaceStep` and `extrudeFaceDetached` take an optional out-parameter and
+name the guard that said no; `Document::extrudeFace` forwards it; `PushPullTool` keeps the reason
+after the tool resets, and `prompt()` returns a sentence in the same voice as the fillet reasons.
+The typed path in `Viewport` no longer throws that sentence away. New
+`tools_test::aRefusedPushSaysWhy`: pushing a box top through the box is refused, the status line
+says "refused" and names the fold, and the box still has six faces.
+
+### The below-ground note was already outside the prompts
+
+Item 5 turned out to be done: `Viewport::updatePrompt` appends "selection is N below the ground"
+outside the tool switch, so it is reported for the selection with no tool active. No change.
+
+### The recess under a drawn shape already works
+
+Item 3's premise no longer held: `build/probe/push_probe.cpp` pushes a 1 x 1 square drawn in a 4 x 4
+face down by 0.5 m and gets 11 valid faces. What is still refused is a face **of the solid** pushed
+into it, where its neighbours would fold; that stays as item 2 in Next up.
+
+### Deferred
+
+Item 1, a blend surface where two fillets meet, is real modelling work — carving a patch between two
+rounded strips — and was not started here. It stays first in Next up.
+
+### Verification
+
+```
+cmake --build build        -> succeeds, no warnings
+tools_test                 -> all checks passed (three new cases)
+ctest --output-on-failure  -> 6/6 passed (render_smoke included)
+```
+
+### Limits
+
+- Not seen on a screen (no display server here): the eraser and push/pull sentences are checked
+  through the tools and the document, not in a live window.
+- The lift's landing face is the one under the cursor; a face behind another follows the usual
+  hidden-geometry rule and needs X-ray, like every other pick.
+- A refused push/pull now names the reason but does nothing about it: the fold case still does not
+  build a step.
 
 ## Session 101 — the grid is locked to the world again
 
@@ -215,24 +283,10 @@ ctest --output-on-failure  -> 6/6 passed (render_smoke included)
    corner goes through only while its radius fits the first fillet's arc segments, and the corner is
    then a shared face rather than a rounded patch. Larger radii are refused, and now say so.
    Sessions 87 and 94.
-2. **A guide in front of a face cannot be erased.** The eraser picks the face before the guide
-   list. Session 87, defect 5.
-3. **A recess under a drawn shape.** A push into a face drawn inside another is still refused:
-   only the forward step is built, so the shape can be raised but not sunk. A recess needs walls
-   that drop into the solid and a floor that follows.
-4. **A face as a lift target.** A lift now takes vertices, midpoints, edges, points and guides; a
-   face under the cursor still means the base's vertical axis, so landing a lifted object *onto* a
-   face needs a typed distance.
-5. **The below-ground note with no tool.** The sentence is part of the tool prompt, so it appears
-   while a tool is active and not in navigation mode. Moving it out of the prompt would report it
-   for the selection at any time.
-6. **A refused push/pull says nothing.** The kernel refuses for real reasons, but the tool resets
-   and the status line falls back to the idle prompt, so a face just does not move. The main case,
-   measured in session 100: a face whose neighbours would have to turn over (`NeighbourEffect::
-   Flip`) — a floor between two walls accepts a push up to the walls' height and is refused at and
-   above it. Giving push/pull the refusal reasons the fillet tool got in session 94 is the cheap
-   half of the fix; making the flip case build a step instead is the real one. Session 100.
-
+2. **A recess on a stitched face.** A face drawn inside another does push down (session 102 measured
+   a 0.5 m recess as 11 valid faces), but a face of the solid itself pushed into it is still
+   refused: its neighbours would fold, and only a forward step is built. A recess needs walls that
+   drop into the solid and a floor that follows. Sessions 100 and 102.
 
 ## Session 96 — one look for the whole window
 

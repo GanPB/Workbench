@@ -770,11 +770,11 @@ bool Document::addFaceFromVertices(const std::vector<int>& loop,
     return true;
 }
 
-int Document::extrudeFace(int face, double distance, bool asNew)
+int Document::extrudeFace(int face, double distance, bool asNew, PushPullRefusal* refusal)
 {
     const Snapshot before = snapshot();
     const SelectionIds selected = selectionIds();
-    const int top = mesh_.extrudeFace(face, distance, asNew);
+    const int top = mesh_.extrudeFace(face, distance, asNew, refusal);
     if (top < 0) return -1;
 
     reconcileEntities(selected);

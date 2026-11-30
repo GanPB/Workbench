@@ -1728,6 +1728,8 @@ bool Viewport::submitMeasurement(const QString& text, QString* error)
         if (!pushPullTool_.hasFace() && !pushPullTool_.hasLastDistance())
             return fail(tr("Click a face first."));
         changed = pushPullTool_.applyDistance(values.front());
+        // A refused pull carries its own sentence, like a refused fillet.
+        if (!changed) return fail(QString::fromStdString(pushPullTool_.prompt(unit_)));
     }
 
     if (!changed) return fail(tr("Those dimensions were not usable."));

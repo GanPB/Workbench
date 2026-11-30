@@ -4319,6 +4319,92 @@ void pushPullFollowsThePointer()
           "the pull travels with the pointer, at " + std::to_string(offsets.back()));
 }
 
+/// A guide is drawn over the model, so the eraser takes it before the face it
+/// crosses. Before this it always took the face, and a guide in front of a
+/// surface could never be removed.
+void eraserErasesAGuideInFrontOfAFace()
+{
+    wb::Document document;
+    Camera camera = testCamera();
+
+    document.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(4.0, 0.0, 0.0),
+                      wb::Vec3(4.0, 4.0, 0.0), wb::Vec3(0.0, 4.0, 0.0)});
+    document.addGuide({wb::Vec3(-1.0, 2.0, 0.0)}, {wb::Vec3(5.0, 2.0, 0.0)});
+
+    wb::EraserTool eraser(document);
+    eraser.activate();
+    const wb::InferQuery over = queryAt(camera, document, wb::Vec3(2.0, 2.0, 0.0));
+    eraser.hover(over);
+    check(eraser.hoveredGuide() == 0, "a guide lying across a face is picked before the face");
+    check(eraser.click(over), "clicking removes the guide");
+    check(document.guides().empty(), "the guide is gone");
+    check(document.mesh().faceCount() == 1, "the face it crossed is untouched");
+    check(document.undo(), "the erase is undoable");
+    check(document.guides().size() == 1, "undo brings the guide back");
+}
+
+/// A lifted selection can be set down on a face: the drag stops on that face's
+/// plane, so an object can be put on a shelf without a typed height.
+void aLiftLandsOnAFace()
+{
+    Camera camera = testCamera();
+
+    wb::Document document;
+    document.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(4.0, 0.0, 0.0),
+                      wb::Vec3(4.0, 4.0, 0.0), wb::Vec3(0.0, 4.0, 0.0)});
+    document.addFace({wb::Vec3(1.5, 1.5, 3.0), wb::Vec3(2.5, 1.5, 3.0),
+                      wb::Vec3(2.5, 2.5, 3.0), wb::Vec3(1.5, 2.5, 3.0)});
+
+    wb::MoveTool tool(document);
+    tool.activate();
+    tool.setSelection({0});
+    check(!tool.click(queryAt(camera, document, wb::Vec3(2.0, 2.0, 0.0))),
+          "the base point is set");
+
+    glm::dvec2 grab{0.0};
+    check(camera.project(wb::Vec3(2.0, 2.0, 0.0), grab), "the base projects");
+    tool.hover(queryAtScreen(camera, document, {grab.x, grab.y - 4.0}));
+    check(tool.lifting(), "a drag up the base's own column lifts the selection");
+
+    const wb::InferQuery onShelf = queryAt(camera, document, wb::Vec3(2.0, 2.0, 3.0));
+    tool.hover(onShelf);
+    check(near(tool.snap().point.z, 3.0),
+          "the lift stops on the shelf's plane, got z = " + std::to_string(tool.snap().point.z));
+    check(near(tool.snap().point.x, 2.0) && near(tool.snap().point.y, 2.0),
+          "and lands straight above its base");
+
+    check(tool.click(onShelf), "the lift commits");
+    double lowest = 10.0;
+    for (const wb::Vertex& vertex : document.mesh().vertices())
+        lowest = std::min(lowest, vertex.position.z);
+    check(near(lowest, 3.0, 1e-6),
+          "the plate now sits on the shelf, lowest z = " + std::to_string(lowest));
+    checkValid(document, "after a lift onto a face");
+}
+
+/// A push/pull the kernel refuses says why, the way a refused fillet does.
+void aRefusedPushSaysWhy()
+{
+    Camera camera = testCamera();
+
+    wb::Document document;
+    document.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(4.0, 0.0, 0.0),
+                      wb::Vec3(4.0, 4.0, 0.0), wb::Vec3(0.0, 4.0, 0.0)});
+    check(document.extrudeFace(0, 2.0) >= 0, "the plate becomes a box");
+
+    wb::PushPullTool tool(document);
+    tool.activate();
+    const wb::InferQuery top = queryAt(camera, document, wb::Vec3(2.0, 2.0, 2.0));
+    check(!tool.click(top), "the first click selects the top face");
+    check(!tool.applyDistance(-2.0), "pushing the top through the box is refused");
+
+    const std::string prompt = tool.prompt(wb::Unit::Millimeter);
+    check(prompt.find("refused") != std::string::npos,
+          "the status line says it was refused: " + prompt);
+    check(prompt.find("fold") != std::string::npos, "and names the reason: " + prompt);
+    check(document.mesh().faceCount() == 6, "the refused push left the box as it was");
+}
+
 int main()
 {
     moveLiftsAlongTheVerticalAxis();
@@ -4399,6 +4485,9 @@ int main()
     crossingShapeSplitsTheFace();
     identityTransformRecordsNothing();
     typedSizeResizesTheLastShape();
+    eraserErasesAGuideInFrontOfAFace();
+    aLiftLandsOnAFace();
+    aRefusedPushSaysWhy();
 
     if (g_failures == 0) {
         std::printf("tools_test: all checks passed\n");

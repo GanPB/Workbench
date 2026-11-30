@@ -1269,6 +1269,21 @@ bool MoveTool::hitIsMovingGeometry(const SnapHit& snap) const
     return false;
 }
 
+namespace {
+
+/// Height at which the vertical line through `base` crosses a face's plane, so a
+/// lift can land exactly on that face. False for a face too steep to stand on.
+bool facePlaneHeight(const Mesh& mesh, int face, const Vec3& base, double* height) {
+    if (face < 0 || face >= mesh.faceCount()) return false;
+    const Vec3 normal = mesh.faceNormal(face);
+    if (std::abs(normal.z) < 0.2) return false;
+    const Vec3 point = mesh.faceCenter(face);
+    *height = base.z + glm::dot(normal, point - base) / normal.z;
+    return true;
+}
+
+}  // namespace
+
 void MoveTool::hover(const InferQuery& query)
 {
     if (!query.camera || !query.mesh) return;
@@ -1383,9 +1398,28 @@ void MoveTool::hover(const InferQuery& query)
                               hit.kind == SnapKind::Midpoint || hit.kind == SnapKind::OnEdge ||
                               hit.kind == SnapKind::Point || hit.kind == SnapKind::OnGuide);
 
+            // A face is a landing surface as well: the lifted selection stops on
+            // its plane, so an object can be set down on a table top without a
+            // typed distance.
+            int landingFace = -1;
+            if (hit.valid && hit.kind == SnapKind::OnFace)
+                landingFace = pickFace(*query.mesh, *query.camera, query.screen);
+            if (landingFace >= 0 &&
+                std::find(faces_.begin(), faces_.end(), landingFace) != faces_.end())
+                landingFace = -1;
+            double landingZ = 0.0;
+            const bool landing = landingFace >= 0 &&
+                                 facePlaneHeight(*query.mesh, landingFace, base_, &landingZ);
+
             Vec3 axisPoint(0.0);
             double axisPixels = 0.0;
             if (onGeometry) {
+                geometryTarget = true;
+            } else if (landing) {
+                hit = SnapHit{};
+                hit.valid = true;
+                hit.kind = SnapKind::OnFace;
+                hit.point = Vec3(base_.x, base_.y, landingZ);
                 geometryTarget = true;
             } else if (closestOnVerticalAxis(*query.camera, query.screen, base_, &axisPoint,
                                              &axisPixels)) {
@@ -1405,7 +1439,7 @@ void MoveTool::hover(const InferQuery& query)
     // that face's ray intersection and then merely replacing Z makes the cursor
     // appear to jump sideways in perspective. Project the ray directly onto the
     // move plane instead. Explicit edge, vertex, and axis snaps still win.
-    if (hasBase_ && !freeHeight_ && query.lockedAxis < 0 &&
+    if (hasBase_ && !freeHeight_ && query.lockedAxis < 0 && !geometryTarget &&
         (hit.kind == SnapKind::OnFace || hit.kind == SnapKind::None)) {
         const Ray ray = query.camera->rayThrough(query.screen);
         if (std::abs(ray.dir.z) > 1e-9) {
@@ -1641,6 +1675,33 @@ void EraserTool::findTarget(const InferQuery& query)
         if (hoveredMeshEdge_ >= 0) return;
     }
 
+    // A guide is drawn over the model, so it is picked before the face it crosses:
+    // otherwise a guide lying in front of a surface could never be removed. Same
+    // reach as a drawn line, since it is the same kind of thin target.
+    {
+        double bestGuide = 8.0;
+        for (std::size_t i = 0; i < document_.guides().size(); ++i) {
+            const Segment& guide = document_.guides()[i];
+            glm::dvec2 a;
+            glm::dvec2 b;
+            if (!query.camera->project(guide.a, a) || !query.camera->project(guide.b, b))
+                continue;
+
+            const glm::dvec2 ab = b - a;
+            const double lengthSquared = glm::dot(ab, ab);
+            double t = lengthSquared > 1e-12 ? glm::dot(query.screen - a, ab) / lengthSquared : 0.0;
+            t = std::clamp(t, 0.0, 1.0);
+            const double distance = glm::distance(a + ab * t, query.screen);
+            if (distance <= bestGuide) {
+                bestGuide = distance;
+                hoveredGuide_ = static_cast<int>(i);
+                preview_ = {guide.a, guide.b};
+            }
+        }
+        if (hoveredGuide_ >= 0) return;
+        preview_.clear();
+    }
+
     // Text labels are drawn on top of everything, so they are checked before the
     // face they sit on; otherwise a label could never be removed.
     double bestText = 14.0;
@@ -1684,27 +1745,6 @@ void EraserTool::findTarget(const InferQuery& query)
     if (hoveredLooseEdge_ >= 0) return;
     preview_.clear();
 
-    // Guide lines are not mesh edges, but they can be erased the same way.
-    for (std::size_t i = 0; i < document_.guides().size(); ++i) {
-        const Segment& guide = document_.guides()[i];
-        glm::dvec2 a;
-        glm::dvec2 b;
-        if (!query.camera->project(guide.a, a) || !query.camera->project(guide.b, b))
-            continue;
-
-        const glm::dvec2 ab = b - a;
-        const double lengthSquared = glm::dot(ab, ab);
-        double t = lengthSquared > 1e-12
-                       ? glm::dot(query.screen - a, ab) / lengthSquared
-                       : 0.0;
-        t = std::clamp(t, 0.0, 1.0);
-        const double distance = glm::distance(a + ab * t, query.screen);
-        if (distance <= best) {
-            best = distance;
-            hoveredGuide_ = static_cast<int>(i);
-            preview_ = {guide.a, guide.b};
-        }
-    }
 }
 
 void EraserTool::hover(const InferQuery& query) { findTarget(query); }
@@ -2331,8 +2371,12 @@ bool PushPullTool::applyDistance(double distance)
     const std::vector<Vec3> boundary = boundary_;
     const Vec3 normal = normal_;
 
-    const bool changed = document_.extrudeFace(face, distance, asNew) >= 0;
+    PushPullRefusal refusal = PushPullRefusal::None;
+    const bool changed = document_.extrudeFace(face, distance, asNew, &refusal) >= 0;
     activate();
+    // The tool is back to picking a face, but the status line should still say
+    // why the last pull did nothing.
+    refusal_ = changed ? PushPullRefusal::None : refusal;
     if (changed) {
         hasLast_ = true;
         lastFace_ = face;
@@ -2378,8 +2422,11 @@ bool PushPullTool::previewDistance(double distance)
     return true;
 }
 
+static std::string pushPullRefusalText(PushPullRefusal refusal);
+
 std::string PushPullTool::prompt(Unit unit) const
 {
+    if (activeFace_ < 0 && refusal_ != PushPullRefusal::None) return pushPullRefusalText(refusal_);
     if (activeFace_ < 0) {
         if (hasLast_)
             return "Push/Pull " + formatLength(lastDistance_, unit) +
@@ -2543,6 +2590,30 @@ std::string OffsetTool::prompt(Unit unit) const
 // ---------------------------------------------------------------------------
 // Fillet
 // ---------------------------------------------------------------------------
+
+/// Why a push/pull did nothing, in the same plain voice as the fillet reasons.
+static std::string pushPullRefusalText(PushPullRefusal refusal)
+{
+    switch (refusal) {
+        case PushPullRefusal::None:
+            return {};
+        case PushPullRefusal::NeighbourWouldFold:
+            return "Push/Pull: refused - the faces beside it would fold over at that distance";
+        case PushPullRefusal::SweepsIntoNeighbour:
+            return "Push/Pull: refused - a wall would land in the plane of a face beside it";
+        case PushPullRefusal::LandsOnFace:
+            return "Push/Pull: refused - the far face would land on one that is already there";
+        case PushPullRefusal::RecessNeedsFloor:
+            return "Push/Pull: refused - a recess needs a floor, which only a forward push builds";
+        case PushPullRefusal::FaceHasOpening:
+            return "Push/Pull: refused - a face with an opening cannot be stepped yet";
+        case PushPullRefusal::NoDistance:
+        case PushPullRefusal::InvalidFace:
+        case PushPullRefusal::RebuildFailed:
+            break;
+    }
+    return "Push/Pull: refused - the face could not be moved";
+}
 
 /// Plain sentences for the status line. A refusal is not an error the user can
 /// see otherwise: the toolbar says what the tool is for, not what it just did.

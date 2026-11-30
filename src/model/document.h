@@ -92,7 +92,8 @@ public:
     /// move with it; if they cannot (only part of a shared edge travels) the
     /// face rises into the top of a step, with the figure left as one solid.
     /// `asNew` asks for a separate volume standing on the face instead.
-    int extrudeFace(int face, double distance, bool asNew = false);
+    int extrudeFace(int face, double distance, bool asNew = false,
+                    PushPullRefusal* refusal = nullptr);
 
     /// Offset: replaces `face` with an inner face and a ring of quads between
     /// the old and new boundary, as one undo step.
