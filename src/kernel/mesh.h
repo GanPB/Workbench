@@ -121,6 +121,14 @@ public:
     /// (the existing endpoint when `position` snaps to one), or -1 on failure.
     int splitEdge(int halfEdge, const Vec3& position);
 
+    /// The inverse of `splitEdge`: removes a vertex that sits in the middle of a
+    /// straight edge and joins the two halves back into one. The vertex must be
+    /// the shared end of exactly two collinear edges that have the same two
+    /// faces on either side; anything else is refused, so deleting a real corner
+    /// cannot silently reshape the solid. Returns false when the mesh is
+    /// untouched.
+    bool eraseSplitVertex(int vertex);
+
     /// Cuts `face` along the chord a-b, where both vertices are on that face's
     /// outer loop and are not adjacent. The two resulting faces keep the
     /// original winding, and the chord is shared between them. Openings stay

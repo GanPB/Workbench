@@ -2,7 +2,7 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
-Last updated: 2026-11-30 (session 94: fillet refusals report their reason)
+Last updated: 2026-11-30 (session 95: push/pull readout, tabbed preferences, points on edges)
 Current milestone: **M1–M6 — done**, edge fillets and multi-loop holes implemented
 Next milestone: reusable component instances and independent component definitions
 
@@ -23,6 +23,48 @@ Next milestone: reusable component instances and independent component definitio
 5. **The below-ground note with no tool.** The sentence is part of the tool prompt, so it appears
    while a tool is active and not in navigation mode. Moving it out of the prompt would report it
    for the selection at any time.
+
+## Session 95 — push/pull readout, tabbed preferences, points on edges
+
+Three requests, each with a defect behind it.
+
+- **Push/pull reads out its distance.** The floating cursor label existed only for the line tool.
+  It now also shows the live push/pull distance, signed, so a push reads negative; the label is the
+  same box in the same place as the line length.
+- **Preferences has tabs.** Camera, Display and Key bindings instead of one column. The key tab
+  lists every implemented tool with a `QKeySequenceEdit`. Bindings live on the palette actions and
+  are saved as `shortcuts/<tool name>` in `QSettings`; a tool with nothing saved keeps the built-in
+  key. The tool list and its built-in keys are one table (`kTools`), so the dialog does not carry a
+  second copy that can drift, and `MainWindow::applyToolShortcuts` keeps tooltips in step.
+- **A point a line leaves on an edge is real geometry.** `Document::addEdgeInternal` now splits any
+  mesh edge that a drawn endpoint lands on, even when the line itself adds nothing (a piece of an
+  existing edge), and returns "changed" so the split records its own undo step. `Mesh::eraseSplitVertex`
+  is the inverse: a vertex that is the shared end of exactly two collinear edges with the same two
+  faces is removed and the halves join; anything else is refused. `Document::deleteSelection` uses it
+  after dissolving the line through the point, and, when there is no line, in place of the old
+  "remove the faces around the vertex" fallback.
+
+Measured with `build/probe/onedge_probe.cpp` (not committed). Before: a line from (0,0,2) to
+(2,1,2) left no vertex at the point, clicking there selected the whole edge, and erasing it took the
+box from 6 faces to 4. After: the point is a vertex, selecting it selects that vertex, and deleting
+it heals the box to 6 faces and 8 vertices. In the collinear case (a to a point on the edge a sits
+on) only the split remains, and deleting it gives 6 faces / 8 vertices instead of 4 / 8.
+
+The dialog was driven through `build/probe/prefs_probe.cpp` (not committed): it prints the tabs
+(Camera, Display, Key bindings), the key table, and a read-back of the settings after rebinding a
+tool to Ctrl+L.
+
+New tests: `kernel_test::testErasingASplitVertex`, `tools_test::pointOnAnEdgeSurvivesAndDeletes`,
+and the reworked `tools_test::lineAlongAnEdgeDoesNotDuplicateIt` (a whole edge still changes
+nothing; a piece of a boundary now leaves its two points and is undoable).
+
+Verified: `cmake --build build` clean, `ctest --output-on-failure` 6/6, and the application starts
+under `QT_QPA_PLATFORM=offscreen` with no errors in its log.
+
+Limits: no display server here, so the push/pull label and the tabbed dialog were not seen on a
+screen; their logic was checked through the two probes. The eraser still cannot target a vertex, so
+a point on an edge is deleted through selection (click, then Delete), not by clicking it with the
+eraser.
 
 ## Session 94 — fillets say why they were refused
 

@@ -1287,6 +1287,42 @@ void testSplittingAndErasingHoleBoundaries()
     checkValid(dissolve, "after dissolving an opening");
 }
 
+/// A vertex inserted in the middle of an edge can be taken out again: the two
+/// halves join back into one edge and nothing else moves.
+void testErasingASplitVertex()
+{
+    wb::Mesh box = wb::makeBox(1.0);
+    checkValid(box, "before the split");
+
+    int edge = -1;
+    for (int h = 0; h < box.halfEdgeCount(); ++h) {
+        const wb::HalfEdge& candidate = box.halfEdges()[h];
+        if (candidate.twin < 0) continue;
+        const wb::Vec3 a = box.vertices()[candidate.origin].position;
+        const wb::Vec3 b = box.vertices()[box.halfEdges()[candidate.next].origin].position;
+        if (near(a.z, 1.0) && near(b.z, 1.0)) {
+            edge = h;
+            break;
+        }
+    }
+    check(edge >= 0, "found a top edge to split");
+
+    const int vertex = box.splitEdge(edge, wb::Vec3(0.5, 0.4, 1.0));
+    check(vertex >= 0, "the edge splits at a point along it");
+    check(box.vertexCount() == 9, "splitting adds one vertex");
+    checkValid(box, "after the split");
+
+    check(box.eraseSplitVertex(vertex), "the split vertex can be erased");
+    check(box.vertexCount() == 8, "erasing it removes the vertex");
+    check(box.faceCount() == 6, "the faces are untouched by the erase");
+    checkValid(box, "after erasing the split vertex");
+
+    // A corner is not a split point: erasing is refused rather than reshaping
+    // the box.
+    check(!box.eraseSplitVertex(0), "a box corner is not a split vertex");
+    checkValid(box, "a refused erase leaves the box alone");
+}
+
 /// A face with an opening can be filleted on its outer boundary; the opening
 /// survives the rebuild.
 void testFilletingAHoledFace()
@@ -1510,6 +1546,7 @@ int main()
     testPolygonCrossingAFaceBoundary();
     testSplittingAndErasingHoleBoundaries();
     testFilletingAHoledFace();
+    testErasingASplitVertex();
     testMergingCoplanarFacesWithHoles();
     testPushingAFaceDrawnInsideAnother();
     testShapeTouchingAFaceBoundaryStaysWatertight();

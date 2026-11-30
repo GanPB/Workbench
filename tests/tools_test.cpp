@@ -2086,7 +2086,7 @@ void pushPullSnapsToAParallelPlane()
     check(tool.targetFace() < 0, "no face is highlighted away from the plane");
 }
 
-void lineAlongAnEdgeChangesNothing()
+void lineAlongAnEdgeDoesNotDuplicateIt()
 {
     wb::Document document;
     document.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(2.0, 0.0, 0.0),
@@ -2097,15 +2097,77 @@ void lineAlongAnEdgeChangesNothing()
     // second line on top of the boundary.
     check(!document.addEdge(wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(2.0, 0.0, 0.0)),
           "a line along an existing edge is refused");
-    check(!document.addEdge(wb::Vec3(0.5, 0.0, 0.0), wb::Vec3(1.5, 0.0, 0.0)),
-          "a piece of a boundary edge is refused");
-    check(document.revision() == revision, "neither click changes the document");
-    check(document.looseEdges().empty(), "no duplicate loose edge is stored");
+    check(document.revision() == revision, "tracing a whole edge changes nothing");
     check(document.mesh().vertexCount() == 4, "no duplicate vertices are inserted");
+
+    // A piece of a boundary edge stores no line either, but its two ends are
+    // points the user aimed at, so the edge is split under them: they become
+    // vertices that can be selected, moved and deleted.
+    check(document.addEdge(wb::Vec3(0.5, 0.0, 0.0), wb::Vec3(1.5, 0.0, 0.0)),
+          "a piece of a boundary edge still leaves its two points");
+    check(document.looseEdges().empty(), "no duplicate loose edge is stored");
+    check(document.mesh().vertexCount() == 6, "the boundary edge is split at both ends");
+    check(document.mesh().faceCount() == 1, "splitting does not cut the face");
+    checkValid(document, "the split plate is valid");
+    check(document.undo(), "the split can be undone");
+    check(document.mesh().vertexCount() == 4, "undo removes the split points");
 
     check(document.addEdge(wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(2.0, 2.0, 0.0)),
           "a real line still cuts the face");
     check(document.mesh().faceCount() == 2, "the face is split in two");
+}
+
+/// A point a line leaves on an edge is a vertex of the mesh, so it survives the
+/// tool and can be picked and deleted on its own.
+void pointOnAnEdgeSurvivesAndDeletes()
+{
+    wb::Document document;
+    Camera camera = testCamera();
+    document.addFace({{0.0, 0.0, 0.0}, {2.0, 0.0, 0.0}, {2.0, 2.0, 0.0}, {0.0, 2.0, 0.0}});
+    document.extrudeFace(0, 2.0);
+    check(document.mesh().vertexCount() == 8, "the box starts with 8 vertices");
+
+    wb::LineTool line(document);
+    line.activate();
+    line.click(queryAt(camera, document, wb::Vec3(0.0, 0.0, 2.0)));
+    check(line.click(queryAt(camera, document, wb::Vec3(2.0, 1.0, 2.0))),
+          "a line from a corner to a point on an edge is drawn");
+    line.cancel();
+    check(document.mesh().vertexCount() == 9, "the point on the edge is a vertex");
+    check(document.mesh().faceCount() == 7, "the line cuts the face it lies in");
+    checkValid(document, "the cut box is valid");
+
+    wb::SelectTool select(document);
+    select.activate();
+    select.click(queryAt(camera, document, wb::Vec3(2.0, 1.0, 2.0)), false);
+    check(select.vertexSelection().size() == 1, "the point on the edge can be selected");
+
+    check(document.deleteSelection(), "the point can be deleted");
+    check(document.mesh().vertexCount() == 8, "deleting the point removes the split vertex");
+    check(document.mesh().faceCount() == 6, "the faces heal back together");
+    checkValid(document, "the healed box is valid");
+
+    // A point on an edge with no line through it: the split is the only thing
+    // there, and deleting it must leave every face alone.
+    wb::Document edgeOnly;
+    edgeOnly.addFace({{0.0, 0.0, 0.0}, {2.0, 0.0, 0.0}, {2.0, 2.0, 0.0}, {0.0, 2.0, 0.0}});
+    edgeOnly.extrudeFace(0, 2.0);
+    wb::LineTool line2(edgeOnly);
+    line2.activate();
+    line2.click(queryAt(camera, edgeOnly, wb::Vec3(0.0, 0.0, 2.0)));
+    line2.click(queryAt(camera, edgeOnly, wb::Vec3(1.0, 0.0, 2.0)));
+    line2.cancel();
+    check(edgeOnly.mesh().vertexCount() == 9, "the collinear click still leaves the point");
+    check(edgeOnly.mesh().faceCount() == 6, "it draws no second line along the edge");
+
+    wb::SelectTool select2(edgeOnly);
+    select2.activate();
+    select2.click(queryAt(camera, edgeOnly, wb::Vec3(1.0, 0.0, 2.0)), false);
+    check(select2.vertexSelection().size() == 1, "the split point can be selected");
+    check(edgeOnly.deleteSelection(), "the split point can be deleted");
+    check(edgeOnly.mesh().vertexCount() == 8, "the edge joins back up");
+    check(edgeOnly.mesh().faceCount() == 6, "no face is lost with the point");
+    checkValid(edgeOnly, "the rejoined box is valid");
 }
 
 void eraserErasesMeshEdges()
@@ -4296,7 +4358,8 @@ int main()
     tapeMeasureLeavesAGuide();
     textToolPlacesALabel();
     circleSideCountCanBeSet();
-    lineAlongAnEdgeChangesNothing();
+    lineAlongAnEdgeDoesNotDuplicateIt();
+    pointOnAnEdgeSurvivesAndDeletes();
     lineShiftLocksDirection();
     lineReferenceLinesShowThePerpendicular();
     lineSplitsTheTopOfABox();

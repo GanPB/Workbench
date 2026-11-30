@@ -865,6 +865,75 @@ int Mesh::splitEdge(int halfEdge, const Vec3& position)
     return insertVertexOnEdge(from, to, a + ab * t);
 }
 
+bool Mesh::eraseSplitVertex(int vertex)
+{
+    if (vertex < 0 || vertex >= vertexCount()) return false;
+    const Vec3 point = vertices_[vertex].position;
+
+    // A point inserted on an edge is the shared end of exactly two edges, both
+    // with the same two faces on either side. A border edge, a corner or any
+    // junction of three or more faces is not a split and is left alone.
+    int incident[2] = {-1, -1};
+    int count = 0;
+    for (int h = 0; h < halfEdgeCount(); ++h) {
+        const HalfEdge& edge = halfEdges_[h];
+        if (edge.next < 0 || edge.origin != vertex || edge.twin < 0) continue;
+        if (count == 2) return false;
+        incident[count++] = h;
+    }
+    if (count != 2) return false;
+
+    const HalfEdge& first = halfEdges_[incident[0]];
+    const HalfEdge& second = halfEdges_[incident[1]];
+    if (first.face < 0 || second.face < 0) return false;
+
+    const auto faceId = [this](const HalfEdge& edge) { return faces_[edge.face].id; };
+    const auto twinFaceId = [this](const HalfEdge& edge) {
+        return halfEdges_[edge.twin].face >= 0 ? faces_[halfEdges_[edge.twin].face].id : -1;
+    };
+    const bool sameFaces =
+        (faceId(first) == faceId(second) && twinFaceId(first) == twinFaceId(second)) ||
+        (faceId(first) == twinFaceId(second) && twinFaceId(first) == faceId(second));
+    if (!sameFaces) return false;
+
+    // The three points have to be in a line with this one in the middle, or it
+    // is a corner the split did not create.
+    const int before = halfEdges_[first.next].origin;
+    const int after = halfEdges_[second.next].origin;
+    if (before == after) return false;
+    const Vec3 toBefore = vertices_[before].position - point;
+    const Vec3 toAfter = vertices_[after].position - point;
+    const double lengths = glm::length(toBefore) * glm::length(toAfter);
+    if (lengths <= kGeometryEpsilon) return false;
+    if (glm::length(glm::cross(toBefore, toAfter)) / lengths > 1e-6) return false;
+    if (glm::dot(toBefore, toAfter) >= 0.0) return false;  // same side: not between
+
+    std::vector<std::vector<int>> loops = allLoops();
+    std::vector<std::vector<std::vector<int>>> holes;
+    holes.reserve(loops.size());
+    for (int face = 0; face < faceCount(); ++face) {
+        std::vector<std::vector<int>> all = faceLoops(face);
+        if (!all.empty()) all.erase(all.begin());
+        holes.push_back(std::move(all));
+    }
+
+    std::vector<int> faceIds;
+    faceIds.reserve(faces_.size());
+    for (const Face& face : faces_) faceIds.push_back(face.id);
+
+    const auto drop = [vertex](std::vector<int>& loop) {
+        for (auto it = loop.begin(); it != loop.end();) {
+            if (*it == vertex) it = loop.erase(it);
+            else ++it;
+        }
+    };
+    for (std::vector<int>& loop : loops) drop(loop);
+    for (std::vector<std::vector<int>>& faceHoles : holes)
+        for (std::vector<int>& hole : faceHoles) drop(hole);
+
+    return rebuildFromLoops(loops, faceIds, &holes);
+}
+
 bool Mesh::splitFace(int face, int vertexA, int vertexB)
 {
     std::vector<int> loop = faceLoop(face);

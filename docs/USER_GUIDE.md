@@ -58,11 +58,14 @@ The closest zoom keeps roughly 5 mm of world height visible. This is intentional
 to draw and push/pull thin geometry reliably. Shift + wheel remains useful for approaching that
 limit in smaller steps.
 
-How fast the view moves is adjustable in **Settings -> Preferences** (Ctrl+,). Each control names
-the gesture it governs: **Orbit (middle-drag)** is given in degrees of turn per pixel of drag, and
-**Pan (Shift + middle-drag)** and **Zoom (wheel)** are multipliers on their natural behaviour, so
-the Shift + middle-drag pan is tuned with the same Pan setting. All three are saved for the next
-session; Restore Defaults in the dialog brings back the shipped values. The defaults are calm, about a quarter of a degree per pixel, and the mouse distance is
+How fast the view moves is adjustable in **Settings -> Preferences** (Ctrl+,), which is split into
+three tabs: **Camera**, **Display** and **Key bindings**. Each camera control names the gesture it
+govers: **Orbit (middle-drag)** is given in degrees of turn per pixel of drag, and **Pan (Shift +
+middle-drag)** and **Zoom (wheel)** are multipliers on their natural behaviour, so the Shift +
+middle-drag pan is tuned with the same Pan setting. The **Key bindings** tab lists every tool with
+the key that selects it; click a key and press a new one to rebind the tool, or clear it to leave
+that tool to the palette. Everything is saved for the next session; Restore Defaults in the dialog
+brings back the shipped values, including the original keys. The defaults are calm, about a quarter of a degree per pixel, and the mouse distance is
 measured in screen pixels, so an orbit turns at the same rate on a scaled display as on an ordinary
 one.
 
@@ -98,6 +101,12 @@ so the snap or anchor marker under the cursor stays visible while you aim. The E
 tools carry a small badge in the cursor's lower-right corner so they are recognisable at a glance;
 Select and no-tool mode keep the ordinary arrow. **Settings -> Cursor Dot** adds a tiny dot at the
 hotspot for very precise aiming — it is smaller than a snap marker, so the marker still shows.
+
+A point where a line ends, or where a click lands part-way along an edge, stays in the model as a
+real vertex even if the line itself adds nothing: the edge is split there. Selecting that point
+selects the vertex, and deleting it joins the edge back up without touching the faces around it, so
+a point left behind by an abandoned line can be removed on its own instead of taking the edge — and
+whatever meets along it — with it.
 
 A rectangle or circle that was just drawn can still be corrected: type new dimensions and the shape
 is resized in place. The same goes for a finished push/pull: type a distance and the extrusion or
@@ -138,6 +147,10 @@ surfaces meet without a second, hidden copy of the same face.
 A face with openings is a ring, and every boundary gets its own wall: pulling it up builds a hollow
 ring-shaped solid whose cap has the same opening. A ring that is already stitched to neighbouring
 faces gets a detached ring volume instead, so the neighbours are not folded into the opening.
+
+While a push/pull is in progress the distance is shown at the cursor, in the same box the line tool
+uses for a length. A negative distance is a push and keeps its sign, so the readout also says which
+way the face is going.
 
 While a push/pull is in progress, the drag snaps onto the plane of any parallel face when it comes
 within a few pixels of it, and that face is tinted. This is how one half of a split face is pulled
