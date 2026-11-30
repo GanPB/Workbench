@@ -472,7 +472,10 @@ suffixes override the active unit; supported suffixes include `mm`, `cm`, `m`, `
 
 The grid is a visual scale aid, not an input unit. It normally shows whole-millimetre cells, and
 when the view gets closer than about 20 mm it subdivides (0.5, 0.2, 0.1 mm cells) so the lines stay
-readable during close-up work. Typed values and readouts still use whole millimetres.
+readable during close-up work. Typed values and readouts still use whole millimetres. The ground is
+built around the part of it under the centre of the view rather than around the point you are
+orbiting, so zooming into a box top or another raised face keeps the grid across the visible
+ground instead of letting it drop out around the model.
 
 ## Current limits
 

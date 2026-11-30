@@ -82,10 +82,18 @@ public:
     /// orbit target depth.
     double worldPerPixelAt(const glm::dvec3& world) const;
 
-    /// Visible world height at the target. The grid uses this as its scale
-    /// reference, so it subdivides in parallel projection too (where the orbit
-    /// distance never changes while zooming).
+    /// Visible world height at the target. Markers and guides size themselves
+    /// from this.
     double viewHeight() const { return 2.0 * halfHeightAtTarget(); }
+
+    /// The ground (z = 0) point under the centre of the view, and the height of
+    /// the view projected onto the ground there. The grid uses both: centring
+    /// its patch on the target's XY and sizing it from the view height at the
+    /// target made the ground fall outside the patch once the view was zoomed
+    /// into geometry above the ground (a box top), so the grid vanished from
+    /// most of the screen. Falls back to the target and the unprojected view
+    /// height when the view does not meet the ground ahead.
+    void groundFrame(glm::dvec3& focus, double& height) const;
 
     glm::dvec2 viewportSize() const
     {

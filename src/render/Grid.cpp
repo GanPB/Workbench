@@ -114,8 +114,9 @@ struct AxisLine {
 
 double Grid::spacingFor(double viewHeight)
 {
-    // Aim for roughly 20 minor cells across the visible height, then snap to a
-    // 1-2-5 ladder so the lines subdivide in steps instead of crawling. The
+    // Aim for roughly 20 minor cells across the visible ground height (the view
+    // height projected onto the ground, see `Camera::groundFrame`), then snap to
+    // a 1-2-5 ladder so the lines subdivide in steps instead of crawling. The
     // ladder continues below one millimetre when the camera is close to a face:
     // a 1 mm floor left only a couple of lines, or none, across a close-up
     // view. This is a visual scale aid only; typed input and readouts still use

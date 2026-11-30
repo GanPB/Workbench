@@ -2,7 +2,7 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
-Last updated: 2026-11-30 (session 90: offsetting a plate with a shape drawn inside it)
+Last updated: 2026-11-30 (session 91: the grid follows the ground the view shows)
 Current milestone: **M1–M6 — done**, edge fillets and multi-loop holes implemented
 Next milestone: reusable component instances and independent component definitions
 
@@ -22,6 +22,47 @@ Next milestone: reusable component instances and independent component definitio
 5. **The below-ground note with no tool.** The sentence is part of the tool prompt, so it appears
    while a tool is active and not in navigation mode. Moving it out of the prompt would report it
    for the selection at any time.
+
+## Session 91 — the grid follows the ground the view shows
+
+Reported: zooming in and out repeatedly sometimes made the grid disappear from parts of the view,
+or look broken. Driven headlessly through the real `Camera` and `Grid` (temporary probe under
+`build/probe/`, not committed): repeated wheel notches are exactly reversible - 20 x (3 in, 3 out)
+and 40 in then 40 out returned the target, eye and distance bit-for-bit, and five cycles of zooming
+to the close-up floor and back moved the target by 3 cm once and then not at all. The camera is not
+the cause, and `Camera::zoom` was not changed.
+
+The cause was where the grid was built. `Viewport::paintGL` handed the grid `camera_.target()` and
+`camera_.viewHeight()`: the patch and its fade disc were centred on the target's XY and sized from
+the view height at the *target*. With the target on the ground that coincides with the visible
+ground. Once the view was zoomed into geometry above the ground - a box top, a plate on a solid -
+the visible ground sat metres from the target's XY and was metres across, while the patch was
+centimetres wide, so the ground fell outside the fade and the grid vanished. Measured on an 800-row
+frame: a target 0.5 m up at 0.1 m distance left 268 of the 534 lower rows without a single grid
+line, and a target 2 m up left all 534.
+
+New `Camera::groundFrame(focus, height)` returns the ground (z = 0) point under the centre of the
+view and the view height projected onto the ground there, stretched by 1/sin(pitch), capped at 4x
+so a near-level view keeps readable cells, and falling back to the target and the plain view height
+when the view does not meet the ground ahead. `Viewport::paintGL` and the render harness pass both
+to `Grid::draw`, so the cells still subdivide with zoom but are now sized by the ground the camera
+actually sees.
+
+Measured after: 0 blank rows in every case - target on the ground, 0.5 m up, 2 m up, at 0.1 m and
+0.03 m distances. `render_smoke` gained `render_grid_ground.png`, `render_grid_elevated.png` and
+`render_grid_elevated_2m.png` with a blank-row count, and `camera_test` gained
+`testGroundFrameFollowsTheGround` (focus on the ground, the stretch, the parallel projection and
+the level-view fallback). Against the previous `Viewport`/`Grid` the two elevated smoke cases report
+268 and 534 blank rows.
+
+Verified: `cmake --build build` clean, `ctest --output-on-failure` 6/6.
+
+Limits: the default grid is now about twice as coarse at the default 30-degree pitch, because the
+cells follow the visible ground rather than the view plane; the default frame and the 2 m elevated
+frame were inspected and both show a continuous grid. The grid is still drawn in absolute world
+coordinates, so 5 km from the origin with a 5 mm view it disappears completely (0 pixels) - the
+projection matrix itself is f32, so fixing that needs camera-relative rendering, not just the
+pattern. Nothing was seen in a live window (no display server here).
 
 ## Session 90 — offsetting a plate that has a shape drawn inside it
 

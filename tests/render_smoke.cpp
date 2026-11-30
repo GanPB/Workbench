@@ -116,7 +116,10 @@ void renderFrame(QOpenGLFunctions_3_3_Core& gl, Grid& grid, const Camera& camera
                            GL_ONE_MINUS_SRC_ALPHA);
     gl.glLineWidth(1.0f);
 
-    grid.draw(&gl, camera.viewProjection(), camera.target(), camera.viewHeight());
+    glm::dvec3 gridFocus;
+    double gridHeight = 0.0;
+    camera.groundFrame(gridFocus, gridHeight);
+    grid.draw(&gl, camera.viewProjection(), gridFocus, gridHeight);
     if (mesh) {
         mesh->draw(&gl, camera.viewProjection());
         mesh->drawOverlay(&gl, camera.viewProjection());
@@ -153,6 +156,25 @@ long drawnPixels(const QImage& rgb)
         }
     }
     return drawn;
+}
+
+/// Rows with no grid line at all. Perspective makes the far ground sparser, but
+/// a whole band of empty rows means the grid stopped short of the view.
+int blankGridRows(const QImage& image, int firstRow, int lastRow, int minimumPixels = 5)
+{
+    int blank = 0;
+    for (int row = firstRow; row < lastRow; ++row) {
+        int count = 0;
+        const auto* line = reinterpret_cast<const QRgb*>(image.constScanLine(row));
+        for (int x = 0; x < image.width(); ++x) {
+            const int delta = std::abs(qRed(line[x]) - qRed(kClear)) +
+                              std::abs(qGreen(line[x]) - qGreen(kClear)) +
+                              std::abs(qBlue(line[x]) - qBlue(kClear));
+            if (delta > 18) ++count;
+        }
+        if (count < minimumPixels) ++blank;
+    }
+    return blank;
 }
 
 /// The grid should always show a sane number of cells across the view,
@@ -365,6 +387,47 @@ int main(int argc, char** argv)
         std::printf("render_smoke: close to a face                view %.4g m, %.1f cells, %ld px: %s\n",
                     closeCamera.viewHeight(), cells, drawn, enough ? "ok" : "BLANK");
         ok = ok && enough;
+    }
+
+    // --- The grid follows the ground the view shows -------------------------
+    // Regression test: the patch was centred on the target's XY and sized from
+    // the view height at the target. Zooming into geometry above the ground (a
+    // box top) therefore left the visible ground outside the patch: at 0.1 m
+    // with the target 0.5 m up, half the sampled rows had no grid line at all,
+    // and with the target 2 m up every row was empty.
+    {
+        struct GroundCase {
+            glm::dvec3 target;
+            double distance;
+            int maxBlank;
+            const char* label;
+            const char* file;
+        };
+        const GroundCase groundCases[] = {
+            {{0.0, 0.0, 0.0}, 0.1, 4, "target on the ground, 0.1 m",
+             "render_grid_ground.png"},
+            {{0.0, 0.0, 0.5}, 0.1, 4, "target 0.5 m up, 0.1 m",
+             "render_grid_elevated.png"},
+            {{0.0, 0.0, 2.0}, 0.1, 4, "target 2 m up, 0.1 m",
+             "render_grid_elevated_2m.png"},
+        };
+        const int firstRow = kHeight / 3;
+        for (const GroundCase& groundCase : groundCases) {
+            Camera groundCamera;
+            groundCamera.setViewport(kWidth, kHeight);
+            groundCamera.setTarget(groundCase.target);
+            groundCamera.setDistance(groundCase.distance);
+            renderFrame(gl, grid, groundCamera);
+
+            const QImage frame = fbo.toImage().convertToFormat(QImage::Format_RGB32);
+            frame.save(QString::fromLatin1(groundCase.file));
+
+            const int blank = blankGridRows(frame, firstRow, kHeight);
+            const bool enough = blank <= groundCase.maxBlank;
+            std::printf("render_smoke: %-26s %3d blank rows of %d: %s\n", groundCase.label,
+                        blank, kHeight - firstRow, enough ? "ok" : "GRID MISSING");
+            ok = ok && enough;
+        }
     }
 
     // --- Solid rendering: faces lit, edges darker ---------------------------

@@ -157,6 +157,32 @@ void Camera::focus(const glm::dvec3& center, double radius)
     orthoHeight_ = std::clamp(radius * 2.6, kMinOrthoHeight, kMaxOrthoHeight);
 }
 
+void Camera::groundFrame(glm::dvec3& focus, double& height) const
+{
+    focus = target_;
+    height = viewHeight();
+
+    // Within about a degree of level there is no ground ahead worth centring
+    // on: the intersection is at the horizon, so keep the target's own column.
+    const glm::dvec3 direction = forward();
+    if (direction.z > -0.017) return;
+
+    const glm::dvec3 origin = ortho_ ? target_ - direction * distance_ : eye();
+    if (!(origin.z > 0.0)) return;  // the ground is not below the view
+
+    const double depth = -origin.z / direction.z;
+    if (!(depth > 0.0)) return;
+
+    focus = origin + direction * depth;
+    focus.z = 0.0;
+
+    // The view height at that depth, stretched along the ground by the viewing
+    // angle. Near a level view the stretch is capped so the cells keep a
+    // readable size instead of collapsing to a couple of lines per screen.
+    const double projected = ortho_ ? orthoHeight_ : 2.0 * depth * std::tan(fovY_ * 0.5);
+    height = projected / std::max(-direction.z, 0.25);
+}
+
 double Camera::halfHeightAtTarget() const
 {
     return ortho_ ? orthoHeight_ * 0.5 : distance_ * std::tan(fovY_ * 0.5);

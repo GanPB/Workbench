@@ -360,7 +360,13 @@ void Viewport::paintGL()
                         GL_ONE_MINUS_SRC_ALPHA);
     glLineWidth(1.0f);
 
-    grid_.draw(this, camera_.viewProjection(), camera_.target(), camera_.viewHeight());
+    // The grid follows the ground the view shows, not the target's column: a
+    // target above the ground (a box top) used to leave the visible ground
+    // outside the patch once zoomed in, and the grid vanished around the model.
+    glm::dvec3 gridFocus;
+    double gridHeight = 0.0;
+    camera_.groundFrame(gridFocus, gridHeight);
+    grid_.draw(this, camera_.viewProjection(), gridFocus, gridHeight);
 
     const glm::mat4 viewProjection = camera_.viewProjection();
     meshRenderer_.draw(this, viewProjection);
