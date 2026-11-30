@@ -68,6 +68,16 @@ public:
     glm::mat4 projectionMatrix() const;
     glm::mat4 viewProjection() const;
 
+    /// View and view-projection matrices with `reference` treated as the
+    /// origin. Vertex data packed relative to the same point keeps the GPU's
+    /// f32 maths exact when the model sits far from the world origin; a millimetre
+    /// edge 5 km out is otherwise lost to the float mantissa.
+    glm::mat4 viewMatrixRelative(const glm::dvec3& reference) const;
+    glm::mat4 viewProjectionRelative(const glm::dvec3& reference) const
+    {
+        return projectionMatrix() * viewMatrixRelative(reference);
+    }
+
     Ray rayThrough(const glm::dvec2& cursorPixels) const;
 
     /// Projects a world point to pixel coordinates (origin top-left). Returns

@@ -2,7 +2,7 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
-Last updated: 2026-11-30 (session 92: grid fix committed; the corner fillet and camera-relative rendering scoped)
+Last updated: 2026-11-30 (session 93: the render path is camera-relative)
 Current milestone: **M1–M6 — done**, edge fillets and multi-loop holes implemented
 Next milestone: reusable component instances and independent component definitions
 
@@ -22,6 +22,41 @@ Next milestone: reusable component instances and independent component definitio
 5. **The below-ground note with no tool.** The sentence is part of the tool prompt, so it appears
    while a tool is active and not in navigation mode. Moving it out of the prompt would report it
    for the selection at any time.
+
+## Session 93 — the render path is camera-relative
+
+The precision work scoped in session 92. The grid, the model and the overlay are packed around a
+reference point and drawn with a view matrix built around that same point, so the GPU's f32 maths
+never sees a coordinate far from the model.
+
+- `wb::RenderMesh` keeps positions as `double`. They were rounded to `float` when `triangulate`
+  packed them, before the renderer or the camera could help; normals and colours stay float.
+- `MeshRenderer::setMesh` takes the reference and subtracts it while packing the triangle and edge
+  buffers.
+- `Grid::draw` takes the reference, builds its patch around `focus - reference` and shifts the world
+  axes in the vertex shader (`uOrigin`), so a focus 5 km out draws the same pattern as one at the
+  origin.
+- `Camera::viewMatrixRelative` / `viewProjectionRelative` build the same lookAt in double around the
+  reference.
+- `Viewport` keeps `renderReference_` (the document bounds centre, or the camera target when the
+  document is empty), packs the overlay through the same point and uses one relative
+  view-projection for the grid, the model and the overlay.
+
+Measured: the grid at 0, 10, 100, 500 and 5000 m from the origin now draws exactly the same number
+of pixels for the same view (10178 at a 0.1 m distance, 12689 at 5 m), where it used to draw nothing
+at all at 5 km. A 2 m box is rendered at the origin and at (5000, 5000, 0) through a 0.05 m view:
+1024000 pixels each with the reference, and 0 pixels for the far box when the same frame is drawn
+with the reference left at zero.
+
+New `render_smoke` case "model at the origin / at 5 km" (DETAIL LOST, 0 against 1024000 pixels,
+without the reference).
+
+Verified: `cmake --build build` clean, `ctest --output-on-failure` 6/6.
+
+Limits: the reference is the document's bounds centre, so it only moves when the model changes; a
+camera kilometres away from its model is back in float territory, the normal trade-off for a
+reference-point renderer. Picking and snapping needed no change: `Camera::project` and `rayThrough`
+already work from the eye in double. Nothing was seen in a live window (no display server here).
 
 ## Session 92 — the grid fix committed, and two follow-ups scoped
 

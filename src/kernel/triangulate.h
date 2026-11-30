@@ -9,12 +9,16 @@ namespace wb {
 /// Flat buffers ready for upload. Triangles are unindexed (three vertices each)
 /// so every face keeps a crisp flat normal, which is what a surface modeler
 /// wants: no smoothing across face boundaries.
+/// Positions stay `double`, as they are in the kernel: the renderer subtracts a
+/// reference point from them before packing floats, so a model kilometres from
+/// the world origin keeps its millimetre detail instead of losing it to the
+/// float mantissa on the way in.
 struct RenderMesh {
-    std::vector<float> trianglePositions;  // 3 floats per vertex
-    std::vector<float> triangleNormals;    // 3 floats per vertex, constant per face
-    std::vector<float> triangleColors;     // 4 floats per vertex: rgb + has-colour flag
-    std::vector<int> triangleFaces;        // face index per triangle, for highlighting
-    std::vector<float> linePositions;      // 3 floats per vertex, two vertices per edge
+    std::vector<double> trianglePositions;  // 3 doubles per vertex
+    std::vector<float> triangleNormals;     // 3 floats per vertex, constant per face
+    std::vector<float> triangleColors;      // 4 floats per vertex: rgb + has-colour flag
+    std::vector<int> triangleFaces;         // face index per triangle, for highlighting
+    std::vector<double> linePositions;      // 3 doubles per vertex, two vertices per edge
 
     int triangleCount() const { return static_cast<int>(trianglePositions.size()) / 9; }
     int lineVertexCount() const { return static_cast<int>(linePositions.size()) / 3; }

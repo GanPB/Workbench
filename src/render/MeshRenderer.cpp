@@ -179,7 +179,8 @@ bool MeshRenderer::initialize(QOpenGLFunctions_3_3_Core* gl)
 }
 
 void MeshRenderer::setMesh(QOpenGLFunctions_3_3_Core* gl, const wb::RenderMesh& mesh,
-                           const std::vector<int>& highlightedFaces)
+                           const std::vector<int>& highlightedFaces,
+                           const glm::dvec3& reference)
 {
     // Interleave position, normal and highlight for the solid pass.
     std::vector<float> interleaved;
@@ -192,9 +193,9 @@ void MeshRenderer::setMesh(QOpenGLFunctions_3_3_Core* gl, const wb::RenderMesh& 
             std::find(highlightedFaces.begin(), highlightedFaces.end(),
                       mesh.triangleFaces[triangle]) != highlightedFaces.end();
 
-        interleaved.push_back(mesh.trianglePositions[i * 3 + 0]);
-        interleaved.push_back(mesh.trianglePositions[i * 3 + 1]);
-        interleaved.push_back(mesh.trianglePositions[i * 3 + 2]);
+        interleaved.push_back(static_cast<float>(mesh.trianglePositions[i * 3 + 0] - reference.x));
+        interleaved.push_back(static_cast<float>(mesh.trianglePositions[i * 3 + 1] - reference.y));
+        interleaved.push_back(static_cast<float>(mesh.trianglePositions[i * 3 + 2] - reference.z));
         interleaved.push_back(mesh.triangleNormals[i * 3 + 0]);
         interleaved.push_back(mesh.triangleNormals[i * 3 + 1]);
         interleaved.push_back(mesh.triangleNormals[i * 3 + 2]);
@@ -219,12 +220,18 @@ void MeshRenderer::setMesh(QOpenGLFunctions_3_3_Core* gl, const wb::RenderMesh& 
                      static_cast<GLsizeiptr>(interleaved.size() * sizeof(float)),
                      interleaved.empty() ? nullptr : interleaved.data(), GL_DYNAMIC_DRAW);
 
-    edgeVertexCount_ = mesh.lineVertexCount();
+    // Edges are packed around the same reference as the faces.
+    std::vector<float> edges;
+    edges.reserve(mesh.linePositions.size());
+    for (std::size_t i = 0; i + 2 < mesh.linePositions.size(); i += 3) {
+        edges.push_back(static_cast<float>(mesh.linePositions[i + 0] - reference.x));
+        edges.push_back(static_cast<float>(mesh.linePositions[i + 1] - reference.y));
+        edges.push_back(static_cast<float>(mesh.linePositions[i + 2] - reference.z));
+    }
+    edgeVertexCount_ = static_cast<int>(edges.size() / 3);
     gl->glBindBuffer(GL_ARRAY_BUFFER, edgeVbo_);
-    gl->glBufferData(GL_ARRAY_BUFFER,
-                     static_cast<GLsizeiptr>(mesh.linePositions.size() * sizeof(float)),
-                     mesh.linePositions.empty() ? nullptr : mesh.linePositions.data(),
-                     GL_DYNAMIC_DRAW);
+    gl->glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(edges.size() * sizeof(float)),
+                     edges.empty() ? nullptr : edges.data(), GL_DYNAMIC_DRAW);
 
     gl->glBindBuffer(GL_ARRAY_BUFFER, 0);
 }

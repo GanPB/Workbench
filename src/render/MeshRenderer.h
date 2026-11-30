@@ -18,9 +18,13 @@ class QOpenGLFunctions_3_3_Core;
 class MeshRenderer {
 public:
     bool initialize(QOpenGLFunctions_3_3_Core* gl);
-    /// Faces listed here are tinted as the selection/hover cue.
+    /// Faces listed here are tinted as the selection/hover cue. Positions are
+    /// packed relative to `reference`, which must be the point the view matrix
+    /// was built around (`Camera::viewMatrixRelative`), so the float buffers
+    /// keep their precision far from the world origin.
     void setMesh(QOpenGLFunctions_3_3_Core* gl, const wb::RenderMesh& mesh,
-                 const std::vector<int>& highlightedFaces = {});
+                 const std::vector<int>& highlightedFaces = {},
+                 const glm::dvec3& reference = glm::dvec3(0.0));
     void draw(QOpenGLFunctions_3_3_Core* gl, const glm::mat4& viewProjection);
 
     /// X-ray: faces turn glassy and stop hiding the edges behind them, so the

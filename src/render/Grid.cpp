@@ -77,10 +77,11 @@ const char* kLineVertexShader = R"(#version 330 core
 layout(location = 0) in vec3 aPos;
 layout(location = 1) in vec4 aColor;
 uniform mat4 uViewProj;
+uniform vec3 uOrigin;   // world point the view matrix was built around
 out vec4 vColor;
 void main()
 {
-    gl_Position = uViewProj * vec4(aPos, 1.0);
+    gl_Position = uViewProj * vec4(aPos - uOrigin, 1.0);
     vColor = aColor;
 }
 )";
@@ -219,9 +220,11 @@ bool Grid::buildAxes(QOpenGLFunctions_3_3_Core* gl)
 }
 
 void Grid::draw(QOpenGLFunctions_3_3_Core* gl, const glm::mat4& viewProjection,
-                const glm::dvec3& focus, double viewHeight)
+                const glm::dvec3& focus, double viewHeight, const glm::dvec3& reference)
 {
     const double height = std::max(viewHeight, 1e-9);
+    // Positions are built around the reference the view matrix was made for.
+    const glm::dvec3 localFocus = focus - reference;
     const float spacing = static_cast<float>(spacingFor(height));
     const float extent = static_cast<float>(kExtentFactor * height);
     const float fadeStart = static_cast<float>(kFadeStartFactor * extent);
@@ -247,8 +250,8 @@ void Grid::draw(QOpenGLFunctions_3_3_Core* gl, const glm::mat4& viewProjection,
                            glm::value_ptr(viewProjection));
     planeProgram_.setUniformValue("uSpacing", spacing);
     planeProgram_.setUniformValue("uMajorEvery", kMajorEvery);
-    planeProgram_.setUniformValue("uFocus",
-                                  QVector2D(static_cast<float>(focus.x), static_cast<float>(focus.y)));
+    planeProgram_.setUniformValue(
+        "uFocus", QVector2D(static_cast<float>(localFocus.x), static_cast<float>(localFocus.y)));
     planeProgram_.setUniformValue("uExtent", extent);
     planeProgram_.setUniformValue("uFadeStart", fadeStart);
     planeProgram_.setUniformValue("uFadeEnd", fadeEnd);
@@ -265,6 +268,9 @@ void Grid::draw(QOpenGLFunctions_3_3_Core* gl, const glm::mat4& viewProjection,
     lineProgram_.bind();
     gl->glUniformMatrix4fv(lineProgram_.uniformLocation("uViewProj"), 1, GL_FALSE,
                            glm::value_ptr(viewProjection));
+    lineProgram_.setUniformValue("uOrigin", QVector3D(static_cast<float>(reference.x),
+                                                      static_cast<float>(reference.y),
+                                                      static_cast<float>(reference.z)));
     gl->glBindVertexArray(axisVao_);
     gl->glDrawArrays(GL_LINES, 0, axisVertexCount_);
     gl->glBindVertexArray(0);

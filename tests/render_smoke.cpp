@@ -103,8 +103,11 @@ int darkestLuminanceNear(const QImage& image, int px, int py, int radius = 1)
     return darkest;
 }
 
+/// `reference` must match the one the mesh buffers were packed around: the
+/// frame is drawn with `Camera::viewProjectionRelative(reference)`.
 void renderFrame(QOpenGLFunctions_3_3_Core& gl, Grid& grid, const Camera& camera,
-                 MeshRenderer* mesh = nullptr)
+                 MeshRenderer* mesh = nullptr, const glm::dvec3& reference = glm::dvec3(0.0),
+                 bool withGrid = true)
 {
     gl.glViewport(0, 0, kWidth, kHeight);
     gl.glClearColor(0.925f, 0.945f, 0.960f, 1.0f);
@@ -116,13 +119,16 @@ void renderFrame(QOpenGLFunctions_3_3_Core& gl, Grid& grid, const Camera& camera
                            GL_ONE_MINUS_SRC_ALPHA);
     gl.glLineWidth(1.0f);
 
-    glm::dvec3 gridFocus;
-    double gridHeight = 0.0;
-    camera.groundFrame(gridFocus, gridHeight);
-    grid.draw(&gl, camera.viewProjection(), gridFocus, gridHeight);
+    const glm::mat4 viewProjection = camera.viewProjectionRelative(reference);
+    if (withGrid) {
+        glm::dvec3 gridFocus;
+        double gridHeight = 0.0;
+        camera.groundFrame(gridFocus, gridHeight);
+        grid.draw(&gl, viewProjection, gridFocus, gridHeight, reference);
+    }
     if (mesh) {
-        mesh->draw(&gl, camera.viewProjection());
-        mesh->drawOverlay(&gl, camera.viewProjection());
+        mesh->draw(&gl, viewProjection);
+        mesh->drawOverlay(&gl, viewProjection);
     }
     gl.glFinish();
 }
@@ -428,6 +434,52 @@ int main(int argc, char** argv)
                         blank, kHeight - firstRow, enough ? "ok" : "GRID MISSING");
             ok = ok && enough;
         }
+    }
+
+    // --- Millimetre detail survives a model far from the origin --------------
+    // Regression test: the buffers were packed as float world positions and the
+    // view matrix carried the world offset, so the same box 5 km out lost its
+    // detail and no longer drew like the one at the origin.
+    {
+        const glm::dvec3 nearMin{0.0, 0.0, 0.0};
+        const glm::dvec3 nearMax{2.0, 2.0, 1.0};
+        const glm::dvec3 shift{5000.0, 5000.0, 0.0};
+        const glm::dvec3 nearCentre = 0.5 * (nearMin + nearMax);
+        const glm::dvec3 farCentre = nearCentre + shift;
+
+        Camera farCamera;
+        farCamera.setViewport(kWidth, kHeight);
+        farCamera.setTarget(farCentre);
+        // Close enough that one pixel is 0.05 mm: the float mantissa at 5 km is
+        // 0.5 mm, so a world-space float buffer cannot hold this view.
+        farCamera.setDistance(0.05);
+        Camera nearCamera = farCamera;
+        nearCamera.setTarget(nearCentre);
+
+        MeshRenderer preciseRenderer;
+        if (!preciseRenderer.initialize(&gl))
+            return fail("model shaders failed to build for the precision case");
+
+        preciseRenderer.setMesh(&gl, wb::triangulate(wb::makeBox(nearMin, nearMax)), {},
+                                nearCentre);
+        renderFrame(gl, grid, nearCamera, &preciseRenderer, nearCentre, false);
+        const QImage nearFrame = fbo.toImage().convertToFormat(QImage::Format_RGB32);
+        nearFrame.save(QStringLiteral("render_precision_near.png"));
+        const long nearDrawn = drawnPixels(nearFrame);
+
+        preciseRenderer.setMesh(&gl, wb::triangulate(wb::makeBox(nearMin + shift,
+                                                                 nearMax + shift)),
+                                {}, farCentre);
+        renderFrame(gl, grid, farCamera, &preciseRenderer, farCentre, false);
+        const QImage farFrame = fbo.toImage().convertToFormat(QImage::Format_RGB32);
+        farFrame.save(QStringLiteral("render_precision_far.png"));
+        const long farDrawn = drawnPixels(farFrame);
+
+        const double ratio = nearDrawn > 0 ? static_cast<double>(farDrawn) / nearDrawn : 0.0;
+        const bool closeEnough = nearDrawn > 5000 && std::abs(ratio - 1.0) < 0.02;
+        std::printf("render_smoke: model at the origin %ld px, at 5 km %ld px (%.3f): %s\n",
+                    nearDrawn, farDrawn, ratio, closeEnough ? "ok" : "DETAIL LOST");
+        ok = ok && closeEnough;
     }
 
     // --- Solid rendering: faces lit, edges darker ---------------------------

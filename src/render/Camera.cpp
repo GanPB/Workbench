@@ -273,6 +273,12 @@ glm::mat4 Camera::viewMatrix() const
     return glm::mat4(glm::lookAt(eye(), target_, glm::dvec3(0.0, 0.0, 1.0)));
 }
 
+glm::mat4 Camera::viewMatrixRelative(const glm::dvec3& reference) const
+{
+    return glm::mat4(glm::lookAt(eye() - reference, target_ - reference,
+                                 glm::dvec3(0.0, 0.0, 1.0)));
+}
+
 glm::mat4 Camera::projectionMatrix() const
 {
     const double a = aspect();
