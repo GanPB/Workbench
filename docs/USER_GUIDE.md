@@ -31,14 +31,17 @@ Launching Workbench opens a start window before the model canvas. It lists up to
 projects**, newest first, each as a card with a preview of the model inside it and the folder and
 date it was last changed. Double-click a card to open that project.
 
-- **New project** starts an empty document.
+- **New project** asks for a name and a folder, checks that the name is not already taken
+there, and creates the `.wb` file before opening it. The name becomes the file name; a missing
+`.wb` suffix is added and characters a file name cannot contain become dashes.
 - **Open project...** picks an existing `.wb` file.
 - Closing the start window quits Workbench.
 
 A project that has never been saved from this version has no preview yet; Workbench draws one from
 its geometry when the start window opens. If the file is damaged, or has nothing drawn in it, the
 card shows a plain cube placeholder instead. The list forgets projects whose files have been moved
-or deleted.
+or deleted. Cards are large and stay one or two to a row (three on a very wide window), and the
+window sizes itself to the rows it holds, so a short history does not leave the lower half empty.
 
 Passing a `.wb` file on the command line (`./build/workbench path/to/model.wb`) skips the start
 window and opens that project directly.
@@ -414,7 +417,8 @@ selection, and inside a component being edited it leaves the component.
 ## Files
 
 File -> New starts an empty document, Open and Save use Workbench's own `.wb` text format, and Save
-As picks a new path. Saving and opening a project add it to the start window's recent list, and the
+As picks a new path. A project started with New project in the start window already has its name and
+folder chosen. Saving and opening a project add it to the start window's recent list, and the
 preview there is refreshed from the viewport when the project is saved and when the window closes
 without unsaved changes. The file stores faces, loose edges, guide lines, text labels, groups, and
 components; undo history is not saved. Opening a malformed file leaves the current document

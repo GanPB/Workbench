@@ -1152,6 +1152,31 @@ bool MainWindow::openProject(const QString& path)
     return true;
 }
 
+bool MainWindow::createProject(const QString& path)
+{
+    if (path.isEmpty() || !maybeSave()) return false;
+
+    viewport_->document().clear();
+    viewport_->document().clearHistory();
+    currentPath_ = QFileInfo(path).absoluteFilePath();
+    savedRevision_ = viewport_->document().revision();
+
+    std::string error;
+    if (!wb::saveDocumentFile(viewport_->document(), currentPath_.toStdString(), &error)) {
+        QMessageBox::warning(this, tr("Workbench"),
+                             tr("Could not create that project.\n\n%1")
+                                 .arg(QString::fromStdString(error)));
+        currentPath_.clear();
+        return false;
+    }
+
+    updateWindowTitle();
+    viewport_->reloadDocument();
+    noteRecentProject(currentPath_);
+    refreshProperties();
+    return true;
+}
+
 void MainWindow::openDocument()
 {
     const QStringList paths = recentProjects();

@@ -14,13 +14,20 @@ server, so the window was launched and seen on screen rather than only compiled.
 
 - `src/ui/StartWindow.{h,cpp}` — a dialog listing up to eight recent projects as cards. A card
   holds a 16:10 preview, the file name, its folder and the date it was last changed; double-click
-  or Enter opens it. New accepts the dialog with no path, Open and a double-click accept with one,
-  and closing the window quits the app. `ProjectCardDelegate` draws the rounded surface, the
-  preview and the two text lines itself, and the grid is re-measured from the list's viewport so a
-  row fills the column (one to three cards); a project without a preview gets a drawn cube
-  placeholder on the same card. Both columns start with a matching section heading, which puts the
-  New button on the same line as the first row of cards; the action side is a plain column rather
-  than a tall bordered panel, which is what had left the two halves looking unrelated.
+  or Enter opens it. `ProjectCardDelegate` draws the rounded surface, the preview and the two text
+  lines itself. Cards stay large: one per row in a narrow window, two normally and three only on a
+  very wide one, never wider than 330 px; the count limits the columns too, so two projects are two
+  cards rather than two cards and an empty column. `fitHeightToCards` sizes the window to its card
+  rows (480–620 px, up to three rows before scrolling), which is what the first fill-the-width pass
+  got wrong: small cards, and a tall empty half under them. Both columns start with a matching
+  section heading, putting New on the same line as the first row of cards; the action side is a
+  plain column rather than a tall bordered panel. A project without a preview gets a drawn cube
+  placeholder on the same card.
+- The same file's `NewProjectDialog` asks for the project's **name** and **folder** (with Browse…)
+  before New project leaves the start window. The name is validated as a file name (separators and
+  characters the platforms disagree about become dashes, `.wb` is added), the folder must exist and
+  the target must not already be there, so a new project never overwrites an existing one. Cancel
+  returns to the start window with nothing written.
 - `src/ui/ProjectLibrary.{h,cpp}` — the memory the start window and the shell share.
   `recentProjects()` reads QSettings' `recentProjects`, dropping files that no longer exist and
   duplicates; `noteRecentProject()` moves a path to the front and caps the list at eight.
@@ -31,7 +38,9 @@ server, so the window was launched and seen on screen rather than only compiled.
   still gets a real picture. Renders that fail leave the placeholder and log the reason.
 - `MainWindow::openProject(path)` is public and is now the one load path: Open..., the start window
   and a command-line file all use it. It offers to save, loads, records the project in the recent
-  list and reloads the viewport. `saveDocument`/`saveDocumentAs` record it as well and then call
+  list and reloads the viewport. `MainWindow::createProject(path)` is its counterpart for a name
+  chosen in the start window: it clears the document, writes the empty project at that path, and
+  opens it, so the window has a real file name and a recent card from the first moment. `saveDocument`/`saveDocumentAs` record it as well and then call
   `capturePreview()`, which stores `Viewport::grabFramebuffer()` as the new preview; a clean close
   captures once more. A close that discards changes leaves the last saved preview alone, so the
   card cannot show geometry that is not on disk.
@@ -55,6 +64,9 @@ Checked on the session's display server, by screenshot:
   the repository's `projects/1.wb` showed the placeholder;
 - a `.wb` on the command line -> the main window opened it directly (Properties reported 6 faces,
   1000 x 1000 x 1000 mm) with no start window;
+- New project -> the name/folder prompt, then Create with the defaults wrote `Untitled.wb` at the
+  last project's folder (12 bytes, `workbench 5`), opened it with no faces, and put it at the top of
+  the recent list;
 - Ctrl+S in that window, sent with an XTEST helper against the xcb backend, replaced the 2.8 KB
   offscreen preview with an 80 KB viewport grab, and relaunching showed the new picture.
 

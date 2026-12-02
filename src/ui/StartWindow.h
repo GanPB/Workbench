@@ -20,9 +20,13 @@ class StartWindow : public QDialog {
 public:
     explicit StartWindow(QWidget* parent = nullptr);
 
-    /// The file the user chose, or an empty string for "New project". Only
-    /// meaningful when exec() returned Accepted.
+    /// The file the user chose: a recent or browsed project to open, or a new
+    /// project to create. Only meaningful when exec() returned Accepted.
     QString selectedProject() const { return selectedProject_; }
+
+    /// True when `selectedProject()` is a project to create rather than one to
+    /// open. The shell writes the empty document and opens it.
+    bool creatingProject() const { return creatingProject_; }
 
 protected:
     bool eventFilter(QObject* watched, QEvent* event) override;
@@ -31,14 +35,20 @@ private:
     void populateRecents();
     void openRecent(QListWidgetItem* item);
     void browseForProject();
-    /// Chooses how many cards fit across the recent column and sizes the grid
-    /// so a row fills it. Runs on every resize of the list's viewport, because
-    /// the scroll bar appearing changes the usable width.
+    /// Chooses how many large cards fit across the recent column and sizes the
+    /// grid to match. Runs on every resize of the list's viewport, because the
+    /// scroll bar appearing changes the usable width.
     void updateCardGrid();
+    /// Shrinks or grows the window so the card rows are what it holds, instead
+    /// of leaving the lower half empty when there are only one or two projects.
+    void fitHeightToCards(int columns);
 
     QListWidget* recentList_ = nullptr;
     QStackedWidget* recentStack_ = nullptr;
     QWidget* emptyPage_ = nullptr;
     QLabel* emptyState_ = nullptr;
+    int cardColumns_ = 2;
+    bool fittingHeight_ = false;
+    bool creatingProject_ = false;
     QString selectedProject_;
 };

@@ -1,28 +1,34 @@
 #include "StartWindow.h"
 
 #include <QAbstractItemView>
+#include <QDialogButtonBox>
 #include <QDir>
 #include <QEvent>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QFont>
-#include <QFrame>
 #include <QFontMetrics>
+#include <QFormLayout>
+#include <QFrame>
 #include <QHBoxLayout>
 #include <QImage>
 #include <QLabel>
+#include <QLineEdit>
 #include <QListView>
 #include <QListWidget>
+#include <QMessageBox>
 #include <QPainter>
 #include <QPainterPath>
 #include <QPushButton>
 #include <QStackedWidget>
+#include <QStandardPaths>
 #include <QStyledItemDelegate>
 #include <QStyleOptionViewItem>
 #include <QVBoxLayout>
 #include <QWidget>
 
 #include <algorithm>
+#include <cstdlib>
 
 #include "ProjectLibrary.h"
 
@@ -31,15 +37,25 @@ namespace {
 /// Card metrics. The card's width comes from the column; these are the parts
 /// that stay fixed. The preview keeps the cached image's 16:10 shape up to a
 /// cap, so a wide column shows a wider picture rather than a cropped one.
-constexpr int kCardMinWidth = 150;
+constexpr int kCardMinWidth = 210;
 constexpr int kCardGap = 10;
 /// Icon mode adds a little margin around each item on top of the gap; without
 /// this the last card in a row can overflow and wrap on its own.
 constexpr int kGridReserve = 16;
 constexpr int kCardPadding = 8;
-constexpr int kPreviewMaxHeight = 190;
+/// A single card wider than this stops reading as a card and starts looking
+/// like a banner; the row simply ends there. Wide windows get another column
+/// instead.
+constexpr int kCardMaxWidth = 330;
+constexpr int kPreviewMaxHeight = 170;
 constexpr int kCardTextHeight = 56;  // gap + name + rule + detail + bottom padding
 constexpr int kEmptyCardHeight = 180;
+/// Roughly the heading, the section label and the window margins above the
+/// first card row, plus the bottom margin. Used only to size the window to its
+/// cards; a few pixels either way does not matter.
+constexpr int kChromeHeight = 120;
+constexpr int kMinWindowHeight = 440;
+constexpr int kMaxWindowHeight = 620;
 
 int previewHeightForWidth(int cardWidth)
 {
@@ -201,6 +217,119 @@ QLabel* sectionLabel(const QString& text, QWidget* parent)
     return label;
 }
 
+/// Asks for a project name and folder before anything is created. Keeping the
+/// two apart is what makes the result predictable: a name is a file name, and
+/// the folder is where it lands, so the user is not expected to type a path.
+class NewProjectDialog : public QDialog {
+public:
+    NewProjectDialog(const QString& folder, QWidget* parent)
+        : QDialog(parent)
+    {
+        setWindowTitle(tr("New project"));
+        setObjectName(QStringLiteral("newProjectDialog"));
+        setModal(true);
+        setMinimumWidth(480);
+        setStyleSheet(QStringLiteral(
+            "#newProjectDialog { background: #eef1f6; }"
+            "QLabel#newProjectTitle { color: #273449; font-size: 20px; font-weight: 600; }"
+            "QLabel#newProjectHint { color: #7b8899; font-size: 12px; }"
+            "QPushButton#createProject { background: #3a60a8; color: #ffffff;"
+            "  border: 1px solid #30518f; border-radius: 8px; padding: 9px 16px;"
+            "  font-weight: 600; }"
+            "QPushButton#createProject:hover { background: #345992; }"));
+
+        auto* layout = new QVBoxLayout(this);
+        layout->setContentsMargins(26, 22, 26, 20);
+        layout->setSpacing(14);
+
+        auto* title = new QLabel(tr("New project"), this);
+        title->setObjectName(QStringLiteral("newProjectTitle"));
+        layout->addWidget(title);
+
+        auto* form = new QFormLayout();
+        form->setContentsMargins(0, 0, 0, 0);
+        form->setSpacing(9);
+        name_ = new QLineEdit(tr("Untitled"), this);
+        name_->selectAll();
+        folder_ = new QLineEdit(folder, this);
+        auto* browse = new QPushButton(tr("Browse…"), this);
+        auto* folderRow = new QHBoxLayout();
+        folderRow->setSpacing(8);
+        folderRow->addWidget(folder_, 1);
+        folderRow->addWidget(browse);
+        form->addRow(tr("Name"), name_);
+        form->addRow(tr("Folder"), folderRow);
+        layout->addLayout(form);
+
+        auto* hint = new QLabel(tr("The project is saved as a .wb file in this folder."), this);
+        hint->setObjectName(QStringLiteral("newProjectHint"));
+        hint->setWordWrap(true);
+        layout->addWidget(hint);
+
+        auto* buttons = new QDialogButtonBox(QDialogButtonBox::Cancel, this);
+        auto* create = buttons->addButton(tr("Create project"), QDialogButtonBox::AcceptRole);
+        create->setObjectName(QStringLiteral("createProject"));
+        create->setDefault(true);
+        buttons->button(QDialogButtonBox::Cancel)->setText(tr("Cancel"));
+        layout->addWidget(buttons);
+
+        connect(buttons, &QDialogButtonBox::accepted, this, &NewProjectDialog::accept);
+        connect(buttons, &QDialogButtonBox::rejected, this, &NewProjectDialog::reject);
+        connect(browse, &QPushButton::clicked, this, [this] {
+            const QString chosen = QFileDialog::getExistingDirectory(
+                this, tr("Choose a folder"), folder_->text());
+            if (!chosen.isEmpty()) folder_->setText(chosen);
+        });
+
+        name_->setFocus();
+    }
+
+    QString projectPath() const { return path_; }
+
+    void accept() override
+    {
+        QString name = name_->text().trimmed();
+        if (name.isEmpty()) {
+            warn(tr("Give the project a name."));
+            return;
+        }
+
+        // A name is a file name, not a path: separators and characters the
+        // platforms disagree about become dashes instead of building a folder.
+        for (QChar character : QStringLiteral("/\\:*?\"<>|"))
+            name.replace(character, QLatin1Char('-'));
+        if (!name.endsWith(QLatin1String(".wb"), Qt::CaseInsensitive))
+            name += QLatin1String(".wb");
+
+        const QDir directory(folder_->text().trimmed());
+        if (!directory.exists()) {
+            warn(tr("That folder does not exist. Pick an existing folder."));
+            return;
+        }
+
+        const QString candidate = directory.absoluteFilePath(name);
+        if (QFileInfo::exists(candidate)) {
+            warn(tr("A project called %1 already exists in that folder.").arg(name));
+            return;
+        }
+
+        path_ = candidate;
+        QDialog::accept();
+    }
+
+private:
+    void warn(const QString& message)
+    {
+        QMessageBox::warning(this, tr("New project"), message);
+        name_->setFocus();
+        name_->selectAll();
+    }
+
+    QLineEdit* name_ = nullptr;
+    QLineEdit* folder_ = nullptr;
+    QString path_;
+};
+
 }  // namespace
 
 StartWindow::StartWindow(QWidget* parent)
@@ -320,14 +449,25 @@ StartWindow::StartWindow(QWidget* parent)
     outer->addLayout(body, 1);
 
     connect(newButton, &QPushButton::clicked, this, [this] {
-        selectedProject_.clear();
+        const QStringList paths = recentProjects();
+        QString folder = paths.isEmpty()
+                             ? QStandardPaths::writableLocation(
+                                   QStandardPaths::DocumentsLocation)
+                             : QFileInfo(paths.first()).absolutePath();
+        if (folder.isEmpty() || !QFileInfo(folder).isDir()) folder = QDir::homePath();
+
+        NewProjectDialog dialog(folder, this);
+        if (dialog.exec() != QDialog::Accepted) return;
+
+        selectedProject_ = dialog.projectPath();
+        creatingProject_ = true;
         accept();
     });
     connect(openButton, &QPushButton::clicked, this, &StartWindow::browseForProject);
     connect(recentList_, &QListWidget::itemDoubleClicked, this, &StartWindow::openRecent);
     connect(recentList_, &QListWidget::itemActivated, this, &StartWindow::openRecent);
 
-        recentList_->viewport()->installEventFilter(this);
+    recentList_->viewport()->installEventFilter(this);
     updateCardGrid();
     populateRecents();
 }
@@ -346,18 +486,47 @@ void StartWindow::updateCardGrid()
     const int available = recentList_->viewport()->width();
     if (available <= 0) return;
 
-    // Three cards at most: wider columns make each preview of a millimetre-scale
-    // sketch either huge or heavily cropped. Narrow windows fall back to fewer
-    // columns rather than one giant card.
+    // Cards stay large: two to a row on an ordinary window, one in a narrow
+    // one, three only when there is room to spare. A card that would be wider
+    // than the maximum stops there, and the extra columns are not created just
+    // to fill the width.
+    const int maxColumns = available >= 850 ? 3 : 2;
     int columns = (available - kGridReserve) / (kCardMinWidth + kCardGap);
-    columns = std::clamp(columns, 1, 3);
-    const int cellWidth =
-        (available - kGridReserve - (columns - 1) * kCardGap) / columns;
+    columns = std::clamp(columns, 1, maxColumns);
+    const int count = recentList_->count();
+    if (count > 0) columns = std::min(columns, count);
+
+    int cellWidth = (available - kGridReserve - (columns - 1) * kCardGap) / columns;
+    cellWidth = std::min(cellWidth, kCardMaxWidth);
 
     if (auto* delegate = static_cast<ProjectCardDelegate*>(recentList_->itemDelegate()))
         delegate->setCellWidth(cellWidth);
     recentList_->setGridSize(QSize(
         cellWidth, cardHeightForWidth(cellWidth - kCardGap) + kCardGap));
+
+    if (columns != cardColumns_) {
+        cardColumns_ = columns;
+        fitHeightToCards(columns);
+    }
+}
+
+void StartWindow::fitHeightToCards(int columns)
+{
+    if (fittingHeight_) return;
+
+    int desired = kMinWindowHeight;
+    if (recentList_ && recentStack_->currentWidget() == recentList_ &&
+        recentList_->count() > 0) {
+        const int rows = std::min(
+            3, (recentList_->count() + columns - 1) / std::max(1, columns));
+        desired = kChromeHeight + rows * recentList_->gridSize().height();
+    }
+    desired = std::clamp(desired, kMinWindowHeight, kMaxWindowHeight);
+
+    if (std::abs(desired - height()) <= 4) return;
+    fittingHeight_ = true;
+    resize(width(), desired);
+    fittingHeight_ = false;
 }
 
 void StartWindow::populateRecents()
@@ -376,6 +545,8 @@ void StartWindow::populateRecents()
     }
 
     recentStack_->setCurrentWidget(paths.isEmpty() ? emptyPage_ : recentList_);
+    updateCardGrid();
+    fitHeightToCards(cardColumns_);
 }
 
 void StartWindow::openRecent(QListWidgetItem* item)

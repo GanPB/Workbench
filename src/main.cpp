@@ -54,15 +54,20 @@ int main(int argc, char** argv)
     applyAppStyle(app);
 
     QString project = startupProject();
+    bool creatingProject = false;
     if (project.isEmpty()) {
         StartWindow start;
         if (start.exec() != QDialog::Accepted) return 0;
         project = start.selectedProject();
+        creatingProject = start.creatingProject();
     }
 
     MainWindow window;
     window.resize(1280, 800);
-    if (!project.isEmpty()) window.openProject(project);
+    if (creatingProject)
+        window.createProject(project);
+    else if (!project.isEmpty())
+        window.openProject(project);
     window.show();
 
     return app.exec();

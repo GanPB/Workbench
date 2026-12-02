@@ -40,6 +40,12 @@ public:
     /// false (and leaves the model alone) when the file cannot be read.
     bool openProject(const QString& path);
 
+    /// Starts an empty document and saves it at `path`, so a project made from
+    /// the start window is a real file with a name from the first moment.
+    /// Offers to save the current model first; a failed write clears the path
+    /// again rather than leaving the window claiming a file that is not there.
+    bool createProject(const QString& path);
+
 protected:
     bool eventFilter(QObject* watched, QEvent* event) override;
     void closeEvent(QCloseEvent* event) override;
