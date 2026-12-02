@@ -3007,21 +3007,63 @@ bool Mesh::scaleVertices(const std::vector<int>& vertices, const Vec3& pivot,
 {
     if (vertices.empty()) return false;
     for (int axis = 0; axis < 3; ++axis) {
-        if (!std::isfinite(factors[axis]) || factors[axis] <= kGeometryEpsilon) return false;
+        if (!std::isfinite(factors[axis]) ||
+            std::abs(factors[axis]) <= kGeometryEpsilon)
+            return false;
     }
 
     std::vector<int> moved;
     std::vector<Vec3> targets;
+    std::vector<Vec3> previous;
     moved.reserve(vertices.size());
     targets.reserve(vertices.size());
+    previous.reserve(vertices.size());
 
     for (int index : vertices) {
         if (index < 0 || index >= vertexCount()) return false;
         if (std::find(moved.begin(), moved.end(), index) != moved.end()) continue;
         moved.push_back(index);
+        previous.push_back(vertices_[index].position);
         targets.push_back(pivot + (vertices_[index].position - pivot) * factors);
     }
-    return applyVertexTargets(moved, targets);
+    if (!applyVertexTargets(moved, targets)) return false;
+
+    // A negative determinant mirrors the selection. The positions are right,
+    // but every fully moved face now winds the wrong way, which would leave the
+    // normals pointing into the solid. Rebuild those loops in reverse so the
+    // mirrored geometry keeps its outside out. A partly moved face would have
+    // been refused by the planarity guard above, so fully moved is enough.
+    if (factors.x * factors.y * factors.z >= 0.0) return true;
+
+    std::vector<char> movedFlag(static_cast<std::size_t>(vertexCount()), 0);
+    for (int index : moved) movedFlag[static_cast<std::size_t>(index)] = 1;
+
+    std::vector<std::vector<int>> loops = allLoops();
+    std::vector<std::vector<std::vector<int>>> holes(loops.size());
+    std::vector<int> faceIds(loops.size());
+    for (int face = 0; face < faceCount(); ++face) {
+        faceIds[face] = faceId(face);
+        holes[face] = faceLoops(face);
+        if (!holes[face].empty()) holes[face].erase(holes[face].begin());
+
+        const bool fullyMoved =
+            std::all_of(loops[face].begin(), loops[face].end(), [&movedFlag](int index) {
+                return movedFlag[static_cast<std::size_t>(index)] != 0;
+            });
+        if (!fullyMoved) continue;
+        std::reverse(loops[face].begin(), loops[face].end());
+        for (std::vector<int>& hole : holes[face]) std::reverse(hole.begin(), hole.end());
+    }
+
+    if (!rebuildFromLoops(loops, faceIds, &holes)) {
+        for (std::size_t i = 0; i < moved.size(); ++i)
+            vertices_[moved[i]].position = previous[i];
+        for (int face = 0; face < faceCount(); ++face)
+            faces_[face].normal = loopNormal(vertices_, faceLoop(face));
+        rebuildSpatialHash();
+        return false;
+    }
+    return true;
 }
 
 bool Mesh::applyVertexTargets(const std::vector<int>& vertices, const std::vector<Vec3>& targets)

@@ -824,10 +824,25 @@ bool Document::moveFaces(const std::vector<int>& faces, const Vec3& delta)
     return true;
 }
 
-bool Document::moveVertices(const std::vector<int>& vertices, const Vec3& delta)
+bool Document::moveVertices(const std::vector<int>& vertices, const Vec3& delta,
+                            const std::vector<int>& segments)
 {
+    if (glm::length(delta) <= kGeometryEpsilon) return false;
+
     const Snapshot before = snapshot();
-    if (!mesh_.moveVertices(vertices, delta)) return false;
+    if (!vertices.empty() && !mesh_.moveVertices(vertices, delta)) return false;
+
+    bool changed = !vertices.empty();
+    std::vector<int> moved;
+    for (int index : segments) {
+        if (index < 0 || index >= static_cast<int>(looseEdges_.size())) continue;
+        if (std::find(moved.begin(), moved.end(), index) != moved.end()) continue;
+        moved.push_back(index);
+        looseEdges_[index].a += delta;
+        looseEdges_[index].b += delta;
+        changed = true;
+    }
+    if (!changed) return false;
 
     record(before);
     touch();
@@ -835,10 +850,36 @@ bool Document::moveVertices(const std::vector<int>& vertices, const Vec3& delta)
 }
 
 bool Document::rotateVertices(const std::vector<int>& vertices, const Vec3& pivot, const Vec3& axis,
-                              double angle)
+                              double angle, const std::vector<int>& segments)
 {
+    if (!std::isfinite(angle) || std::abs(angle) <= kGeometryEpsilon ||
+        glm::length(axis) <= kGeometryEpsilon)
+        return false;
+
     const Snapshot before = snapshot();
-    if (!mesh_.rotateVertices(vertices, pivot, axis, angle)) return false;
+    if (!vertices.empty() && !mesh_.rotateVertices(vertices, pivot, axis, angle)) return false;
+
+    const Vec3 normal = glm::normalize(axis);
+    const double cosine = std::cos(angle);
+    const double sine = std::sin(angle);
+    const auto rotated = [&](const Vec3& point) {
+        const Vec3 relative = point - pivot;
+        return pivot + relative * cosine + glm::cross(normal, relative) * sine +
+               normal * (glm::dot(normal, relative) * (1.0 - cosine));
+    };
+
+    bool changed = !vertices.empty();
+    std::vector<int> moved;
+    for (int index : segments) {
+        if (index < 0 || index >= static_cast<int>(looseEdges_.size())) continue;
+        if (std::find(moved.begin(), moved.end(), index) != moved.end()) continue;
+        moved.push_back(index);
+        Segment& line = looseEdges_[index];
+        line.a = rotated(line.a);
+        line.b = rotated(line.b);
+        changed = true;
+    }
+    if (!changed) return false;
 
     record(before);
     touch();
@@ -851,10 +892,33 @@ bool Document::scaleVertices(const std::vector<int>& vertices, const Vec3& pivot
 }
 
 bool Document::scaleVertices(const std::vector<int>& vertices, const Vec3& pivot,
-                             const Vec3& factors)
+                             const Vec3& factors, const std::vector<int>& segments)
 {
+    for (int axis = 0; axis < 3; ++axis) {
+        if (!std::isfinite(factors[axis]) || std::abs(factors[axis]) <= kGeometryEpsilon)
+            return false;
+    }
+
     const Snapshot before = snapshot();
-    if (!mesh_.scaleVertices(vertices, pivot, factors)) return false;
+    const SelectionIds selected = selectionIds();
+    if (!vertices.empty() && !mesh_.scaleVertices(vertices, pivot, factors)) return false;
+    // A mirrored scale rebuilds the winding, so half-edge indices can move;
+    // remap the selection through its stable ids. Face and vertex indices also
+    // survive a normal scale unchanged, so doing this always is safe.
+    reconcileEntities(selected);
+
+    bool changed = !vertices.empty();
+    std::vector<int> moved;
+    for (int index : segments) {
+        if (index < 0 || index >= static_cast<int>(looseEdges_.size())) continue;
+        if (std::find(moved.begin(), moved.end(), index) != moved.end()) continue;
+        moved.push_back(index);
+        Segment& line = looseEdges_[index];
+        line.a = pivot + (line.a - pivot) * factors;
+        line.b = pivot + (line.b - pivot) * factors;
+        changed = true;
+    }
+    if (!changed) return false;
 
     record(before);
     touch();

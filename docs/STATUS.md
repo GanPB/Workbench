@@ -2,9 +2,112 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
-Last updated: 2026-12-01 (session 110: the app seen and used on a real display; one area readout fixed)
+Last updated: 2026-12-01 (session 112: every tool gap from the audit closed)
 Current milestone: **M1–M6 — done**, feature-complete against the v1 scope in PROJECT_GUIDE §2
 Next milestone: close the remaining 1.0 gates below, then reusable component instances
+
+## Session 112 — the tool gaps closed
+
+Session 111's audit left six gaps. All six are fixed:
+
+- **Offset can be corrected after commit.** `OffsetTool` keeps the face, distance, boundary and
+  revision of the offset it just made, the way push/pull does. Typing before the next face pick
+  undoes that offset and re-applies the new distance; an unrelated edit in between closes the
+  window instead of being undone. `previewDistance` draws the corrected loop.
+- **A camera move no longer changes a live drag.** Offset, fillet, rotate and scale now remember
+  the last pointer screen position and skip the measurement when a hover refresh was caused by
+  orbit, pan or zoom. Push/pull already worked this way. The value stays with the pointer.
+- **Drawn lines transform with the selection.** `Document::moveVertices`, `rotateVertices` and
+  `scaleVertices` take the selected loose lines and transform them in the same undo step, so a
+  mixed selection cannot come apart. The Move tool also picks a drawn line directly, and its
+  prompt, preview, floor clamp and distance path include it. Rotate and Scale carry line
+  selections through their pivot and reference flows; the scale handles are sized from the
+  lines when they are the whole selection.
+- **A scale handle crosses its pivot and mirrors.** The handle factor is allowed to go negative
+  (with a small dead band at zero), and `Mesh::scaleVertices` accepts a negative determinant.
+  The mirrored faces are rebuilt with reversed winding so their normals still point out, and
+  `Document` remaps the selection through stable ids because the rebuild renumbers half-edges.
+  The Scale tool also re-resolves its selected edges by id after the commit.
+- **The circle's side count applies to a typed resize.** `12s` after committing a circle now
+  rebuilds that circle with 12 sides when its radius is corrected, not the count it was drawn
+  with.
+- **The arc accepts a typed bulge.** After the start and end clicks, a typed length sets the
+  distance from the chord, on the side the cursor is already on, and commits. It previews while
+  typing and is one undo step.
+
+### Verification
+
+```
+cmake --build build        -> succeeds, no compiler warnings
+ctest --output-on-failure  -> 6/6 passed
+```
+
+New `tools_test` cases cover the offset correction and its revision guard, a camera orbit during a
+live offset and rotation, line move/rotate/scale with one undo step each, a mirrored scale handle
+with outward normals, a typed circle resize with a new side count, and a typed arc bulge.
+
+### Limits
+
+- Mirroring is a whole-face operation: the kernel refuses a negative scale when only part of a
+  face's vertices are selected, because that would flip the face against its neighbours.
+- The typed arc was checked on the live display (`500` after two clicks left an 18-segment arc);
+  the typed offset retry is covered through `OffsetTool` but was not driven live.
+
+## Session 111 — every tool audited, four defects fixed
+
+Read every tool's state machine (`Line`, `Rectangle`, `Circle`/`Polygon`, `Arc`, `Move`, `Offset`,
+`Fillet`, `Rotate`, `Scale`, `Tape Measure`, `Text`, `Eraser`, `Push/Pull`), the selection tool's
+picking order, the viewport's hover and typed-input routing, and the tests that cover them, then
+drove the suspicious paths on `DISPLAY=:1`.
+
+Fixed:
+
+- **The eraser took the face under a drawn line.** `findTarget` checked the face before the loose
+  edges, so a line drawn on a plate could only ever erase the plate; the live run reproduced it.
+  Loose edges are now picked before the face, with the same hidden-behind test mesh edges use, and
+  the face tint is suppressed whenever a line, guide, label, point, or mesh edge is the target.
+- **Arc typed input went to push/pull.** `submitMeasurement` had no `Arc` branch, so typing mid-arc
+  fell through to the push/pull fallback and answered "Click a face first." It now says "Arc takes
+  three clicks; there is nothing to type.", checked in the running window.
+- **A fillet refusal stayed on the status line.** Hovering a different edge after a refused radius
+  kept the old sentence until the next click. A hovered edge now starts a new attempt and clears it.
+- **A refused typed push/pull correction lost its reason.** `resizeLast` discarded the kernel's
+  refusal, so the status line fell back to "type a new distance". It now keeps the reason, like a
+  refused drag does.
+- **Escape during a scale-handle drag left the drag latched.** `resetToolActions` now clears
+  `draggingScaleHandle_` along with the tools.
+
+Found and left alone, in rough priority order:
+
+- **Offset has no typed-correction window.** Rectangle, circle, line, and push/pull all let a typed
+  value adjust the shape just committed; an offset ends at its click and needs a new face pick.
+- **Camera motion re-measures a live drag in offset, fillet, rotate, and scale.** Push/pull guards
+  against a hover refresh with an unchanged screen point; the others use the new projection against
+  the old cursor position, so orbiting under a still pointer changes the value.
+- **Move, rotate, and scale ignore drawn lines.** They carry faces, mesh edges, vertices, and (for
+  move) points only; a line in the same selection stays where it is, even though the selection still
+  lists it.
+- **Scale handles cannot pass the pivot.** The drag factor is clamped to 0.01, so a handle can shrink
+  but never mirror through the fixed side.
+- **A typed circle radius after commit uses the old side count.** `12s` changes the next circle, not
+  the size correction of the last one.
+- **Arc has no typed bulge or radius.** Only clicks place the third point.
+
+### Verification
+
+```
+cmake --build build        -> succeeds, no compiler warnings
+ctest --output-on-failure  -> 6/6 passed
+./build/tools_test         -> all checks passed, including two new cases
+typing 500 with Arc active -> "Arc takes three clicks; there is nothing to type." in the status bar
+```
+
+### Limits
+
+- The eraser and scale-handle fixes are covered by tests and review respectively; only the Arc
+  message was exercised on the live display, and the scale-handle Escape fix has no test.
+- This was a read-and-exercise audit of the tools, not an exhaustive matrix of every modifier and
+  zoom level; the gaps above are what the read and the live pass found.
 
 ## Session 110 — the app seen and used on a real display
 

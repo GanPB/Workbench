@@ -3140,6 +3140,15 @@ void circleSideCountCanBeSet()
     check(document.mesh().vertexCount() == 12, "12 sides give 12 vertices, got " +
                                                    std::to_string(document.mesh().vertexCount()));
     checkValid(document, "after a 12-sided circle");
+
+    // The side count typed after the commit applies to the typed resize too.
+    circle.setSegments(8);
+    check(circle.hasLastRadius(), "the committed circle still accepts a typed radius");
+    check(circle.applyRadius(1.5), "the typed radius rebuilds the circle");
+    check(document.mesh().vertexCount() == 8,
+          "the resized circle uses the new side count, got " +
+              std::to_string(document.mesh().vertexCount()));
+    checkValid(document, "after a typed resize with a new side count");
 }
 
 /// Stable ids carry a selection across an edit that renumbers faces, and group
@@ -3383,6 +3392,14 @@ void filletToolRoundsAnEdge()
     check(refused.find("refused") != std::string::npos,
           "the status line explains the refusal, got: " + refused);
     checkValid(document, "a refused fillet leaves the mesh valid");
+
+    // Hovering an edge starts a new attempt, so the old refusal must not stay on
+    // the status line until the next click.
+    tool.hover(query);
+    check(tool.hoveredEdge() >= 0, "an edge is hovered after the refusal");
+    const std::string retry = tool.prompt(wb::Unit::Millimeter);
+    check(retry.find("refused") == std::string::npos,
+          "hovering a new edge clears the last refusal, got: " + retry);
 }
 
 /// A transform with no effect must not be recorded as an undo step or bump the
@@ -4583,6 +4600,270 @@ void aLiftLandsOnAFace()
     checkValid(document, "after a lift onto a face");
 }
 
+/// A drawn line on a face is erased as a line. The eraser used to take the face
+/// first, so a line drawn on a plate could only ever remove the plate.
+void eraserTakesADrawnLineOnAFace()
+{
+    wb::Document document;
+    Camera camera = testCamera();
+
+    document.addFace({wb::Vec3(0.0, 0.0, 2.0), wb::Vec3(4.0, 0.0, 2.0),
+                      wb::Vec3(4.0, 4.0, 2.0), wb::Vec3(0.0, 4.0, 2.0)});
+    wb::LineTool line(document);
+    line.activate();
+    check(!line.click(queryAt(camera, document, wb::Vec3(1.0, 1.0, 2.0))),
+          "the line starts on the plate");
+    check(line.click(queryAt(camera, document, wb::Vec3(3.0, 1.0, 2.0))),
+          "the line is drawn on the plate");
+    check(document.looseEdges().size() == 1, "the line stays loose on the face");
+
+    wb::EraserTool eraser(document);
+    eraser.activate();
+    const wb::InferQuery over = queryAt(camera, document, wb::Vec3(2.0, 1.0, 2.0));
+    eraser.hover(over);
+    check(eraser.hoveredLooseEdge() == 0,
+          "the eraser hovers the drawn line, got " +
+              std::to_string(eraser.hoveredLooseEdge()));
+    check(eraser.click(over), "clicking removes the line");
+    check(document.looseEdges().empty(), "the line is gone");
+    check(document.mesh().faceCount() == 1, "the plate survives");
+    check(document.undo(), "the erase is undoable");
+    check(document.looseEdges().size() == 1, "undo brings the line back");
+}
+
+/// A typed correction of the last pull is refused for a reason too; the status
+/// line should say why, not fall back to "type a new distance".
+void aRefusedTypedResizeSaysWhy()
+{
+    Camera camera = testCamera();
+
+    wb::Document document;
+    document.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(4.0, 0.0, 0.0),
+                      wb::Vec3(4.0, 4.0, 0.0), wb::Vec3(0.0, 4.0, 0.0)});
+    check(document.extrudeFace(0, 2.0) >= 0, "the plate becomes a box");
+
+    wb::PushPullTool tool(document);
+    tool.activate();
+    const wb::InferQuery top = queryAt(camera, document, wb::Vec3(2.0, 2.0, 2.0));
+    check(!tool.click(top), "the top face is selected");
+    check(tool.applyDistance(1.0), "the top is pulled to three metres");
+    check(tool.hasLastDistance(), "the pull can still be corrected");
+
+    check(!tool.applyDistance(-4.0), "a typed correction through the box is refused");
+    const std::string prompt = tool.prompt(wb::Unit::Millimeter);
+    check(prompt.find("refused") != std::string::npos,
+          "the status line explains the refusal, got: " + prompt);
+    check(document.mesh().faceCount() == 6, "the refused correction left the box as it was");
+}
+
+/// A scale handle dragged past the opposite side mirrors the selection. The
+/// kernel reverses the face winding, or the mirrored solid would render inside
+/// out.
+void scaleHandleCanMirrorThroughThePivot()
+{
+    wb::Document document;
+    document.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(2.0, 0.0, 0.0),
+                      wb::Vec3(2.0, 2.0, 0.0), wb::Vec3(0.0, 2.0, 0.0)});
+    check(document.extrudeFace(0, 2.0) >= 0, "the plate becomes a cube");
+    check(document.mesh().faceCount() == 6, "the cube has six faces");
+
+    std::vector<int> faces;
+    for (int face = 0; face < document.mesh().faceCount(); ++face) faces.push_back(face);
+
+    wb::ScaleTool tool(document);
+    tool.activate();
+    tool.setSelection(faces, {}, {});
+    check(tool.beginHandle(wb::Vec3(0.0, 0.0, 0.0)), "a scale handle starts a drag");
+    check(tool.previewHandleFactor(0, -1.0), "a negative handle factor previews");
+    check(tool.commitHandle(), "the mirrored scale commits");
+    check(document.mesh().faceCount() == 6, "the mirrored cube still has six faces");
+    check(document.mesh().vertexCount() == 8, "the mirrored cube keeps eight corners");
+
+    bool mirrored = true;
+    for (const wb::Vertex& vertex : document.mesh().vertices())
+        if (vertex.position.x > 1e-9) mirrored = false;
+    check(mirrored, "every corner moved to the other side of the pivot");
+
+    int top = -1;
+    for (int face = 0; face < document.mesh().faceCount(); ++face) {
+        if (near(document.mesh().faceCenter(face).z, 2.0, 1e-9) &&
+            std::abs(document.mesh().faceNormal(face).z) > 0.9)
+            top = face;
+    }
+    check(top >= 0, "the top face is found after the mirror");
+    check(document.mesh().faceNormal(top).z > 0.99,
+          "the mirrored top still faces up, got z " +
+              std::to_string(document.mesh().faceNormal(top).z));
+    checkValid(document, "after a mirrored scale");
+
+    check(document.undo(), "the mirror is one undo step");
+    double highestX = -1.0;
+    for (const wb::Vertex& vertex : document.mesh().vertices())
+        highestX = std::max(highestX, vertex.position.x);
+    check(near(highestX, 2.0, 1e-9), "undo restores the unmirrored cube");
+}
+
+/// A typed distance corrects the offset just committed, and an unrelated edit
+/// in between closes the correction window instead of undoing that edit.
+void offsetCanBeCorrectedAfterCommit()
+{
+    Camera camera = testCamera();
+    wb::Document document;
+    document.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(2.0, 0.0, 0.0),
+                      wb::Vec3(2.0, 2.0, 0.0), wb::Vec3(0.0, 2.0, 0.0)});
+
+    wb::OffsetTool offset(document);
+    offset.activate();
+    offset.click(queryAt(camera, document, wb::Vec3(1.0, 1.0, 0.0)));
+    check(offset.applyDistance(-0.25), "a first inward offset commits");
+    check(offset.hasLastDistance(), "the committed offset accepts a typed distance");
+    check(document.mesh().faceCount() == 5, "the ring and inner face are built");
+
+    check(offset.previewDistance(-0.5), "a typed correction previews");
+    check(offset.applyDistance(-0.5), "a typed correction replaces the offset");
+    check(document.mesh().faceCount() == 5, "the correction replaces rather than stacks");
+    check(near(area(document), 4.0, 1e-9), "the corrected ring still tiles the face, got " +
+                                               std::to_string(area(document)));
+    check(offset.prompt(wb::Unit::Millimeter).find("adjust") != std::string::npos,
+          "the prompt offers another correction");
+
+    check(document.addFace({wb::Vec3(5.0, 5.0, 0.0), wb::Vec3(6.0, 5.0, 0.0),
+                            wb::Vec3(6.0, 6.0, 0.0), wb::Vec3(5.0, 6.0, 0.0)}),
+          "an unrelated face is added");
+    check(!offset.applyDistance(-0.25),
+          "a correction after another edit is refused instead of undoing it");
+    checkValid(document, "after an offset and its correction");
+}
+
+/// Dragging or orbiting the camera while a value is live refreshes the hover.
+/// The value must follow the pointer, not the new projection.
+void aCameraMoveDoesNotChangeALiveDrag()
+{
+    Camera camera = testCamera();
+    wb::Document document;
+    document.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(4.0, 0.0, 0.0),
+                      wb::Vec3(4.0, 4.0, 0.0), wb::Vec3(0.0, 4.0, 0.0)});
+
+    wb::OffsetTool offset(document);
+    offset.activate();
+    offset.click(queryAt(camera, document, wb::Vec3(1.0, 1.0, 0.0)));
+
+    glm::dvec2 screen{0.0};
+    check(camera.project(wb::Vec3(2.0, 1.0, 0.0), screen), "the live offset point projects");
+    offset.hover(queryAtScreen(camera, document, screen));
+    const double before = offset.distance();
+    check(std::abs(before) > 1e-6, "the offset has a live value");
+
+    camera.orbit(0.35, 0.1);
+    offset.hover(queryAtScreen(camera, document, screen));
+    check(near(offset.distance(), before, 1e-12),
+          "orbiting keeps the offset at the pointer, got " +
+              std::to_string(offset.distance()) + " from " + std::to_string(before));
+
+    wb::RotateTool rotate(document);
+    rotate.activate();
+    rotate.setSelection({0}, {}, {});
+    rotate.click(queryAt(camera, document, wb::Vec3(1.0, 1.0, 0.0)));
+    check(rotate.hasPivot(), "the rotate pivot is set");
+
+    glm::dvec2 angleScreen{0.0};
+    check(camera.project(wb::Vec3(1.0, 2.0, 0.0), angleScreen), "the angle point projects");
+    rotate.hover(queryAtScreen(camera, document, angleScreen));
+    const double angle = rotate.angle();
+    check(std::abs(angle) > 1e-6, "the rotation has a live angle");
+
+    camera.orbit(0.35, 0.1);
+    rotate.hover(queryAtScreen(camera, document, angleScreen));
+    check(near(rotate.angle(), angle, 1e-12),
+          "orbiting keeps the rotation at the pointer, got " +
+              std::to_string(rotate.angle()) + " from " + std::to_string(angle));
+}
+
+/// A drawn line is real geometry: move, rotate and scale carry it with the rest
+/// of the selection, in the same undo step.
+void drawnLinesTransformWithTheSelection()
+{
+    wb::Document document;
+    Camera camera = testCamera();
+
+    wb::LineTool line(document);
+    line.activate();
+    check(!line.click(queryAt(camera, document, wb::Vec3(1.0, 1.0, 0.0))),
+          "the line starts on the ground");
+    check(line.click(queryAt(camera, document, wb::Vec3(3.0, 1.0, 0.0))),
+          "the line is drawn");
+    check(document.looseEdges().size() == 1, "the line is a loose edge");
+
+    wb::MoveTool move(document);
+    move.activate();
+    move.setSelection({}, {}, {}, {}, {0});
+    check(!move.click(queryAt(camera, document, wb::Vec3(1.0, 1.0, 0.0))),
+          "the move base point is set");
+    move.hover(queryAt(camera, document, wb::Vec3(2.0, 1.0, 0.0)));
+    check(move.applyDistance(1.0), "a typed move carries the line");
+    check(near(document.looseEdges()[0].a.x, 2.0, 1e-6) &&
+              near(document.looseEdges()[0].b.x, 4.0, 1e-6),
+          "both ends moved one metre");
+    check(document.undo(), "the move is one undo step");
+    check(near(document.looseEdges()[0].a.x, 1.0, 1e-6), "undo restores the line");
+
+    wb::RotateTool rotate(document);
+    rotate.activate();
+    rotate.setSelection({}, {}, {}, {0});
+    check(!rotate.click(queryAt(camera, document, wb::Vec3(2.0, 1.0, 0.0))),
+          "the rotate pivot is set on the line");
+    check(rotate.applyAngle(3.14159265358979323846 / 2.0), "the line rotates");
+    const wb::Segment& turned = document.looseEdges()[0];
+    check(near(turned.a.x, 2.0, 1e-6) && near(turned.b.x, 2.0, 1e-6) &&
+              near(std::min(turned.a.y, turned.b.y), 0.0, 1e-6) &&
+              near(std::max(turned.a.y, turned.b.y), 2.0, 1e-6),
+          "the line turned a quarter turn about the pivot");
+    check(document.undo(), "the rotation is one undo step");
+
+    wb::ScaleTool scale(document);
+    scale.activate();
+    scale.setSelection({}, {}, {}, {0});
+    check(!scale.click(queryAt(camera, document, wb::Vec3(1.0, 1.0, 0.0))),
+          "the scale pivot is set");
+    check(!scale.click(queryAt(camera, document, wb::Vec3(3.0, 1.0, 0.0))),
+          "the scale reference is set");
+    check(scale.applyFactor(2.0), "the line scales");
+    check(near(glm::distance(document.looseEdges()[0].a, document.looseEdges()[0].b), 4.0,
+               1e-6),
+          "the line doubled in length");
+    check(document.undo(), "the scale is one undo step");
+    check(near(glm::distance(document.looseEdges()[0].a, document.looseEdges()[0].b), 2.0,
+               1e-6),
+          "undo restores the line's length");
+}
+
+/// The arc accepts a typed bulge distance after its start and end clicks.
+void typedArcBulge()
+{
+    wb::Document document;
+    Camera camera = testCamera();
+
+    wb::ArcTool arc(document);
+    arc.activate();
+    check(!arc.click(queryAt(camera, document, wb::Vec3(-1.0, 0.0, 0.0))),
+          "the arc start is placed");
+    check(!arc.click(queryAt(camera, document, wb::Vec3(1.0, 0.0, 0.0))),
+          "the arc end is placed");
+    check(!arc.applyBulge(0.0), "a zero bulge is refused");
+    check(arc.applyBulge(1.0), "a typed bulge commits the arc");
+    check(!document.looseEdges().empty(), "the arc leaves a sampled chain");
+
+    bool peak = false;
+    for (const wb::Segment& segment : document.looseEdges()) {
+        for (const wb::Vec3& point : {segment.a, segment.b}) {
+            if (near(point.x, 0.0, 1e-6) && near(point.y, 1.0, 1e-6)) peak = true;
+        }
+    }
+    check(peak, "the typed bulge puts the arc peak one metre off the chord");
+    check(document.undo(), "the typed arc is undoable");
+    check(document.looseEdges().empty(), "undo removes the arc");
+}
+
 /// A push/pull the kernel refuses says why, the way a refused fillet does.
 void aRefusedPushSaysWhy()
 {
@@ -4691,6 +4972,13 @@ int main()
     eraserErasesAGuideInFrontOfAFace();
     aLiftLandsOnAFace();
     aRefusedPushSaysWhy();
+    eraserTakesADrawnLineOnAFace();
+    aRefusedTypedResizeSaysWhy();
+    offsetCanBeCorrectedAfterCommit();
+    scaleHandleCanMirrorThroughThePivot();
+    aCameraMoveDoesNotChangeALiveDrag();
+    drawnLinesTransformWithTheSelection();
+    typedArcBulge();
 
     if (g_failures == 0) {
         std::printf("tools_test: all checks passed\n");

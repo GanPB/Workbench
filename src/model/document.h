@@ -115,9 +115,10 @@ public:
     /// the kernel refuses it (a neighbour would be left non-planar).
     bool moveFaces(const std::vector<int>& faces, const Vec3& delta);
 
-    /// Move: translates the given mesh vertices by `delta` as one undo step.
-    /// Connected faces are kept planar or the edit is refused.
-    bool moveVertices(const std::vector<int>& vertices, const Vec3& delta);
+    /// Move: translates the given mesh vertices and drawn lines by `delta` as
+    /// one undo step. Connected faces are kept planar or the edit is refused.
+    bool moveVertices(const std::vector<int>& vertices, const Vec3& delta,
+                      const std::vector<int>& segments = {});
 
     /// Eraser. A face takes its private edges with it; a loose edge is dropped
     /// on its own.
@@ -133,16 +134,17 @@ public:
     /// Returns true when the model changed.
     bool addEdge(const Vec3& a, const Vec3& b);
 
-    /// Rotate: turns the given vertices around the line through `pivot` along
-    /// `axis` by `angle` radians, as one undo step.
+    /// Rotate: turns the given vertices and drawn lines around the line through
+    /// `pivot` along `axis` by `angle` radians, as one undo step.
     bool rotateVertices(const std::vector<int>& vertices, const Vec3& pivot, const Vec3& axis,
-                        double angle);
+                        double angle, const std::vector<int>& segments = {});
 
     /// Scale: scales the given vertices uniformly about `pivot`, as one step.
     bool scaleVertices(const std::vector<int>& vertices, const Vec3& pivot, double factor);
-    /// Scale along the world axes (X, Y, Z multipliers), as one step.
+    /// Scale along the world axes (X, Y, Z multipliers), as one step. Drawn
+    /// lines scale with the mesh vertices when they are given.
     bool scaleVertices(const std::vector<int>& vertices, const Vec3& pivot,
-                       const Vec3& factors);
+                       const Vec3& factors, const std::vector<int>& segments = {});
 
     /// Eraser on the current selection, as one undo step. Deleting the endpoint
     /// of a line drawn across a face dissolves that line and heals the faces; a

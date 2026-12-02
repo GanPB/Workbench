@@ -696,6 +696,9 @@ const std::vector<wb::Vec3>& Viewport::activePreview() const
 void Viewport::resetToolActions()
 {
     emit measurementReset();
+    // A scale handle drag is part of a tool action; abandoning the action must
+    // also drop the drag, or the next mouse move keeps feeding a dead handle.
+    draggingScaleHandle_ = false;
     axisLock_ = -1;
     hoverSnap_ = wb::SnapHit{};
     snapLabelTimer_.stop();
@@ -766,17 +769,18 @@ void Viewport::setTool(ToolKind tool)
     // without re-picking anything.
     if (tool_ == ToolKind::Move) {
         moveTool_.setSelection(selectTool_.selection(), selectTool_.edgeSelection(),
-                               selectTool_.vertexSelection(), selectTool_.pointSelection());
+                               selectTool_.vertexSelection(), selectTool_.pointSelection(),
+                               selectTool_.segmentSelection());
         // A vertical drag rounds to the project unit, so a lift can be landed
         // on a whole millimetre (or metre) without typing it.
         moveTool_.setHeightStep(wb::unitInMeters(unit_));
     }
     else if (tool_ == ToolKind::Rotate)
         rotateTool_.setSelection(selectTool_.selection(), selectTool_.edgeSelection(),
-                                 selectTool_.vertexSelection());
+                                 selectTool_.vertexSelection(), selectTool_.segmentSelection());
     else if (tool_ == ToolKind::Scale)
         scaleTool_.setSelection(selectTool_.selection(), selectTool_.edgeSelection(),
-                                selectTool_.vertexSelection());
+                                selectTool_.vertexSelection(), selectTool_.segmentSelection());
     highlightedFaces_.clear();
     applyToolCursor();
     rebuildModel();
@@ -1523,6 +1527,20 @@ bool Viewport::previewMeasurement(const QString& text)
     // Angles and scale factors are plain numbers, not project lengths, so they
     // are parsed before the unit-aware path (a 0.5 scale factor is legitimate
     // even though fractional millimetres are not).
+    // An arc's typed value is the bulge distance from its chord, not a size.
+    if (tool_ == ToolKind::Arc) {
+        const std::vector<std::string> parts = wb::splitMeasurement(text.toStdString());
+        double bulge = 0.0;
+        if (parts.size() != 1 || !wb::parseLength(parts.front(), unit_, false, &bulge))
+            return false;
+        if (!arcTool_.previewBulge(bulge)) return false;
+
+        updateOverlay();
+        emitToolStatus();
+        update();
+        return true;
+    }
+
     if (tool_ == ToolKind::Rotate || tool_ == ToolKind::Scale) {
         const std::vector<std::string> parts = wb::splitMeasurement(text.toStdString());
         if (parts.empty() || parts.size() > 3) return false;
@@ -1652,6 +1670,20 @@ bool Viewport::submitMeasurement(const QString& text, QString* error)
     if (tool_ == ToolKind::TapeMeasure)
         return fail(tr("Tape Measure takes two clicks; there is nothing to type."));
 
+    if (tool_ == ToolKind::Arc) {
+        const std::vector<std::string> parts = wb::splitMeasurement(text.toStdString());
+        double bulge = 0.0;
+        if (parts.size() != 1 || !wb::parseLength(parts.front(), unit_, false, &bulge))
+            return fail(tr("Type the bulge distance."));
+        if (!arcTool_.hasStart() || !arcTool_.hasEnd())
+            return fail(tr("Click the arc's start and end first."));
+        if (!arcTool_.applyBulge(bulge)) return fail(tr("That bulge was not usable."));
+        rebuildModel();
+        updateOverlay();
+        emitToolStatus();
+        return true;
+    }
+
     if (tool_ == ToolKind::Rotate) {
         const std::vector<std::string> parts = wb::splitMeasurement(text.toStdString());
         double degrees = 0.0;
@@ -1734,7 +1766,8 @@ bool Viewport::submitMeasurement(const QString& text, QString* error)
     } else if (tool_ == ToolKind::Offset) {
         if (values.size() != 1)
             return fail(tr("Offset takes a single distance - negative goes inward."));
-        if (!offsetTool_.hasFace()) return fail(tr("Click a face first."));
+        if (!offsetTool_.hasFace() && !offsetTool_.hasLastDistance())
+            return fail(tr("Click a face first."));
         changed = offsetTool_.applyDistance(values.front());
     } else if (tool_ == ToolKind::Fillet) {
         if (values.size() != 1) return fail(tr("Fillet takes a single radius."));
@@ -1913,7 +1946,11 @@ void Viewport::mouseMoveEvent(QMouseEvent* event)
             if (denominator > 1e-12) {
                 parameter = glm::dot(glm::cross(offset, ray.dir), cross) / denominator;
             }
-            const double factor = std::max(parameter / axisLength, 0.01);
+            // Crossing the opposite side of the box mirrors the selection, so
+            // the factor is allowed to go negative. The small dead band keeps
+            // it from landing on zero, where the geometry would collapse.
+            double factor = parameter / axisLength;
+            if (std::abs(factor) < 0.01) factor = factor < 0.0 ? -0.01 : 0.01;
             scaleTool_.previewHandleFactor(scaleHandleAxis_, factor);
         }
         updateOverlay();
@@ -2020,17 +2057,25 @@ std::vector<Viewport::ScaleHandle> Viewport::buildScaleHandles() const
     if (tool_ != ToolKind::Scale) return handles;
 
     const std::vector<int>& moving = scaleTool_.movingVertices();
-    if (moving.empty()) return handles;
+    const std::vector<int>& lines = scaleTool_.segments();
+    if (moving.empty() && lines.empty()) return handles;
 
     wb::Vec3 minimum(std::numeric_limits<double>::max());
     wb::Vec3 maximum(-std::numeric_limits<double>::max());
-    for (int vertex : moving) {
-        if (vertex < 0 || vertex >= document_.mesh().vertexCount()) continue;
-        const wb::Vec3& position = document_.mesh().vertices()[vertex].position;
+    const auto include = [&minimum, &maximum](const wb::Vec3& position) {
         for (int axis = 0; axis < 3; ++axis) {
             minimum[axis] = std::min(minimum[axis], position[axis]);
             maximum[axis] = std::max(maximum[axis], position[axis]);
         }
+    };
+    for (int vertex : moving) {
+        if (vertex < 0 || vertex >= document_.mesh().vertexCount()) continue;
+        include(document_.mesh().vertices()[vertex].position);
+    }
+    for (int index : lines) {
+        if (index < 0 || index >= static_cast<int>(document_.looseEdges().size())) continue;
+        include(document_.looseEdges()[index].a);
+        include(document_.looseEdges()[index].b);
     }
 
     const wb::Vec3 centre = (minimum + maximum) * 0.5;

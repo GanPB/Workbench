@@ -245,6 +245,11 @@ public:
 
     void hover(const InferQuery& query);
     bool click(const InferQuery& query);
+    /// Sets the bulge distance from the chord and commits the arc, so the same
+    /// value can be typed after the start and end clicks.
+    bool applyBulge(double bulge);
+    /// Shows the arc with that bulge without committing it.
+    bool previewBulge(double bulge);
 
     const SnapHit& snap() const { return snap_; }
     const std::vector<Vec3>& previewLines() const { return preview_; }
@@ -253,6 +258,8 @@ public:
 private:
     void updatePreview();
     bool commit(const Vec3& bulge);
+    /// Third point `bulge` metres off the chord, on the side the cursor is on.
+    Vec3 bulgePoint(double bulge) const;
 
     Document& document_;
     SnapHit snap_;
@@ -360,12 +367,13 @@ public:
 
     void setSelection(const std::vector<int>& faces) { setSelection(faces, {}, {}); }
     void setSelection(const std::vector<int>& faces, const std::vector<int>& edges,
-                      const std::vector<int>& vertices,
-                      const std::vector<int>& points = {});
+                      const std::vector<int>& vertices, const std::vector<int>& points = {},
+                      const std::vector<int>& segments = {});
     const std::vector<int>& faces() const { return faces_; }
     const std::vector<int>& edges() const { return edges_; }
     const std::vector<int>& vertices() const { return vertexIndices_; }
     const std::vector<int>& points() const { return pointIndices_; }
+    const std::vector<int>& segments() const { return segmentIndices_; }
 
     bool hasBase() const { return hasBase_; }
     const Vec3& base() const { return base_; }
@@ -392,6 +400,7 @@ public:
     int hoveredEdge() const { return hoveredEdge_; }
     int hoveredVertex() const { return hoveredVertex_; }
     int hoveredPoint() const { return hoveredPoint_; }
+    int hoveredSegment() const { return hoveredSegment_; }
     SelectionKind hoveredKind() const { return hoveredKind_; }
     double distance() const { return glm::length(target_ - base_); }
 
@@ -417,6 +426,7 @@ private:
     std::vector<int> edges_;
     std::vector<int> vertexIndices_;
     std::vector<int> pointIndices_;
+    std::vector<int> segmentIndices_;
     std::vector<int> movingVertexIndices_;
     std::vector<Vec3> boundary_;
     Vec3 base_{0.0};
@@ -429,6 +439,7 @@ private:
     int hoveredEdge_ = -1;
     int hoveredVertex_ = -1;
     int hoveredPoint_ = -1;
+    int hoveredSegment_ = -1;
     SelectionKind hoveredKind_ = SelectionKind::None;
     /// Screen point the base was taken from. The lift is recognised by the
     /// pointer travelling up in that point's own column.
@@ -456,6 +467,8 @@ public:
     void cancel() { activate(); }
 
     bool hasFace() const { return activeFace_ >= 0; }
+    /// True while the offset just committed can still be corrected by typing.
+    bool hasLastDistance() const { return hasLast_ && activeFace_ < 0; }
     int highlightFace() const { return activeFace_ >= 0 ? activeFace_ : hoveredFace_; }
     int hoveredFace() const { return hoveredFace_; }
     double distance() const { return distance_; }
@@ -472,6 +485,7 @@ private:
     void selectFace(const InferQuery& query);
     void measure(const InferQuery& query);
     void updatePreview();
+    bool resizeLast(double distance);
 
     Document& document_;
     int hoveredFace_ = -1;
@@ -480,6 +494,17 @@ private:
     Vec3 origin_{0.0};
     Vec3 outward_{0.0};
     double distance_ = 0.0;
+    /// The offset just committed, kept until the next face pick or tool change
+    /// so a typed distance can correct it.
+    bool hasLast_ = false;
+    int lastFace_ = -1;
+    double lastDistance_ = 0.0;
+    std::vector<Vec3> lastBoundary_;
+    std::uint64_t lastRevision_ = 0;
+    /// Hover refreshes also run on camera motion; measuring only after the
+    /// pointer reaches a new screen point keeps a live offset from jumping.
+    bool hasScreen_ = false;
+    glm::dvec2 lastScreen_{0.0};
     std::vector<Vec3> preview_;
 };
 
@@ -519,6 +544,10 @@ private:
     Vec3 TA_{0.0};
     double radius_ = 0.0;
     FilletRefusal refusal_ = FilletRefusal::None;
+    /// Hover refreshes also run on camera motion; measuring only after the
+    /// pointer reaches a new screen point keeps a live radius from jumping.
+    bool hasScreen_ = false;
+    glm::dvec2 lastScreen_{0.0};
     std::vector<Vec3> preview_;
 };
 
@@ -532,10 +561,12 @@ public:
     void cancel() { activate(); }
 
     void setSelection(const std::vector<int>& faces, const std::vector<int>& edges,
-                      const std::vector<int>& vertices);
+                      const std::vector<int>& vertices,
+                      const std::vector<int>& segments = {});
     const std::vector<int>& faces() const { return faces_; }
     const std::vector<int>& edges() const { return edges_; }
     const std::vector<int>& vertices() const { return vertexIndices_; }
+    const std::vector<int>& segments() const { return segmentIndices_; }
 
     bool hasPivot() const { return hasPivot_; }
     const Vec3& pivot() const { return pivot_; }
@@ -546,6 +577,7 @@ public:
     int hoveredFace() const { return hoveredFace_; }
     int hoveredEdge() const { return hoveredEdge_; }
     int hoveredVertex() const { return hoveredVertex_; }
+    int hoveredSegment() const { return hoveredSegment_; }
     SelectionKind hoveredKind() const { return hoveredKind_; }
 
     void hover(const InferQuery& query);
@@ -564,6 +596,7 @@ private:
     std::vector<int> faces_;
     std::vector<int> edges_;
     std::vector<int> vertexIndices_;
+    std::vector<int> segmentIndices_;
     std::vector<int> movingVertexIndices_;
     std::vector<Vec3> boundary_;
     Vec3 pivot_{0.0};
@@ -574,7 +607,12 @@ private:
     int hoveredFace_ = -1;
     int hoveredEdge_ = -1;
     int hoveredVertex_ = -1;
+    int hoveredSegment_ = -1;
     SelectionKind hoveredKind_ = SelectionKind::None;
+    /// Hover refreshes also run on camera motion; measuring only after the
+    /// pointer reaches a new screen point keeps a live angle from jumping.
+    bool hasScreen_ = false;
+    glm::dvec2 lastScreen_{0.0};
     std::vector<Vec3> preview_;
 };
 
@@ -589,10 +627,12 @@ public:
     void cancel() { activate(); }
 
     void setSelection(const std::vector<int>& faces, const std::vector<int>& edges,
-                      const std::vector<int>& vertices);
+                      const std::vector<int>& vertices,
+                      const std::vector<int>& segments = {});
     const std::vector<int>& faces() const { return faces_; }
     const std::vector<int>& edges() const { return edges_; }
     const std::vector<int>& vertices() const { return vertexIndices_; }
+    const std::vector<int>& segments() const { return segmentIndices_; }
 
     bool hasPivot() const { return hasPivot_; }
     bool hasReference() const { return hasReference_; }
@@ -605,6 +645,7 @@ public:
     int hoveredFace() const { return hoveredFace_; }
     int hoveredEdge() const { return hoveredEdge_; }
     int hoveredVertex() const { return hoveredVertex_; }
+    int hoveredSegment() const { return hoveredSegment_; }
     SelectionKind hoveredKind() const { return hoveredKind_; }
 
     void hover(const InferQuery& query);
@@ -631,6 +672,7 @@ private:
     std::vector<int> faces_;
     std::vector<int> edges_;
     std::vector<int> vertexIndices_;
+    std::vector<int> segmentIndices_;
     std::vector<int> movingVertexIndices_;
     std::vector<Vec3> boundary_;
     Vec3 pivot_{0.0};
@@ -642,7 +684,12 @@ private:
     int hoveredFace_ = -1;
     int hoveredEdge_ = -1;
     int hoveredVertex_ = -1;
+    int hoveredSegment_ = -1;
     SelectionKind hoveredKind_ = SelectionKind::None;
+    /// Hover refreshes also run on camera motion; measuring only after the
+    /// pointer reaches a new screen point keeps a live factor from jumping.
+    bool hasScreen_ = false;
+    glm::dvec2 lastScreen_{0.0};
     std::vector<Vec3> preview_;
 };
 
@@ -717,10 +764,17 @@ public:
     void hover(const InferQuery& query);
     bool click(const InferQuery& query);
 
-    /// The face is only tinted when no edge is under the cursor: erasing an
-    /// edge does not remove the face it sits on.
-    int highlightFace() const { return hoveredMeshEdge_ >= 0 ? -1 : hoveredFace_; }
+    /// The face is only tinted when nothing drawn over it is under the cursor:
+    /// erasing an edge, a drawn line, a guide, or a label does not remove the
+    /// face behind it.
+    int highlightFace() const {
+        return hoveredMeshEdge_ >= 0 || hoveredLooseEdge_ >= 0 || hoveredGuide_ >= 0 ||
+                       hoveredText_ >= 0 || hoveredPoint_ >= 0
+                   ? -1
+                   : hoveredFace_;
+    }
     int hoveredMeshEdge() const { return hoveredMeshEdge_; }
+    int hoveredLooseEdge() const { return hoveredLooseEdge_; }
     int hoveredGuide() const { return hoveredGuide_; }
     int hoveredText() const { return hoveredText_; }
     int hoveredPoint() const { return hoveredPoint_; }

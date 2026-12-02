@@ -283,7 +283,8 @@ SnapHit planeSnap(const InferQuery& query, const ShapePlane& plane, const Vec3* 
 /// and vertices the same way.
 void collectSelection(const Document& document, const std::vector<int>& faces,
                       const std::vector<int>& edges, const std::vector<int>& vertices,
-                      std::vector<int>* moving, std::vector<Vec3>* boundary)
+                      const std::vector<int>& segments, std::vector<int>* moving,
+                      std::vector<Vec3>* boundary)
 {
     const Mesh& mesh = document.mesh();
     const auto addVertex = [moving](int vertex) {
@@ -317,6 +318,16 @@ void collectSelection(const Document& document, const std::vector<int>& faces,
     for (int vertex : vertices) {
         if (vertex < 0 || vertex >= mesh.vertexCount()) continue;
         addVertex(vertex);
+    }
+
+    // A drawn line is not mesh geometry, so it has no vertices to collect; its
+    // two ends join the preview instead, and the document transforms the line
+    // in the same undo step as the mesh.
+    for (int index : segments) {
+        if (index < 0 || index >= static_cast<int>(document.looseEdges().size())) continue;
+        const Segment& line = document.looseEdges()[index];
+        boundary->push_back(line.a);
+        boundary->push_back(line.b);
     }
 }
 
@@ -1191,12 +1202,14 @@ void MoveTool::activate()
 }
 
 void MoveTool::setSelection(const std::vector<int>& faces, const std::vector<int>& edges,
-                            const std::vector<int>& vertices, const std::vector<int>& points)
+                            const std::vector<int>& vertices, const std::vector<int>& points,
+                            const std::vector<int>& segments)
 {
     faces_ = faces;
     edges_ = edges;
     vertexIndices_ = vertices;
     pointIndices_ = points;
+    segmentIndices_ = segments;
     movingVertexIndices_.clear();
     boundary_.clear();
 
@@ -1248,6 +1261,15 @@ void MoveTool::setSelection(const std::vector<int>& faces, const std::vector<int
         if (index < 0 || index >= static_cast<int>(document_.points().size())) continue;
         const double z = document_.points()[index].position.z;
         if (!haveLowest || z < selectionLowestZ_) selectionLowestZ_ = z;
+        haveLowest = true;
+    }
+    for (int index : segmentIndices_) {
+        if (index < 0 || index >= static_cast<int>(document_.looseEdges().size())) continue;
+        const Segment& line = document_.looseEdges()[index];
+        boundary_.push_back(line.a);
+        boundary_.push_back(line.b);
+        const double low = std::min(line.a.z, line.b.z);
+        if (!haveLowest || low < selectionLowestZ_) selectionLowestZ_ = low;
         haveLowest = true;
     }
 
@@ -1573,11 +1595,20 @@ void MoveTool::hover(const InferQuery& query)
             hidden(closestPointOnHalfEdge(*query.mesh, *query.camera, hoveredEdge_,
                                           query.screen)))
             hoveredEdge_ = -1;
-        hoveredKind_ = hoveredPoint_ >= 0    ? SelectionKind::Point
-                       : hoveredVertex_ >= 0 ? SelectionKind::Vertex
-                       : hoveredEdge_ >= 0   ? SelectionKind::Edge
-                       : hoveredFace_ >= 0   ? SelectionKind::Face
-                                             : SelectionKind::None;
+        hoveredSegment_ = hoveredEdge_ < 0 && query.segments
+                              ? pickSegment(*query.segments, *query.camera, query.screen,
+                                            query.tolerancePixels)
+                              : -1;
+        if (hoveredSegment_ >= 0 &&
+            hidden(closestPointOnSegment((*query.segments)[hoveredSegment_], *query.camera,
+                                         query.screen)))
+            hoveredSegment_ = -1;
+        hoveredKind_ = hoveredPoint_ >= 0      ? SelectionKind::Point
+                       : hoveredVertex_ >= 0   ? SelectionKind::Vertex
+                       : hoveredEdge_ >= 0     ? SelectionKind::Edge
+                       : hoveredSegment_ >= 0  ? SelectionKind::Segment
+                       : hoveredFace_ >= 0     ? SelectionKind::Face
+                                               : SelectionKind::None;
     }
 
     updatePreview();
@@ -1600,7 +1631,8 @@ bool MoveTool::click(const InferQuery& query)
     hover(query);
 
     if (!hasBase_) {
-        if (faces_.empty() && edges_.empty() && vertexIndices_.empty() && pointIndices_.empty()) {
+        if (faces_.empty() && edges_.empty() && vertexIndices_.empty() &&
+            pointIndices_.empty() && segmentIndices_.empty()) {
             if (hoveredKind_ == SelectionKind::Face)
                 setSelection(pickedFaces(document_, hoveredFace_), {}, {});
             else if (hoveredKind_ == SelectionKind::Edge)
@@ -1609,6 +1641,8 @@ bool MoveTool::click(const InferQuery& query)
                 setSelection({}, {}, {hoveredVertex_});
             else if (hoveredKind_ == SelectionKind::Point)
                 setSelection({}, {}, {}, {hoveredPoint_});
+            else if (hoveredKind_ == SelectionKind::Segment)
+                setSelection({}, {}, {}, {}, {hoveredSegment_});
             else
                 return false;
         }
@@ -1627,7 +1661,8 @@ bool MoveTool::click(const InferQuery& query)
 
 bool MoveTool::applyDistance(double distance)
 {
-    if (!hasBase_ || (movingVertexIndices_.empty() && pointIndices_.empty()) ||
+    if (!hasBase_ ||
+        (movingVertexIndices_.empty() && pointIndices_.empty() && segmentIndices_.empty()) ||
         !(distance > 0.0))
         return false;
 
@@ -1645,8 +1680,8 @@ bool MoveTool::commit(const Vec3& delta)
     if (copyMode_) {
         changed = document_.copyFaces(faces_, delta);
     } else {
-        if (!movingVertexIndices_.empty())
-            changed = document_.moveVertices(movingVertexIndices_, delta);
+        if (!movingVertexIndices_.empty() || !segmentIndices_.empty())
+            changed = document_.moveVertices(movingVertexIndices_, delta, segmentIndices_);
         if (!pointIndices_.empty())
             changed = document_.movePoints(pointIndices_, delta) || changed;
     }
@@ -1657,7 +1692,7 @@ bool MoveTool::commit(const Vec3& delta)
         if (copyMode_)
             setSelection(document_.selection().faces);
         else
-            setSelection(faces_, edges_, vertexIndices_, pointIndices_);
+            setSelection(faces_, edges_, vertexIndices_, pointIndices_, segmentIndices_);
     }
     return changed;
 }
@@ -1677,9 +1712,10 @@ bool MoveTool::previewDistance(double distance)
 
 std::string MoveTool::prompt(Unit unit) const
 {
-    const std::size_t count =
-        faces_.size() + edges_.size() + vertexIndices_.size() + pointIndices_.size();
-    if (count == 0 && !hasBase_) return "Move: click a face, edge, vertex, or point";
+    const std::size_t count = faces_.size() + edges_.size() + vertexIndices_.size() +
+                              pointIndices_.size() + segmentIndices_.size();
+    if (count == 0 && !hasBase_)
+        return "Move: click a face, edge, vertex, point, or drawn line";
     if (!hasBase_) return copyMode_ ? "Copy: click a base point" : "Move: click a base point";
 
     const std::string amount = formatLength(distance(), unit);
@@ -1792,10 +1828,9 @@ void EraserTool::findTarget(const InferQuery& query)
     }
     if (hoveredText_ >= 0) return;
 
-    hoveredFace_ = pickFace(*query.mesh, *query.camera, query.screen);
-    if (hoveredFace_ >= 0) return;
-
-    // No face under the cursor: the first drawn line within snapping distance.
+    // A drawn line lies on the surface under it, so it is picked before the
+    // face: otherwise a line drawn on a plate could only ever erase the plate.
+    // What a face hides cannot be erased, the same rule mesh edges follow.
     const double tolerance = 8.0;
     double best = tolerance;
     for (std::size_t i = 0; i < document_.looseEdges().size(); ++i) {
@@ -1812,15 +1847,21 @@ void EraserTool::findTarget(const InferQuery& query)
                        : 0.0;
         t = std::clamp(t, 0.0, 1.0);
         const double distance = glm::distance(a + ab * t, query.screen);
-        if (distance <= best) {
-            best = distance;
-            hoveredLooseEdge_ = static_cast<int>(i);
-            preview_ = {segment.a, segment.b};
-        }
+        if (distance > best) continue;
+        if (!query.seeThrough &&
+            hiddenBehindFaces(*query.mesh, *query.camera,
+                              closestPointOnSegment(segment, *query.camera, query.screen)))
+            continue;
+
+        best = distance;
+        hoveredLooseEdge_ = static_cast<int>(i);
+        preview_ = {segment.a, segment.b};
     }
     if (hoveredLooseEdge_ >= 0) return;
     preview_.clear();
 
+    hoveredFace_ = pickFace(*query.mesh, *query.camera, query.screen);
+    if (hoveredFace_ >= 0) return;
 }
 
 void EraserTool::hover(const InferQuery& query) { findTarget(query); }
@@ -1946,6 +1987,9 @@ bool CircleTool::click(const InferQuery& query)
 void CircleTool::setSegments(int segments)
 {
     segments_ = std::clamp(segments, 3, 96);
+    // A typed radius after the commit should rebuild the circle with the count
+    // the box is showing now, not the one it had when it was drawn.
+    if (hasLast_) lastSegments_ = segments_;
     if (hasCentre_) updatePreview();
 }
 
@@ -2180,6 +2224,39 @@ void ArcTool::updatePreview()
     }
 }
 
+Vec3 ArcTool::bulgePoint(double bulge) const
+{
+    const Vec3 chord = end_ - start_;
+    const double length = glm::length(chord);
+    if (length <= kWeldTolerance) return end_;
+
+    const Vec3 direction = chord / length;
+    Vec3 perpendicular = glm::cross(plane_.normal, direction);
+    const double perpendicularLength = glm::length(perpendicular);
+    if (perpendicularLength <= kGeometryEpsilon) return end_;
+    perpendicular /= perpendicularLength;
+
+    const Vec3 middle = (start_ + end_) * 0.5;
+    // Type a positive distance and the arc bulges the way the cursor is
+    // already pointing, so typing does not flip the curve under the pointer.
+    if (glm::dot(cursor_ - middle, perpendicular) < 0.0) perpendicular = -perpendicular;
+    return middle + perpendicular * bulge;
+}
+
+bool ArcTool::applyBulge(double bulge)
+{
+    if (!hasStart_ || !hasEnd_ || bulge <= kWeldTolerance) return false;
+    return commit(bulgePoint(bulge));
+}
+
+bool ArcTool::previewBulge(double bulge)
+{
+    if (!hasStart_ || !hasEnd_ || bulge <= kWeldTolerance) return false;
+    cursor_ = bulgePoint(bulge);
+    updatePreview();
+    return true;
+}
+
 bool ArcTool::commit(const Vec3& bulge)
 {
     if (!hasStart_ || !hasEnd_) return false;
@@ -2198,7 +2275,7 @@ std::string ArcTool::prompt(Unit unit) const
     (void)unit;
     if (!hasStart_) return "Arc: click the start";
     if (!hasEnd_) return "Arc: click the end";
-    return "Arc: move the bulge and click";
+    return "Arc: move the bulge and click, or type the bulge distance";
 }
 
 // ---------------------------------------------------------------------------
@@ -2485,8 +2562,12 @@ bool PushPullTool::resizeLast(double distance)
     if (document_.revision() != lastRevision_) return false;
 
     if (!document_.undo()) return false;
-    if (document_.extrudeFace(lastFace_, distance, lastAsNew_) < 0) {
+    PushPullRefusal refusal = PushPullRefusal::None;
+    if (document_.extrudeFace(lastFace_, distance, lastAsNew_, &refusal) < 0) {
         document_.redo();  // put the pull we replaced back
+        // The correction was refused for a reason; keep it for the status line
+        // instead of falling back to the ordinary "type a new distance".
+        refusal_ = refusal;
         return false;
     }
     lastDistance_ = distance;
@@ -2538,6 +2619,12 @@ void OffsetTool::activate()
     activeFace_ = -1;
     boundary_.clear();
     distance_ = 0.0;
+    hasLast_ = false;
+    lastFace_ = -1;
+    lastDistance_ = 0.0;
+    lastBoundary_.clear();
+    lastRevision_ = 0;
+    hasScreen_ = false;
     preview_.clear();
 }
 
@@ -2587,6 +2674,8 @@ void OffsetTool::selectFace(const InferQuery& query)
     if (glm::length(outward_) <= kGeometryEpsilon) outward_ = normal;
 
     distance_ = 0.0;
+    hasScreen_ = true;
+    lastScreen_ = query.screen;
     updatePreview();
 }
 
@@ -2599,6 +2688,12 @@ void OffsetTool::hover(const InferQuery& query)
         preview_.clear();
         return;
     }
+
+    // Orbit, pan and zoom refresh the hover without moving the pointer. The
+    // offset is driven by pointer travel, so keep the value until it does.
+    if (hasScreen_ && glm::distance(query.screen, lastScreen_) <= 1e-9) return;
+    lastScreen_ = query.screen;
+    hasScreen_ = true;
 
     measure(query);
     updatePreview();
@@ -2653,24 +2748,71 @@ bool OffsetTool::click(const InferQuery& query)
 
 bool OffsetTool::applyDistance(double distance)
 {
-    if (activeFace_ < 0 || std::abs(distance) <= kGeometryEpsilon) return false;
+    if (std::abs(distance) <= kGeometryEpsilon) return false;
+    if (activeFace_ < 0) return resizeLast(distance);
 
-    const bool changed = document_.offsetFace(activeFace_, distance) >= 0;
+    const int face = activeFace_;
+    const std::vector<Vec3> boundary = boundary_;
+    const bool changed = document_.offsetFace(face, distance) >= 0;
     activate();
+    if (changed) {
+        hasLast_ = true;
+        lastFace_ = face;
+        lastDistance_ = distance;
+        lastBoundary_ = boundary;
+        lastRevision_ = document_.revision();
+    }
     return changed;
+}
+
+bool OffsetTool::resizeLast(double distance)
+{
+    if (!hasLast_ || !(std::abs(distance) > kGeometryEpsilon)) return false;
+    // The offset itself must still be the last edit, or undoing it would throw
+    // away something else.
+    if (document_.revision() != lastRevision_) return false;
+
+    if (!document_.undo()) return false;
+    if (document_.offsetFace(lastFace_, distance) < 0) {
+        document_.redo();  // put the offset we replaced back
+        return false;
+    }
+    lastDistance_ = distance;
+    lastRevision_ = document_.revision();
+    preview_.clear();
+    return true;
 }
 
 bool OffsetTool::previewDistance(double distance)
 {
-    if (activeFace_ < 0 || std::abs(distance) <= kGeometryEpsilon) return false;
-    distance_ = distance;
-    updatePreview();
+    if (std::abs(distance) <= kGeometryEpsilon) return false;
+
+    if (activeFace_ >= 0) {
+        distance_ = distance;
+        updatePreview();
+        return true;
+    }
+    if (!hasLast_ || lastBoundary_.size() < 3) return false;
+
+    const std::vector<Vec3> inner = Mesh::offsetLoop(lastBoundary_, distance);
+    if (inner.size() != lastBoundary_.size()) return false;
+
+    preview_.clear();
+    for (std::size_t i = 0; i < inner.size(); ++i) {
+        preview_.push_back(inner[i]);
+        preview_.push_back(inner[(i + 1) % inner.size()]);
+    }
     return true;
 }
 
 std::string OffsetTool::prompt(Unit unit) const
 {
-    if (activeFace_ < 0) return "Offset: click a face to offset";
+    if (activeFace_ < 0) {
+        if (hasLast_)
+            return "Offset " + formatLength(lastDistance_, unit) +
+                   " - type a new distance to adjust the last offset";
+        return "Offset: click a face to offset";
+    }
     return "Offset: " + formatLength(distance_, unit) +
            " - click to finish, or type a distance (negative goes inward)";
 }
@@ -2735,6 +2877,7 @@ void FilletTool::activate()
     activeEdge_ = -1;
     radius_ = 0.0;
     refusal_ = FilletRefusal::None;
+    hasScreen_ = false;
     preview_.clear();
 }
 
@@ -2749,6 +2892,8 @@ void FilletTool::selectEdge(const InferQuery& query)
 
     activeEdge_ = picked;
     refusal_ = FilletRefusal::None;
+    hasScreen_ = true;
+    lastScreen_ = query.screen;
     edgeStart_ = query.mesh->vertices()[edge.origin].position;
     edgeEnd_ = query.mesh->vertices()[query.mesh->halfEdges()[edge.twin].origin].position;
     const Vec3 normalA = query.mesh->faceNormal(edge.face);
@@ -2763,6 +2908,11 @@ void FilletTool::selectEdge(const InferQuery& query)
 void FilletTool::hover(const InferQuery& query)
 {
     if (activeEdge_ >= 0) {
+        // Camera motion refreshes the hover without moving the pointer; keep
+        // the radius the pointer last asked for.
+        if (hasScreen_ && glm::distance(query.screen, lastScreen_) <= 1e-9) return;
+        lastScreen_ = query.screen;
+        hasScreen_ = true;
         measure(query);
         updatePreview();
         return;
@@ -2776,6 +2926,9 @@ void FilletTool::hover(const InferQuery& query)
     if (hoveredEdge_ >= 0) {
         const HalfEdge& edge = query.mesh->halfEdges()[hoveredEdge_];
         if (edge.twin >= 0) {
+            // Pointing at a new edge starts a new attempt; the previous refusal
+            // no longer describes what this edge would do.
+            refusal_ = FilletRefusal::None;
             const Vec3& p0 = query.mesh->vertices()[edge.origin].position;
             const Vec3& p1 =
                 query.mesh->vertices()[query.mesh->halfEdges()[edge.twin].origin].position;
@@ -2946,6 +3099,7 @@ std::string FilletTool::prompt(Unit unit) const
 void RotateTool::activate()
 {
     hasPivot_ = false;
+    hasScreen_ = false;
     angle_ = 0.0;
     hoveredFace_ = -1;
     hoveredEdge_ = -1;
@@ -2960,14 +3114,17 @@ void RotateTool::activate()
 }
 
 void RotateTool::setSelection(const std::vector<int>& faces, const std::vector<int>& edges,
-                              const std::vector<int>& vertices)
+                              const std::vector<int>& vertices,
+                              const std::vector<int>& segments)
 {
     faces_ = faces;
     edges_ = edges;
     vertexIndices_ = vertices;
+    segmentIndices_ = segments;
     movingVertexIndices_.clear();
     boundary_.clear();
-    collectSelection(document_, faces_, edges_, vertexIndices_, &movingVertexIndices_, &boundary_);
+    collectSelection(document_, faces_, edges_, vertexIndices_, segmentIndices_,
+                     &movingVertexIndices_, &boundary_);
     preview_.clear();
 }
 
@@ -2989,12 +3146,21 @@ void RotateTool::hover(const InferQuery& query)
                            ? pickEdge(*query.mesh, *query.camera, query.screen,
                                       query.tolerancePixels)
                            : -1;
+        hoveredSegment_ = hoveredEdge_ < 0 && query.segments
+                              ? pickSegment(*query.segments, *query.camera, query.screen,
+                                            query.tolerancePixels)
+                              : -1;
+        if (hoveredSegment_ >= 0 && !query.seeThrough &&
+            hiddenBehindFaces(*query.mesh, *query.camera,
+                              closestPointOnSegment((*query.segments)[hoveredSegment_],
+                                                    *query.camera, query.screen)))
+            hoveredSegment_ = -1;
         hoveredFace_ = pickFace(*query.mesh, *query.camera, query.screen);
-        hoveredKind_ = hoveredVertex_ >= 0
-                           ? SelectionKind::Vertex
-                           : hoveredEdge_ >= 0 ? SelectionKind::Edge
-                                              : hoveredFace_ >= 0 ? SelectionKind::Face
-                                                                  : SelectionKind::None;
+        hoveredKind_ = hoveredVertex_ >= 0      ? SelectionKind::Vertex
+                       : hoveredEdge_ >= 0      ? SelectionKind::Edge
+                       : hoveredSegment_ >= 0   ? SelectionKind::Segment
+                       : hoveredFace_ >= 0      ? SelectionKind::Face
+                                                : SelectionKind::None;
 
         // The pivot click also chooses the axis: the edge under the cursor, or
         // the face's normal, or the vertical axis in empty space. This is how
@@ -3019,6 +3185,12 @@ void RotateTool::hover(const InferQuery& query)
         }
         return;
     }
+
+    // A camera orbit refreshes the hover without moving the pointer. Keep the
+    // angle from the last real pointer position; push/pull does the same.
+    if (hasScreen_ && glm::distance(query.screen, lastScreen_) <= 1e-9) return;
+    lastScreen_ = query.screen;
+    hasScreen_ = true;
 
     // The angle is measured in the plane perpendicular to the axis: `u` is the
     // reference direction and `v` completes the basis.
@@ -3066,19 +3238,24 @@ bool RotateTool::click(const InferQuery& query)
     hover(query);
 
     if (!hasPivot_) {
-        if (faces_.empty() && edges_.empty() && vertexIndices_.empty()) {
+        if (faces_.empty() && edges_.empty() && vertexIndices_.empty() &&
+            segmentIndices_.empty()) {
             if (hoveredKind_ == SelectionKind::Face)
                 setSelection(pickedFaces(document_, hoveredFace_), {}, {});
             else if (hoveredKind_ == SelectionKind::Edge)
                 setSelection({}, {hoveredEdge_}, {});
             else if (hoveredKind_ == SelectionKind::Vertex)
                 setSelection({}, {}, {hoveredVertex_});
+            else if (hoveredKind_ == SelectionKind::Segment)
+                setSelection({}, {}, {}, {hoveredSegment_});
             else
                 return false;
         }
-        if (movingVertexIndices_.empty()) return false;
+        if (movingVertexIndices_.empty() && segmentIndices_.empty()) return false;
         pivot_ = cursor_;
         hasPivot_ = true;
+        hasScreen_ = true;
+        lastScreen_ = query.screen;
         angle_ = 0.0;
         preview_.clear();
         return false;
@@ -3090,15 +3267,18 @@ bool RotateTool::click(const InferQuery& query)
 
 bool RotateTool::applyAngle(double radians)
 {
-    if (!hasPivot_ || movingVertexIndices_.empty() || !std::isfinite(radians) ||
-        std::abs(radians) <= kGeometryEpsilon)
+    if (!hasPivot_ ||
+        (movingVertexIndices_.empty() && segmentIndices_.empty()) ||
+        !std::isfinite(radians) || std::abs(radians) <= kGeometryEpsilon)
         return false;
 
-    const bool changed = document_.rotateVertices(movingVertexIndices_, pivot_, axis_, radians);
+    const bool changed = document_.rotateVertices(movingVertexIndices_, pivot_, axis_, radians,
+                                                  segmentIndices_);
     hasPivot_ = false;
+    hasScreen_ = false;
     angle_ = 0.0;
     preview_.clear();
-    if (changed) setSelection(faces_, edges_, vertexIndices_);
+    if (changed) setSelection(faces_, edges_, vertexIndices_, segmentIndices_);
     return changed;
 }
 
@@ -3112,7 +3292,8 @@ bool RotateTool::previewAngle(double radians)
 
 std::string RotateTool::prompt(Unit) const
 {
-    const std::size_t count = faces_.size() + edges_.size() + vertexIndices_.size();
+    const std::size_t count =
+        faces_.size() + edges_.size() + vertexIndices_.size() + segmentIndices_.size();
     if (count == 0 && !hasPivot_) return "Rotate: select something, then click the pivot";
     if (!hasPivot_) return "Rotate: click the pivot (an edge or face sets the axis)";
     return "Rotate: " + degreesText(angle_) +
@@ -3127,6 +3308,7 @@ void ScaleTool::activate()
 {
     hasPivot_ = false;
     hasReference_ = false;
+    hasScreen_ = false;
     referenceDistance_ = 0.0;
     factors_ = Vec3(1.0, 1.0, 1.0);
     hoveredFace_ = -1;
@@ -3142,14 +3324,17 @@ void ScaleTool::activate()
 }
 
 void ScaleTool::setSelection(const std::vector<int>& faces, const std::vector<int>& edges,
-                             const std::vector<int>& vertices)
+                             const std::vector<int>& vertices,
+                             const std::vector<int>& segments)
 {
     faces_ = faces;
     edges_ = edges;
     vertexIndices_ = vertices;
+    segmentIndices_ = segments;
     movingVertexIndices_.clear();
     boundary_.clear();
-    collectSelection(document_, faces_, edges_, vertexIndices_, &movingVertexIndices_, &boundary_);
+    collectSelection(document_, faces_, edges_, vertexIndices_, segmentIndices_,
+                     &movingVertexIndices_, &boundary_);
     preview_.clear();
 }
 
@@ -3171,14 +3356,27 @@ void ScaleTool::hover(const InferQuery& query)
                            ? pickEdge(*query.mesh, *query.camera, query.screen,
                                       query.tolerancePixels)
                            : -1;
+        hoveredSegment_ = hoveredEdge_ < 0 && query.segments
+                              ? pickSegment(*query.segments, *query.camera, query.screen,
+                                            query.tolerancePixels)
+                              : -1;
+        if (hoveredSegment_ >= 0 && !query.seeThrough &&
+            hiddenBehindFaces(*query.mesh, *query.camera,
+                              closestPointOnSegment((*query.segments)[hoveredSegment_],
+                                                    *query.camera, query.screen)))
+            hoveredSegment_ = -1;
         hoveredFace_ = pickFace(*query.mesh, *query.camera, query.screen);
-        hoveredKind_ = hoveredVertex_ >= 0
-                           ? SelectionKind::Vertex
-                           : hoveredEdge_ >= 0 ? SelectionKind::Edge
-                                              : hoveredFace_ >= 0 ? SelectionKind::Face
-                                                                  : SelectionKind::None;
+        hoveredKind_ = hoveredVertex_ >= 0      ? SelectionKind::Vertex
+                       : hoveredEdge_ >= 0      ? SelectionKind::Edge
+                       : hoveredSegment_ >= 0   ? SelectionKind::Segment
+                       : hoveredFace_ >= 0      ? SelectionKind::Face
+                                                : SelectionKind::None;
         return;
     }
+
+    if (hasScreen_ && glm::distance(query.screen, lastScreen_) <= 1e-9) return;
+    lastScreen_ = query.screen;
+    hasScreen_ = true;
 
     if (hasReference_) {
         const double distance = glm::distance(cursor_, pivot_);
@@ -3206,19 +3404,24 @@ bool ScaleTool::click(const InferQuery& query)
     hover(query);
 
     if (!hasPivot_) {
-        if (faces_.empty() && edges_.empty() && vertexIndices_.empty()) {
+        if (faces_.empty() && edges_.empty() && vertexIndices_.empty() &&
+            segmentIndices_.empty()) {
             if (hoveredKind_ == SelectionKind::Face)
                 setSelection(pickedFaces(document_, hoveredFace_), {}, {});
             else if (hoveredKind_ == SelectionKind::Edge)
                 setSelection({}, {hoveredEdge_}, {});
             else if (hoveredKind_ == SelectionKind::Vertex)
                 setSelection({}, {}, {hoveredVertex_});
+            else if (hoveredKind_ == SelectionKind::Segment)
+                setSelection({}, {}, {}, {hoveredSegment_});
             else
                 return false;
         }
-        if (movingVertexIndices_.empty()) return false;
+        if (movingVertexIndices_.empty() && segmentIndices_.empty()) return false;
         pivot_ = cursor_;
         hasPivot_ = true;
+        hasScreen_ = true;
+        lastScreen_ = query.screen;
         factors_ = Vec3(1.0, 1.0, 1.0);
         preview_.clear();
         return false;
@@ -3228,6 +3431,8 @@ bool ScaleTool::click(const InferQuery& query)
         referenceDistance_ = glm::distance(cursor_, pivot_);
         if (referenceDistance_ <= kGeometryEpsilon) return false;
         hasReference_ = true;
+        hasScreen_ = true;
+        lastScreen_ = query.screen;
         factors_ = Vec3(1.0, 1.0, 1.0);
         return false;
     }
@@ -3247,18 +3452,37 @@ bool ScaleTool::previewFactor(double factor)
 
 bool ScaleTool::applyFactors(const Vec3& factors)
 {
-    if (!hasPivot_ || movingVertexIndices_.empty()) return false;
+    if (!hasPivot_ ||
+        (movingVertexIndices_.empty() && segmentIndices_.empty()))
+        return false;
     for (int axis = 0; axis < 3; ++axis) {
-        if (!std::isfinite(factors[axis]) || factors[axis] <= kGeometryEpsilon) return false;
+        if (!std::isfinite(factors[axis]) ||
+            std::abs(factors[axis]) <= kGeometryEpsilon)
+            return false;
     }
 
-    const bool changed = document_.scaleVertices(movingVertexIndices_, pivot_, factors);
+    // A mirrored scale rebuilds the mesh, so half-edge indices can move. Keep
+    // the selected edges by their stable ids rather than their old indices.
+    std::vector<int> edgeIds;
+    edgeIds.reserve(edges_.size());
+    for (int edge : edges_) edgeIds.push_back(document_.mesh().edgeId(edge));
+
+    const bool changed = document_.scaleVertices(movingVertexIndices_, pivot_, factors,
+                                                 segmentIndices_);
     hasPivot_ = false;
     hasReference_ = false;
+    hasScreen_ = false;
     referenceDistance_ = 0.0;
     factors_ = Vec3(1.0, 1.0, 1.0);
     preview_.clear();
-    if (changed) setSelection(faces_, edges_, vertexIndices_);
+    if (changed) {
+        std::vector<int> edges;
+        for (int id : edgeIds) {
+            const int edge = document_.mesh().halfEdgeByEdgeId(id);
+            if (edge >= 0) edges.push_back(edge);
+        }
+        setSelection(faces_, edges, vertexIndices_, segmentIndices_);
+    }
     return changed;
 }
 
@@ -3266,7 +3490,9 @@ bool ScaleTool::previewFactors(const Vec3& factors)
 {
     if (!hasPivot_) return false;
     for (int axis = 0; axis < 3; ++axis) {
-        if (!std::isfinite(factors[axis]) || factors[axis] <= kGeometryEpsilon) return false;
+        if (!std::isfinite(factors[axis]) ||
+            std::abs(factors[axis]) <= kGeometryEpsilon)
+            return false;
     }
     factors_ = factors;
     updatePreview();
@@ -3275,10 +3501,11 @@ bool ScaleTool::previewFactors(const Vec3& factors)
 
 bool ScaleTool::beginHandle(const Vec3& pivot)
 {
-    if (movingVertexIndices_.empty()) return false;
+    if (movingVertexIndices_.empty() && segmentIndices_.empty()) return false;
     pivot_ = pivot;
     hasPivot_ = true;
     hasReference_ = false;
+    hasScreen_ = false;
     referenceDistance_ = 0.0;
     factors_ = Vec3(1.0, 1.0, 1.0);
     updatePreview();
@@ -3301,7 +3528,8 @@ bool ScaleTool::commitHandle()
 
 std::string ScaleTool::prompt(Unit) const
 {
-    const std::size_t count = faces_.size() + edges_.size() + vertexIndices_.size();
+    const std::size_t count =
+        faces_.size() + edges_.size() + vertexIndices_.size() + segmentIndices_.size();
     if (count == 0 && !hasPivot_) return "Scale: select something, then click the pivot";
     if (!hasPivot_) return "Scale: click the pivot point";
     if (!hasReference_)
