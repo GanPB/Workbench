@@ -6,6 +6,34 @@ Last updated: 2026-12-02 (session 117: a move is free in all three axes, and Ctr
 Current milestone: **M1–M6 — done**, feature-complete against the v1 scope in PROJECT_GUIDE §2
 Next milestone: close the remaining 1.0 gates below, then reusable component instances
 
+## Candidate next steps (for the session after 117)
+
+Cheapest useful things first; nothing here is a commitment, and none of it needs a design session.
+
+1. **Use it on a real display again.** Session 108's first 1.0 gate. The window was driven on this
+   machine in session 116 (`DISPLAY=:1`, `xdotool`), but the free move and the meet-a-step push
+   changed afterwards and are pinned only by tests. Worth a pass over: the move's feel, Ctrl going
+   under the grid, and the step push in a real frame.
+2. **Release surface.** No LICENSE, no `install()`/CPack target, version still 0.1.0, and CI has
+   never run on this branch because `main` is ahead of `origin/main`. Paperwork, not modelling.
+3. **A push that sweeps a wall past a neighbouring face.** The first item under `Next up`: a wall
+   that lands flat on a step now meets it, but a push *past* the step has no split, so it is still
+   refused.
+4. **A recess pushed into a solid.** The third item under `Next up`: a face drawn inside another
+   face goes down, but a face of the solid pushed into it is refused because its neighbours would
+   fold.
+5. **Per-axis scale handles.** A documented 1.0 gap: scaling with the mouse is uniform and per-axis
+   factors are typed only. The handles already project and drag on one axis for Move and Rotate, so
+   this is mostly the gizmo.
+6. **A blend where two fillets meet.** The second item under `Next up`, and the largest of these: a
+   rounded corner shares a face instead of being a rounded patch.
+7. **X-ray and inference.** Inference never reads the X-ray toggle (session 116 limits): the hidden
+   tier and the face rule behave the same in both display modes. With X-ray on, a pointer should be
+   able to reach the geometry it now shows.
+8. **Small move polish.** The status bar could show the height above (or depth below) the grid while
+   a move is running, and a drag over the selection's own face lands within a few centimetres of a
+   distant aim instead of exactly on it (session 117 limits).
+
 ## Session 117 — the move is free by default
 
 The reported complaint: moving with **Ctrl** held felt right, moving without it did not. A plain
