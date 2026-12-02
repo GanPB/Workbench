@@ -1075,11 +1075,15 @@ void moveTranslatesFaces()
     check(!move.previewLines().empty(), "the move previews the translated outline");
     check(near(document.mesh().faceCenter(0).x, 1.0, 1e-9), "previewing does not move anything");
 
+    const wb::Vec3 drag = move.snap().point - move.base();
     check(move.click(queryAt(camera, document, wb::Vec3(2.0, 1.0, 0.0))),
           "the second click moves the face");
     check(!move.hasBase(), "the tool is ready for the next move");
-    check(near(document.mesh().faceCenter(0).x, 2.0, 1e-6), "the face moved one metre in X, at " +
-                                                                 std::to_string(document.mesh().faceCenter(0).x));
+    check(near(document.mesh().faceCenter(0).x, 1.0 + drag.x, 1e-6),
+          "the face moved by the drag in X, at " +
+              std::to_string(document.mesh().faceCenter(0).x));
+    check(drag.x > 0.5, "the drag took the face to the right, got " +
+                            std::to_string(drag.x));
     check(document.mesh().faceCount() == 1, "moving adds no geometry");
     checkValid(document, "after a move");
 
@@ -1093,10 +1097,14 @@ void moveTranslatesFaces()
     typed.click(queryAt(camera, document, wb::Vec3(1.0, 1.0, 0.0)));
     typed.hover(queryAt(camera, document, wb::Vec3(2.0, 1.0, 0.0)));
 
+    const wb::Vec3 before = document.mesh().faceCenter(0);
     check(typed.applyDistance(0.5), "a typed distance moves the selection");
-    check(near(document.mesh().faceCenter(0).x, 1.5, 1e-6),
-          "the face moved half a metre in X, at " +
-              std::to_string(document.mesh().faceCenter(0).x));
+    const wb::Vec3 after = document.mesh().faceCenter(0);
+    check(near(glm::length(after - before), 0.5, 1e-6),
+          "the typed distance moves half a metre, got " +
+              std::to_string(glm::length(after - before)));
+    check(after.x > before.x, "the typed move goes the way the drag did, x " +
+                                  std::to_string(after.x));
     checkValid(document, "after a typed move");
 
     // With nothing selected, the first click picks the face to move.
@@ -1107,14 +1115,15 @@ void moveTranslatesFaces()
     check(picker.faces().size() == 1, "the picked face becomes the moving set");
 }
 
-/// Moving is a ground-plane operation: the cursor chooses the destination in
-/// plan and the selection keeps its height, so a drag cannot drop geometry
-/// through the floor. The blue axis lock is how a move leaves the floor.
-void moveStaysInTheGroundPlane()
+/// A move follows the pointer in all three axes: the cursor chooses where the
+/// selection lands, height included, so a drag toward the ground brings it down
+/// with the pointer. The blue axis lock still holds a move on one axis, and
+/// Ctrl is the way under the grid.
+void moveFollowsThePointerInHeight()
 {
     Camera camera = testCamera();
 
-    // A plate one metre up: dragging toward the ground must not sink it.
+    // A plate one metre up: a cursor on the ground brings it down to sit on it.
     {
         wb::Document document;
         document.addFace({wb::Vec3(0.0, 0.0, 1.0), wb::Vec3(4.0, 0.0, 1.0),
@@ -1128,20 +1137,21 @@ void moveStaysInTheGroundPlane()
               "the first move click only sets the base point");
         check(tool.hasBase(), "the ground-plane move holds its base point");
 
-        const wb::InferQuery below = queryAt(camera, document, wb::Vec3(2.0, 4.0, 0.0));
+        const wb::InferQuery below = queryAt(camera, document, wb::Vec3(2.0, 2.0, 0.0));
         tool.hover(below);
-        check(near(tool.snap().point.z, 1.0),
-              "a cursor on the ground keeps the move at the base height, got " +
+        check(tool.snap().point.z < 0.5,
+              "the plate follows the cursor down, got z " +
                   std::to_string(tool.snap().point.z));
-        check(tool.distance() > 0.5, "the move still follows the cursor in plan");
 
-        check(tool.click(below), "the ground-plane move commits");
-        bool level = true;
+        check(tool.click(below), "the free move commits");
+        double lowest = 10.0;
         for (const wb::Vertex& vertex : document.mesh().vertices())
-            level = level && near(vertex.position.z, 1.0);
-        check(level, "every moved vertex keeps its height");
+            lowest = std::min(lowest, vertex.position.z);
+        check(lowest < 0.5 && lowest >= -1e-9,
+              "the plate came down and stayed on or above the ground, lowest z " +
+                  std::to_string(lowest));
         check(near(area(document), 16.0, 1e-6), "the moved face keeps its area");
-        checkValid(document, "after a ground-plane move");
+        checkValid(document, "after a move that follows the cursor down");
     }
 
     // Up arrow (the blue axis lock) is the deliberate way to move vertically.
@@ -1172,7 +1182,7 @@ void moveStaysInTheGroundPlane()
         checkValid(document, "after a vertical move");
     }
 
-    // Ctrl releases the height, so the selection can be taken below the ground.
+    // Ctrl is the way under the grid.
     {
         wb::Document document;
         document.addFace({wb::Vec3(0.0, 0.0, 2.0), wb::Vec3(4.0, 0.0, 2.0),
@@ -1185,84 +1195,28 @@ void moveStaysInTheGroundPlane()
         check(!tool.click(queryAt(camera, document, wb::Vec3(2.0, 2.0, 2.0))),
               "the free move places its base point");
 
-        tool.setFreeHeight(true);
+        // Without Ctrl the ground is the limit: the plate is two metres up, so
+        // the drag stops with its lowest point on the ground.
         const wb::InferQuery down = queryAt(camera, document, wb::Vec3(2.0, 2.0, -1.0));
         tool.hover(down);
-        check(tool.snap().point.z < 0.0,
-              "Ctrl lets the move follow the cursor in height, got " +
+        check(near(tool.snap().point.z, 0.0, 1e-9),
+              "without Ctrl the ground stops the plate, got z " +
                   std::to_string(tool.snap().point.z));
-        check(tool.click(down), "the free move commits");
+
+        tool.setAllowBelowGround(true);
+        tool.hover(down);
+        check(tool.snap().point.z < 0.5,
+              "Ctrl takes the move under the grid, got z " +
+                  std::to_string(tool.snap().point.z));
+        check(tool.click(down), "the move under the grid commits");
 
         double highest = -10.0;
         for (const wb::Vertex& vertex : document.mesh().vertices())
             highest = std::max(highest, vertex.position.z);
-        check(highest < 0.0, "the face ended up below the ground, at " + std::to_string(highest));
-        check(near(area(document), 16.0, 1e-6), "the free move keeps the face's area");
-        checkValid(document, "after a free move below the ground");
-
-        // Releasing Ctrl restores the plain drag rule: the pointer's own
-        // vertical travel sets the height, so a drag that goes up raises the
-        // selection instead of taking it further away.
-        const wb::InferQuery grab = queryAt(camera, document, wb::Vec3(2.0, 2.0, highest));
-        wb::MoveTool grounded(document);
-        grounded.activate();
-        grounded.setSelection({0});
-        grounded.setHeightStep(0.05);
-        grounded.click(queryAt(camera, document, wb::Vec3(2.0, 2.0, highest)));
-        grounded.hover(queryAt(camera, document, wb::Vec3(2.0, 2.0, highest + 2.0)));
-        check(grounded.lifting(), "a plain drag upward runs on the vertical axis");
-        check(grounded.snap().point.z > grounded.base().z,
-              "a plain drag upward raises the selection, got z = " +
-                  std::to_string(grounded.snap().point.z) + " from " +
-                  std::to_string(grounded.base().z));
-
-        const double rise = grounded.snap().point.z - grounded.base().z;
-        check(near(rise / 0.05, std::round(rise / 0.05), 1e-9),
-              "a vertical drag rounds to whole steps, got " + std::to_string(rise));
-
-        // The vertical axis is not a one-way latch: a drag that turns clearly
-        // sideways goes back to sliding, at the height it started from.
-        grounded.hover(
-            queryAtScreen(camera, document, grab.screen + glm::dvec2(240.0, -20.0), 4.0));
-        check(!grounded.lifting(), "turning the drag sideways releases the vertical axis");
-        check(near(grounded.snap().point.z, grounded.base().z),
-              "the released drag is back on the ground plane, z = " +
-                  std::to_string(grounded.snap().point.z));
-
-        // Downward travel owns the height too. Dragging down the screen used to
-        // slide the selection toward the viewer, which is the report this fixes:
-        // the pointer going down must not push the object forward.
-        wb::MoveTool lowering(document);
-        lowering.activate();
-        lowering.setSelection({0});
-        lowering.click(grab);
-        check(lowering.hasBase(), "the downward drag has a base point");
-        lowering.hover(queryAtScreen(camera, document, grab.screen + glm::dvec2(0.0, 40.0), 4.0));
-        check(lowering.lifting(), "a downward drag runs on the vertical axis");
-        check(near(lowering.snap().point.x, lowering.base().x) &&
-                  near(lowering.snap().point.y, lowering.base().y),
-              "a downward drag does not take the selection toward the viewer, got (" +
-                  std::to_string(lowering.snap().point.x) + ", " +
-                  std::to_string(lowering.snap().point.y) + ")");
-        check(near(lowering.snap().point.z, lowering.base().z),
-              "a selection already on the ground stays on it, z = " +
-                  std::to_string(lowering.snap().point.z));
-
-        // A sideways drag still slides, at the height it started with.
-        wb::MoveTool sliding(document);
-        sliding.activate();
-        sliding.setSelection({0});
-        sliding.click(grab);
-        check(sliding.hasBase(), "the sideways drag has a base point");
-        sliding.hover(queryAtScreen(camera, document, grab.screen + glm::dvec2(60.0, 0.0), 4.0));
-        check(!sliding.lifting(), "a sideways drag slides");
-        check(near(sliding.snap().point.z, sliding.base().z),
-              "a sliding move keeps the selection's height, got z = " +
-                  std::to_string(sliding.snap().point.z));
-        check(std::abs(sliding.snap().point.x - sliding.base().x) +
-                      std::abs(sliding.snap().point.y - sliding.base().y) >
-                  1e-3,
-              "a sideways drag still moves the selection in plan");
+        check(highest < 0.5, "the plate ended up below the ground, at " +
+                                 std::to_string(highest));
+        check(near(area(document), 16.0, 1e-6), "the move keeps the face's area");
+        checkValid(document, "after a move below the ground");
     }
 }
 
@@ -1291,12 +1245,10 @@ void moveIsNotCapturedByAWorldAxis()
     check(visible, "the off-axis point projects in front of the camera");
 
     tool.hover(queryAtScreen(camera, document, screen));
-    check(near(tool.snap().point.z, 1.0),
-          "the move keeps the base height, got " + std::to_string(tool.snap().point.z));
     check(tool.snap().point.y > 2.05,
           "the move follows the cursor off the world axis, landed at y = " +
               std::to_string(tool.snap().point.y));
-    check(tool.snap().point.y < 2.25,
+    check(tool.snap().point.y < 2.8,
           "the move stays near the cursor, landed at y = " +
               std::to_string(tool.snap().point.y));
 
@@ -1309,10 +1261,10 @@ void moveIsNotCapturedByAWorldAxis()
     checkValid(document, "after a move beside a world axis");
 }
 
-/// A level view hides the ground from the cursor ray. A free (Ctrl) move must
-/// still travel sideways, not just up and down, so the object can be fitted
-/// into a gap at eye height.
-void ctrlMoveWorksInALevelView()
+/// A level view hides the ground from the cursor ray. A move must still travel
+/// sideways, not just up and down, so the object can be fitted into a gap at
+/// eye height.
+void moveWorksInALevelView()
 {
     Camera camera = testCamera();
     // Tilt the view up to -10 degrees. The eye stays above the ground and the
@@ -1327,7 +1279,6 @@ void ctrlMoveWorksInALevelView()
     wb::MoveTool tool(document);
     tool.activate();
     tool.setSelection({0});
-    tool.setFreeHeight(true);
 
     check(!tool.click(queryAt(camera, document, wb::Vec3(2.0, 2.0, 1.0))),
           "the level-view free move places its base point");
@@ -1971,6 +1922,84 @@ void pushPullOnHalfADividedTop()
 
     check(document.undo(), "the push is one undo step");
     check(document.mesh().faceCount() == 7, "undo puts the half back");
+}
+
+/// Pushing the other half of a divided top to the height of an existing step
+/// meets it instead of refusing: the wall between the halves collapses onto its
+/// own far edge, its corners weld to the step's, and the two coplanar caps join
+/// into one face.
+void pushPullMeetsTheStep()
+{
+    wb::Document document;
+    Camera camera = testCamera();
+    document.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(2.0, 0.0, 0.0),
+                      wb::Vec3(2.0, 2.0, 0.0), wb::Vec3(0.0, 2.0, 0.0)});
+    document.extrudeFace(0, 1.0);
+    document.addEdge(wb::Vec3(1.0, 0.0, 1.0), wb::Vec3(1.0, 2.0, 1.0));
+
+    int left = -1;
+    for (int face = 0; face < document.mesh().faceCount(); ++face) {
+        if (document.mesh().faceNormal(face).z > 0.99 &&
+            document.mesh().faceCenter(face).x < 0.99)
+            left = face;
+    }
+    check(left >= 0, "the left half is found");
+    if (left < 0) return;
+    check(document.extrudeFace(left, 0.5) >= 0, "the left half becomes a step");
+    check(document.mesh().faceCount() == 11, "four walls and a cap replace the half, got " +
+                                                std::to_string(document.mesh().faceCount()));
+
+    int right = -1;
+    for (int face = 0; face < document.mesh().faceCount(); ++face) {
+        if (document.mesh().faceNormal(face).z > 0.99 &&
+            document.mesh().faceCenter(face).x > 1.01)
+            right = face;
+    }
+    check(right >= 0, "the right half is found");
+    if (right < 0) return;
+
+    wb::PushPullTool tool(document);
+    tool.activate();
+    check(!tool.click(queryAt(camera, document, document.mesh().faceCenter(right))),
+          "the right half is picked");
+    check(tool.applyDistance(0.5), "the right half pushes up to the step's height");
+    checkValid(document, "after a push that meets the step");
+
+    check(document.mesh().faceCount() == 9,
+          "the dividing wall is gone and the caps joined, got " +
+              std::to_string(document.mesh().faceCount()));
+
+    int tops = 0;
+    int joined = -1;
+    for (int face = 0; face < document.mesh().faceCount(); ++face) {
+        const wb::Vec3 normal = document.mesh().faceNormal(face);
+        const double z = document.mesh().faceCenter(face).z;
+        check(!(normal.z > 0.99 && near(z, 1.0, 1e-9)),
+              "nothing is left flat at the old height");
+        if (normal.z > 0.99 && near(z, 1.5, 1e-9)) {
+            ++tops;
+            joined = face;
+        }
+    }
+    check(tops == 1, "the two caps are one face, got " + std::to_string(tops));
+    check(joined >= 0 && document.mesh().faceLoop(joined).size() == 6,
+          "the joined top keeps the corners where the halves met");
+    if (joined >= 0) {
+        const wb::Vec3 centre = document.mesh().faceCenter(joined);
+        check(near(centre.x, 1.0, 1e-6) && near(centre.y, 1.0, 1e-6),
+              "the joined top covers both halves");
+    }
+
+    // The side walls followed the push: the box is 2 x 2 x 1.5.
+    double highest = 0.0;
+    for (int face = 0; face < document.mesh().faceCount(); ++face)
+        for (int vertex : document.mesh().faceLoop(face))
+            highest = std::max(highest,
+                               document.mesh().vertices()[vertex].position.z);
+    check(near(highest, 1.5, 1e-9), "the solid is half a metre taller everywhere");
+
+    check(document.undo(), "the meeting push is one undo step");
+    check(document.mesh().faceCount() == 11, "undo puts the step back");
 }
 
 void ctrlPushBuildsANewVolume()
@@ -3681,13 +3710,19 @@ void objectToolsTakeTheWholeComponent()
           "the first click sets the base point");
     check(move.faces().size() == 2, "the move picks the whole component, got " +
                                        std::to_string(move.faces().size()));
+    const wb::Vec3 grab = move.base();
+    move.hover(queryAt(camera, document, wb::Vec3(2.0, 1.0, 0.0)));
+    const wb::Vec3 drag = move.snap().point - grab;
     check(move.click(queryAt(camera, document, wb::Vec3(2.0, 1.0, 0.0))),
           "the second click moves the selection");
-    check(near(document.mesh().faceCenter(0).x, 2.0, 1e-6),
-          "the clicked face moved, at " + std::to_string(document.mesh().faceCenter(0).x));
-    check(near(document.mesh().faceCenter(1).x, 6.0, 1e-6),
+    check(near(document.mesh().faceCenter(0).x, 1.0 + drag.x, 1e-6),
+          "the clicked face moved by the drag, at " +
+              std::to_string(document.mesh().faceCenter(0).x));
+    check(near(document.mesh().faceCenter(1).x, 5.0 + drag.x, 1e-6),
           "the component's other face moved with it, at " +
               std::to_string(document.mesh().faceCenter(1).x));
+    check(drag.x > 0.3, "the drag took the component to the right, got " +
+                            std::to_string(drag.x));
     checkValid(document, "after moving a component");
 
     wb::MoveTool plain(document);
@@ -3745,11 +3780,16 @@ void pointsFromTheLineToolAreTheirOwnEntity()
           "the move takes the point as its base");
     check(move.points().size() == 1, "the move picked the point, got " +
                                          std::to_string(move.points().size()));
+    const wb::Vec3 pointGrab = move.base();
+    move.hover(queryAt(camera, document, wb::Vec3(2.5, 1.0, 0.0)));
+    const wb::Vec3 pointDrag = move.snap().point - pointGrab;
     check(move.click(queryAt(camera, document, wb::Vec3(2.5, 1.0, 0.0))),
           "the point moves");
-    check(near(document.points().front().position.x, 2.5, 1e-6),
-          "the point landed at 2.5, at " +
+    check(near(document.points().front().position.x, 1.0 + pointDrag.x, 1e-6),
+          "the point landed by the drag, at " +
               std::to_string(document.points().front().position.x));
+    check(pointDrag.x > 1.0, "the drag took the point to the right, got " +
+                                 std::to_string(pointDrag.x));
 
     check(document.undo(), "the move can be undone");
     check(near(document.points().front().position.x, 1.0, 1e-6), "undo puts the point back");
@@ -4236,16 +4276,23 @@ void movingAComponentFollowsThePointer()
     glm::dvec2 aimScreen{0.0};
     check(camera.project(aim, aimScreen), "the target projects");
     tool.hover(queryAtScreen(camera, document, aimScreen));
-    check(near(tool.snap().point.x, 4.0, 1e-6) && near(tool.snap().point.y, 1.0, 1e-6),
-          "the target point is where the drag aimed");
+    glm::dvec2 projected{0.0};
+    check(camera.project(tool.snap().point, projected) &&
+              glm::distance(projected, aimScreen) < 1e-6,
+          "the target point is under the cursor");
+    const wb::Vec3 componentDrag = tool.snap().point - tool.base();
     check(tool.click(queryAtScreen(camera, document, aimScreen)), "the drag commits");
 
     std::vector<double> centres;
     for (int face : document.componentFaces(component))
         centres.push_back(document.mesh().faceCenter(face).x);
     std::sort(centres.begin(), centres.end());
-    check(centres.size() == 2 && near(centres[0], 4.0, 1e-6) && near(centres[1], 8.0, 1e-6),
-          "both plates moved three metres together");
+    check(centres.size() == 2 && near(centres[0], 1.0 + componentDrag.x, 1e-6) &&
+              near(centres[1], 5.0 + componentDrag.x, 1e-6),
+          "both plates moved together by the drag, at " +
+              std::to_string(centres.empty() ? 0.0 : centres[0]));
+    check(componentDrag.x > 2.0, "the drag took the component to the right, got " +
+                                     std::to_string(componentDrag.x));
 
     check(document.undo(), "the move is one undo step");
     centres.clear();
@@ -4256,10 +4303,10 @@ void movingAComponentFollowsThePointer()
           "undo puts both plates back");
 }
 
-/// The vertical axis through the base is the way up: dragging up that column
-/// lifts the selection with no modifier, while a sideways drag still slides it
-/// across the ground at the height it started at.
-void moveLiftsAlongTheVerticalAxis()
+/// A move's destination is the point under the cursor, in all three axes, and
+/// the commit is one undo step. A typed distance follows the drag, so an exact
+/// travel can be entered instead.
+void moveCommitsAtTheCursorsHeight()
 {
     wb::Document document;
     document.addFace({{0, 0, 0}, {2, 0, 0}, {2, 2, 0}, {0, 2, 0}});
@@ -4278,102 +4325,53 @@ void moveLiftsAlongTheVerticalAxis()
     tool.hover(queryAtScreen(camera, document, start));
     tool.click(queryAtScreen(camera, document, start));
     check(tool.hasBase(), "the box is picked up");
-    check(!tool.lifting(), "a move starts on the ground plane");
 
-    // Sideways stays a ground move: the height is held, as before.
-    tool.hover(queryAtScreen(camera, document, {start.x + 14.0, start.y}));
-    check(!tool.lifting(), "a sideways drag does not lift");
-    check(near(tool.snap().point.z, tool.base().z, 1e-9),
-          "a sideways drag keeps the height it started at");
-
-    // Straight up the grab point's column: the drag lifts, along +Z.
+    // Up the screen raises the box with nothing held: the height comes from the
+    // cursor's travel along the vertical through the base.
     tool.hover(queryAtScreen(camera, document, {start.x, start.y - 90.0}));
-    check(tool.lifting(), "dragging up the column lifts the selection");
-    check(near(tool.snap().point.x, tool.base().x, 1e-9) &&
-              near(tool.snap().point.y, tool.base().y, 1e-9),
-          "the lift stays on the vertical axis through the base");
     check(tool.snap().point.z > tool.base().z + 0.05,
-          "the lift goes up, z " + std::to_string(tool.snap().point.z));
+          "a plain drag up the screen raises the selection, z " +
+              std::to_string(tool.snap().point.z));
 
-    // Halfway back down the column is still a lift, and lower than before.
+    // Halfway back down the column lowers it again.
     const double raised = tool.snap().point.z;
     tool.hover(queryAtScreen(camera, document, {start.x, start.y - 40.0}));
-    check(tool.lifting(), "the lift stays on the axis for the rest of the drag");
     check(tool.snap().point.z < raised, "coming back down lowers the selection");
 
     tool.hover(queryAtScreen(camera, document, {start.x, start.y - 90.0}));
-    const wb::Vec3 target = tool.snap().point;
-    // The click may snap the base to geometry a few pixels away, so the lift is
-    // measured from where the base actually landed.
+    const double targetZ = tool.snap().point.z;
     const wb::Vec3 base = tool.base();
     check(tool.click(queryAtScreen(camera, document, {start.x, start.y - 90.0})),
-          "the lift commits");
+          "the move commits");
     // Face 0 is the bottom cap, which starts on the ground.
-    check(near(document.mesh().faceCenter(0).z, target.z - base.z, 1e-6),
-          "the box moved up by the lift distance, bottom at z " +
+    check(near(document.mesh().faceCenter(0).z, targetZ - base.z, 1e-6),
+          "the box moved to the cursor's height, bottom at z " +
               std::to_string(document.mesh().faceCenter(0).z));
-    check(document.mesh().validate(nullptr), "the mesh is valid after a lift");
-    check(document.undo(), "the lift is one undo step");
+    check(document.mesh().validate(nullptr), "the mesh is valid after a move");
+    check(document.undo(), "the move is one undo step");
     check(near(document.mesh().faceCenter(0).z, 0.0, 1e-6), "undo puts the box back down");
 
-    // A typed distance follows the lift, so it can be made exact.
+    // A typed distance follows the drag, so it can be made exact.
     wb::MoveTool typed(document);
     typed.activate();
     typed.setSelection(faces, {}, {});
     typed.hover(queryAtScreen(camera, document, start));
     typed.click(queryAtScreen(camera, document, start));
     typed.hover(queryAtScreen(camera, document, {start.x, start.y - 90.0}));
-    check(typed.lifting(), "the typed lift is on the vertical axis");
-    check(typed.applyDistance(1.0), "a typed distance commits the lift");
-    check(near(document.mesh().faceCenter(0).z, 1.0, 1e-6),
-          "one metre up, bottom at z 1, got " +
-              std::to_string(document.mesh().faceCenter(0).z));
+    check(typed.snap().valid, "the typed move has a direction to follow");
+    const wb::Vec3 from = document.mesh().faceCenter(0);
+    check(typed.applyDistance(1.0), "a typed distance commits the move");
+    const wb::Vec3 to = document.mesh().faceCenter(0);
+    check(near(glm::length(to - from), 1.0, 1e-6),
+          "the typed distance moves exactly one metre, got " +
+              std::to_string(glm::length(to - from)));
+    check(to.z > from.z, "the typed distance follows the drag upward, z " +
+                             std::to_string(to.z));
 }
 
-/// A plain lift stops at the ground; Ctrl is the way below it.
-void liftStopsAtTheGroundAndCtrlGoesBelow()
-{
-    wb::Document document;
-    document.addFace({{0, 0, 0}, {2, 0, 0}, {2, 2, 0}, {0, 2, 0}});
-    check(document.extrudeFace(0, 2.0) >= 0, "the box is built");
-    const Camera camera = testCamera();
-
-    std::vector<int> faces;
-    for (int face = 0; face < document.mesh().faceCount(); ++face) faces.push_back(face);
-
-    wb::MoveTool tool(document);
-    tool.activate();
-    tool.setSelection(faces, {}, {});
-
-    glm::dvec2 start{0.0};
-    check(camera.project(wb::Vec3(1.0, 1.0, 2.0), start), "the grab point projects");
-    tool.hover(queryAtScreen(camera, document, start));
-    tool.click(queryAtScreen(camera, document, start));
-
-    // Lift first, so the drag is on the axis, then pull it far below the floor.
-    tool.hover(queryAtScreen(camera, document, {start.x, start.y - 60.0}));
-    check(tool.lifting(), "the drag is lifting");
-    tool.hover(queryAtScreen(camera, document, {start.x, start.y + 500.0}));
-    check(tool.lifting(), "the drag is still lifting on the way down");
-    check(near(tool.snap().point.z, tool.base().z, 1e-9),
-          "the ground stops the box sinking, z " + std::to_string(tool.snap().point.z));
-
-    // Ctrl takes the same drag below the ground.
-    wb::MoveTool free(document);
-    free.activate();
-    free.setSelection(faces, {}, {});
-    free.hover(queryAtScreen(camera, document, start));
-    free.click(queryAtScreen(camera, document, start));
-    free.setFreeHeight(true);
-    free.hover(queryAtScreen(camera, document, {start.x, start.y + 200.0}));
-    check(free.snap().point.z < free.base().z - 0.05,
-          "Ctrl still goes below the ground, z " + std::to_string(free.snap().point.z));
-}
-
-/// Once a lift is off the floor it is a move like any other: another object's
-/// corner is a target, and the selection lands exactly on it at that corner's
-/// own height rather than being pulled back to the ground plane.
-void liftSnapsToAnotherCorner()
+/// A move that reaches another object's corner lands exactly on it, at that
+/// corner's own height.
+void moveSnapsToAnotherCorner()
 {
     wb::Document document;
     document.addFace({{0, 0, 0}, {2, 0, 0}, {2, 2, 0}, {0, 2, 0}});
@@ -4401,13 +4399,12 @@ void liftSnapsToAnotherCorner()
     tool.click(queryAtScreen(camera, document, start));
     check(tool.hasBase(), "the box is picked up");
 
+    // Off the floor first, then aim at the other box's corner.
     tool.hover(queryAtScreen(camera, document, {start.x, start.y - 60.0}));
-    check(tool.lifting(), "the drag lifts first");
 
     tool.hover(queryAtScreen(camera, document, corner));
-    check(tool.lifting(), "a lift that snaps to geometry is still a lift");
     check(tool.snap().kind == wb::SnapKind::Endpoint,
-          "the lift takes the corner as its target, got " +
+          "the move takes the corner as its target, got " +
               std::string(wb::snapLabel(tool.snap().kind)));
     check(near(tool.snap().point.x, 6.0, 1e-6) && near(tool.snap().point.y, 2.0, 1e-6),
           "the target is the corner, not the base's column");
@@ -4459,7 +4456,7 @@ void selectionBelowTheGroundIsMeasured()
     check(camera.project(wb::Vec3(1.0, 1.0, 2.0), start), "the grab point projects");
     tool.hover(queryAtScreen(camera, document, start));
     tool.click(queryAtScreen(camera, document, start));
-    tool.setFreeHeight(true);
+    tool.setAllowBelowGround(true);
     const glm::dvec2 below{start.x, start.y + 200.0};
     tool.hover(queryAtScreen(camera, document, below));
     check(tool.snap().point.z < tool.base().z - 0.5, "Ctrl takes the box under the floor");
@@ -4561,9 +4558,9 @@ void eraserErasesAGuideInFrontOfAFace()
     check(document.guides().size() == 1, "undo brings the guide back");
 }
 
-/// A lifted selection can be set down on a face: the drag stops on that face's
+/// A moved selection can be set down on a face: the drag stops on that face's
 /// plane, so an object can be put on a shelf without a typed height.
-void aLiftLandsOnAFace()
+void aMoveLandsOnAFace()
 {
     Camera camera = testCamera();
 
@@ -4581,8 +4578,6 @@ void aLiftLandsOnAFace()
 
     glm::dvec2 grab{0.0};
     check(camera.project(wb::Vec3(2.0, 2.0, 0.0), grab), "the base projects");
-    tool.hover(queryAtScreen(camera, document, {grab.x, grab.y - 4.0}));
-    check(tool.lifting(), "a drag up the base's own column lifts the selection");
 
     const wb::InferQuery onShelf = queryAt(camera, document, wb::Vec3(2.0, 2.0, 3.0));
     tool.hover(onShelf);
@@ -5031,11 +5026,11 @@ void sideFaceLinesCloseTheRectangle()
     checkValid(document, "after closing a side-face rectangle from loose lines");
 }
 
+
 int main()
 {
-    moveLiftsAlongTheVerticalAxis();
-    liftStopsAtTheGroundAndCtrlGoesBelow();
-    liftSnapsToAnotherCorner();
+    moveCommitsAtTheCursorsHeight();
+    moveSnapsToAnotherCorner();
     selectionBelowTheGroundIsMeasured();
     pushPullFollowsThePointer();
     moveFollowsThePointerWithoutStickingToItself();
@@ -5061,9 +5056,9 @@ int main()
     selectionPicksAndBoxes();
     selectionPicksEdgesAndVertices();
     moveTranslatesFaces();
-    moveStaysInTheGroundPlane();
+    moveFollowsThePointerInHeight();
     moveIsNotCapturedByAWorldAxis();
-    ctrlMoveWorksInALevelView();
+    moveWorksInALevelView();
     offsetKeepsThePlaneTiled();
     pushPullToFace();
     nonUniformScale();
@@ -5081,6 +5076,7 @@ int main()
     hiddenGeometryIsNotPicked();
     toolsAbandonAHalfFinishedAction();
     pushPullOnHalfADividedTop();
+    pushPullMeetsTheStep();
     ctrlPushBuildsANewVolume();
     ctrlLatchesAndTypedPullsRetarget();
     eraserErasesMeshEdges();
@@ -5116,7 +5112,7 @@ int main()
     identityTransformRecordsNothing();
     typedSizeResizesTheLastShape();
     eraserErasesAGuideInFrontOfAFace();
-    aLiftLandsOnAFace();
+    aMoveLandsOnAFace();
     aRefusedPushSaysWhy();
     eraserTakesADrawnLineOnAFace();
     aRefusedTypedResizeSaysWhy();

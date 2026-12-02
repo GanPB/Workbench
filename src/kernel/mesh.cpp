@@ -2773,7 +2773,14 @@ int Mesh::extrudeFace(int face, double distance, bool asNew, PushPullRefusal* re
         if (border > 0) return extrudeFaceStep(face, distance, refusal);
 
         switch (neighbourEffect(*this, loop, delta)) {
-            case NeighbourEffect::Flip: return refuse(PushPullRefusal::NeighbourWouldFold);
+            case NeighbourEffect::Flip: {
+                // A wall that lands exactly on the edge it already reaches is a
+                // meeting, not a fold: the half of a divided top rises to the
+                // height of the step beside it and the two become one surface.
+                const int met = extrudeFaceMeet(face, distance);
+                if (met >= 0) return met;
+                return refuse(PushPullRefusal::NeighbourWouldFold);
+            }
             case NeighbourEffect::Tilt: return extrudeFaceStep(face, distance, refusal);
             case NeighbourEffect::None: break;
         }
@@ -2838,6 +2845,280 @@ int Mesh::extrudeFace(int face, double distance, bool asNew, PushPullRefusal* re
     // Dropping the source slot shifts every later face down by one.
     if (highCover >= 0) return lowCover >= 0 && highCover > face ? highCover - 1 : highCover;
     return capIndex;  // the cap at the far end
+}
+
+int Mesh::extrudeFaceMeet(int face, double distance)
+{
+    if (face < 0 || face >= faceCount()) return -1;
+    // A meeting is a forward push: the wall that folds stands on the face's own
+    // boundary and collapses onto the far edge it already touches.
+    if (!(distance > kGeometryEpsilon)) return -1;
+    if (faceHasHoles(face)) return -1;
+
+    const std::vector<int> loop = faceLoop(face);
+    if (loop.size() < 3) return -1;
+    const Vec3 delta = faces_[face].normal * distance;
+
+    std::vector<char> moving(static_cast<std::size_t>(vertexCount()), 0);
+    for (int vertex : loop) moving[static_cast<std::size_t>(vertex)] = 1;
+
+    const auto adjacentFace = [&](int a, int b) {
+        const auto slot = edgeSlots_.find(std::minmax(a, b));
+        if (slot == edgeSlots_.end()) return -1;
+        const int halfEdge = slot->second[a < b ? 0 : 1];
+        if (halfEdge < 0) return -1;
+        const int twin = halfEdges_[halfEdge].twin;
+        return twin >= 0 ? halfEdges_[twin].face : -1;
+    };
+
+    const auto adjacentIn = [](const std::vector<int>& cycle, int a, int b) {
+        const std::size_t count = cycle.size();
+        for (std::size_t i = 0; i < count; ++i) {
+            const int current = cycle[i];
+            const int next = cycle[(i + 1) % count];
+            if ((current == a && next == b) || (current == b && next == a)) return true;
+        }
+        return false;
+    };
+
+    // The walls that would collapse: a quad with two moving corners and two
+    // still ones, each moving corner landing exactly on a still corner. The face
+    // the wall stands on comes from the still edge. Anything else is the fold
+    // the caller already refuses, or a shape that needs new geometry, so the
+    // meeting is abandoned and the caller keeps its answer.
+    std::vector<int> folds;
+    std::vector<int> lands;
+    const auto considerNeighbour = [&](int neighbour) {
+        if (neighbour < 0 || neighbour == face) return true;
+        if (std::find(folds.begin(), folds.end(), neighbour) != folds.end()) return true;
+
+        const std::vector<int> cycle = faceLoop(neighbour);
+        std::vector<int> movingCorners;
+        std::vector<int> stillCorners;
+        for (int vertex : cycle)
+            (moving[static_cast<std::size_t>(vertex)] ? movingCorners : stillCorners)
+                .push_back(vertex);
+        if (movingCorners.empty()) return true;  // it only keeps its shape
+        if (faceHasHoles(neighbour)) return false;
+
+        // Where the corners end up. A face that stays in its own plane only
+        // stretches or slides with the push, so it follows.
+        std::vector<Vec3> after;
+        after.reserve(cycle.size());
+        for (int vertex : cycle)
+            after.push_back(moving[static_cast<std::size_t>(vertex)]
+                                ? vertices_[vertex].position + delta
+                                : vertices_[vertex].position);
+
+        const Vec3 beforeNormal = faces_[neighbour].normal;
+        if (!stillCorners.empty()) {
+            const Vec3 planeOrigin = vertices_[stillCorners.front()].position;
+            for (const Vec3& point : after)
+                if (std::abs(glm::dot(point - planeOrigin, beforeNormal)) > 1e-7) return false;
+        }
+
+        Vec3 afterNormal(0.0);
+        for (std::size_t i = 0; i < after.size(); ++i) {
+            const Vec3& current = after[i];
+            const Vec3& next = after[(i + 1) % after.size()];
+            afterNormal.x += (current.y - next.y) * (current.z + next.z);
+            afterNormal.y += (current.z - next.z) * (current.x + next.x);
+            afterNormal.z += (current.x - next.x) * (current.y + next.y);
+        }
+        if (glm::length(afterNormal) > kGeometryEpsilon) {
+            // Still a real patch: a push through the solid would turn it over.
+            return glm::dot(afterNormal, beforeNormal) > 0.0;
+        }
+
+        // Collapsed: only the exact wall-becomes-an-edge pattern is a meeting.
+        if (cycle.size() != 4 || movingCorners.size() != 2 || stillCorners.size() != 2)
+            return false;
+        if (!adjacentIn(cycle, movingCorners[0], movingCorners[1]) ||
+            !adjacentIn(cycle, stillCorners[0], stillCorners[1]))
+            return false;
+
+        for (int corner : movingCorners) {
+            const Vec3 destination = vertices_[corner].position + delta;
+            bool met = false;
+            for (int still : stillCorners)
+                if (glm::distance(vertices_[still].position, destination) <= kWeldTolerance)
+                    met = true;
+            if (!met) return false;
+        }
+
+        const int landed = adjacentFace(stillCorners[0], stillCorners[1]);
+        if (landed < 0 || landed == face || landed == neighbour) return false;
+        if (faceHasHoles(landed)) return false;
+        // Two walls landing on one face would need a merge this path does not do.
+        if (std::find(lands.begin(), lands.end(), landed) != lands.end()) return false;
+
+        folds.push_back(neighbour);
+        lands.push_back(landed);
+        return true;
+    };
+
+    for (std::size_t i = 0; i < loop.size(); ++i) {
+        const int neighbour = adjacentFace(loop[i], loop[(i + 1) % loop.size()]);
+        if (!considerNeighbour(neighbour)) return -1;
+    }
+    // One wall at a time: the cap splice below assumes a single met edge.
+    if (folds.size() != 1 || lands.size() != 1) return -1;
+
+    // Work on a copy: a refusal halfway through must leave the model untouched.
+    Mesh scratch = *this;
+    const int pushedId = faces_[face].id;
+    const int foldedId = faces_[folds.front()].id;
+    const int landedId = faces_[lands.front()].id;
+
+    const int folded = scratch.faceIndexById(foldedId);
+    if (folded < 0 || !scratch.removeFace(folded)) return -1;
+
+    const int pushed = scratch.faceIndexById(pushedId);
+    const int landed = scratch.faceIndexById(landedId);
+    if (pushed < 0 || landed < 0) return -1;
+
+    // Each moving corner either welds onto the corner it reaches or travels to
+    // its new position; the ones that weld become the edge the two caps share.
+    const std::vector<int> current = scratch.faceLoop(pushed);
+    std::vector<int> remap(static_cast<std::size_t>(scratch.vertexCount()), -1);
+    std::vector<int> welded;
+    std::vector<std::pair<int, Vec3>> travel;
+    std::vector<int> newLoop;
+    newLoop.reserve(current.size());
+    for (int vertex : current) {
+        const Vec3 destination = scratch.vertices_[vertex].position + delta;
+        int weld = -1;
+        for (int candidate = 0; candidate < scratch.vertexCount() && weld < 0; ++candidate) {
+            if (std::find(current.begin(), current.end(), candidate) != current.end()) continue;
+            if (glm::distance(scratch.vertices_[candidate].position, destination) <=
+                kWeldTolerance)
+                weld = candidate;
+        }
+        if (weld >= 0) {
+            if (std::find(welded.begin(), welded.end(), weld) != welded.end()) return -1;
+            remap[static_cast<std::size_t>(vertex)] = weld;
+            newLoop.push_back(weld);
+            welded.push_back(weld);
+        } else {
+            newLoop.push_back(vertex);
+            travel.emplace_back(vertex, destination);
+        }
+    }
+    if (welded.size() < 2) return -1;
+
+    const auto remapCycle = [&remap](std::vector<int>& cycle) {
+        for (int& vertex : cycle) {
+            const int replacement = remap[static_cast<std::size_t>(vertex)];
+            if (replacement >= 0) vertex = replacement;
+        }
+        cycle.erase(std::unique(cycle.begin(), cycle.end()), cycle.end());
+        if (cycle.size() > 1 && cycle.front() == cycle.back()) cycle.pop_back();
+    };
+
+    // The cap the push lands on joins the pushed face: the wall stood on the
+    // edge they now share, so one walk along both loops covers their union.
+    std::vector<int> landedLoop = scratch.faceLoop(landed);
+    remapCycle(landedLoop);
+
+    int wa = -1;
+    int wb = -1;
+    std::size_t sharedStart = 0;
+    for (std::size_t i = 0; i < newLoop.size(); ++i) {
+        const int a = newLoop[i];
+        const int b = newLoop[(i + 1) % newLoop.size()];
+        if (std::find(welded.begin(), welded.end(), a) != welded.end() &&
+            std::find(welded.begin(), welded.end(), b) != welded.end()) {
+            wa = a;
+            wb = b;
+            sharedStart = i;
+            break;
+        }
+    }
+    if (wa < 0) return -1;
+
+    const std::size_t landedCount = landedLoop.size();
+    int landedStart = -1;
+    int sharedEdges = 0;
+    for (std::size_t j = 0; j < landedCount; ++j) {
+        if (landedLoop[j] == wb && landedLoop[(j + 1) % landedCount] == wa) landedStart = static_cast<int>(j);
+        for (std::size_t k = 0; k < newLoop.size(); ++k) {
+            const int a = newLoop[k];
+            const int b = newLoop[(k + 1) % newLoop.size()];
+            const int c = landedLoop[j];
+            const int d = landedLoop[(j + 1) % landedCount];
+            if ((a == c && b == d) || (a == d && b == c)) ++sharedEdges;
+        }
+    }
+    // One shared edge is what the splice assumes; two would double a side.
+    if (landedStart < 0 || sharedEdges != 1) return -1;
+
+    const int loopCount = static_cast<int>(newLoop.size());
+    std::vector<int> merged;
+    merged.reserve(newLoop.size() + landedCount - 2);
+    merged.push_back(wa);
+    for (int step = 2; step <= static_cast<int>(landedCount); ++step)
+        merged.push_back(landedLoop[(static_cast<std::size_t>(landedStart) + step) % landedCount]);
+    for (int step = 2; step <= loopCount - 1; ++step)
+        merged.push_back(newLoop[(sharedStart + static_cast<std::size_t>(step)) % newLoop.size()]);
+    if (merged.size() < 3) return -1;
+
+    for (const auto& [index, position] : travel)
+        scratch.vertices_[static_cast<std::size_t>(index)].position = position;
+    scratch.rebuildSpatialHash();
+
+    std::vector<std::vector<int>> rebuiltLoops;
+    std::vector<std::vector<std::vector<int>>> rebuiltHoles;
+    std::vector<int> rebuiltIds;
+    rebuiltLoops.reserve(static_cast<std::size_t>(scratch.faceCount()));
+    rebuiltHoles.reserve(static_cast<std::size_t>(scratch.faceCount()));
+    rebuiltIds.reserve(static_cast<std::size_t>(scratch.faceCount()));
+    for (int other = 0; other < scratch.faceCount(); ++other) {
+        if (other == landed) continue;  // its patch is part of the pushed face
+        const std::vector<std::vector<int>> all = scratch.faceLoops(other);
+        if (all.empty()) return -1;
+        std::vector<int> outer = all.front();
+        std::vector<std::vector<int>> faceHoles(all.begin() + 1, all.end());
+        if (other == pushed) {
+            outer = merged;
+            faceHoles.clear();
+        } else {
+            remapCycle(outer);
+            for (std::vector<int>& hole : faceHoles) remapCycle(hole);
+            faceHoles.erase(std::remove_if(faceHoles.begin(), faceHoles.end(),
+                                           [](const std::vector<int>& hole) {
+                                               return hole.size() < 3;
+                                           }),
+                            faceHoles.end());
+        }
+        if (outer.size() < 3) return -1;
+        rebuiltLoops.push_back(std::move(outer));
+        rebuiltHoles.push_back(std::move(faceHoles));
+        rebuiltIds.push_back(scratch.faces_[other].id);
+    }
+
+    if (!scratch.rebuildFromLoops(rebuiltLoops, rebuiltIds, &rebuiltHoles)) return -1;
+
+    // Every face has to stay planar: a corner-only neighbour of the pushed face
+    // is not part of the collapse, and would hang if it could not follow.
+    std::string error;
+    if (!scratch.validate(&error)) return -1;
+    for (int other = 0; other < scratch.faceCount(); ++other) {
+        const Vec3 normal = scratch.faces_[other].normal;
+        for (const std::vector<int>& cycle : scratch.faceLoops(other)) {
+            if (cycle.empty()) return -1;
+            const Vec3 origin = scratch.vertices_[cycle.front()].position;
+            for (int vertex : cycle) {
+                if (std::abs(glm::dot(scratch.vertices_[vertex].position - origin, normal)) >
+                    kWeldTolerance)
+                    return -1;
+            }
+        }
+    }
+
+    const int result = scratch.faceIndexById(pushedId);
+    if (result < 0) return -1;
+    *this = std::move(scratch);
+    return result;
 }
 
 int Mesh::extrudeFaceDetached(int face, double distance, PushPullRefusal* refusal)

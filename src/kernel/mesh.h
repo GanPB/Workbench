@@ -222,7 +222,9 @@ public:
     ///   box makes it taller, pushing a wall slides that wall and stretches the
     ///   faces around it. If that would leave any face non-planar (half of a split
     ///   face, for example), the face becomes the top of a **step**: walls stand
-    ///   where it was and the figure stays one solid. A face with a border edge
+    ///   where it was and the figure stays one solid. A neighbour that would fold
+    ///   over is refused, unless its wall collapses exactly onto the edge it
+    ///   already reaches — then the two meet and become one surface. A face with a border edge
     ///   (a side of a detached volume, which has no floor of its own) grows that
     ///   volume the same way instead of pulling its base off the floor. `asNew`
     ///   asks for a separate volume standing on the face instead of a step.
@@ -378,6 +380,14 @@ private:
     /// face is still planar and rolls the whole edit back if not. The shared
     /// path behind move, rotate and scale.
     bool applyVertexTargets(const std::vector<int>& vertices, const std::vector<Vec3>& targets);
+
+    /// The push that would fold a neighbour flat instead lands on it. A wall
+    /// standing on the face's boundary collapses when its moving corners reach
+    /// the corners of its own far edge: the wall is dissolved, those corners
+    /// weld together, and the pushed cap joins the coplanar face it lands on.
+    /// Returns the resulting face index, or -1 when the push does not land on
+    /// existing corners, in which case the caller keeps its refusal.
+    int extrudeFaceMeet(int face, double distance);
     void rebuildSpatialHash();
     /// Drops vertices no face uses any more, which an erase leaves behind.
     void pruneUnusedVertices();

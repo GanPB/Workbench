@@ -355,9 +355,10 @@ private:
 
 /// Move: click a base point, then a target (or type a distance). Moves selected
 /// faces, edges, or vertices, otherwise selecting the entity under the cursor.
-/// A move is a ground-plane operation: the selection keeps its height, so a
-/// drag slides it across the floor instead of dropping it. Holding Ctrl, or the
-/// blue axis lock (Up arrow), is how a move is deliberately taken off the floor.
+/// A move is free in all three axes: the selection follows the cursor in the
+/// plane facing the camera, so a sideways drag slides it across at its height
+/// while a drag up or down raises or lowers it. Ctrl lets it go under the grid;
+/// the blue axis lock (Up arrow) holds it to the vertical.
 class MoveTool {
 public:
     explicit MoveTool(Document& document) : document_(document) {}
@@ -377,24 +378,15 @@ public:
 
     bool hasBase() const { return hasBase_; }
     const Vec3& base() const { return base_; }
-    /// True while the drag is running along the vertical axis through the base:
-    /// the selection is being lifted or lowered rather than slid across the
-    /// ground. A plain drag lifts; Ctrl is the way below the ground.
-    bool lifting() const;
-    /// Ctrl: follow the cursor in height as well, so the selection can be taken
-    /// below the ground. The tool has no Qt, so the viewport sets this.
-    void setFreeHeight(bool on) { freeHeight_ = on; }
-    bool freeHeight() const { return freeHeight_; }
-    /// Step a vertical drag rounds its height to, in metres. The viewport sets
-    /// it to the project unit, so a millimetre project rises in millimetres and
-    /// a metre project in metres; a geometry snap still wins over the step.
-    /// Zero turns the rounding off.
-    void setHeightStep(double metres) { heightStep_ = metres > 0.0 ? metres : 0.0; }
-    double heightStep() const { return heightStep_; }
+    /// Ctrl: the move may go below the ground plane. Without it the drag
+    /// follows the cursor in plan and in height, but stops with the selection's
+    /// lowest point on the ground. The tool has no Qt, so the viewport sets it.
+    void setAllowBelowGround(bool on) { allowBelowGround_ = on; }
+    bool allowBelowGround() const { return allowBelowGround_; }
     /// Copy mode leaves the source geometry in place and moves a duplicate.
     void setCopyMode(bool on) { copyMode_ = on; }
-    /// The point the selection would land on: the inferred point with its height
-    /// held at the base, so a move stays in the ground plane.
+    /// The point the selection would land on, following the cursor in plan
+    /// and in height.
     const SnapHit& snap() const { return snap_; }
     int hoveredFace() const { return hoveredFace_; }
     int hoveredEdge() const { return hoveredEdge_; }
@@ -433,7 +425,7 @@ private:
     Vec3 target_{0.0};
     SnapHit snap_;
     bool hasBase_ = false;
-    bool freeHeight_ = false;
+    bool allowBelowGround_ = false;
     bool copyMode_ = false;
     int hoveredFace_ = -1;
     int hoveredEdge_ = -1;
@@ -441,15 +433,6 @@ private:
     int hoveredPoint_ = -1;
     int hoveredSegment_ = -1;
     SelectionKind hoveredKind_ = SelectionKind::None;
-    /// Screen point the base was taken from. The lift is recognised by the
-    /// pointer travelling up in that point's own column.
-    glm::dvec2 grabScreen_{0.0};
-    /// The drag is running on the vertical axis through the base. It is entered
-    /// by a drag taller than it is wide and left again once the drag turns
-    /// clearly sideways, so going vertical is not a one-way latch.
-    bool verticalDrag_ = false;
-    /// Height step for a vertical drag, in metres; zero disables the rounding.
-    double heightStep_ = 0.01;
     /// Lowest point of the selection as it stands, so a plain lift stops at the
     /// ground instead of sinking the object through it.
     double selectionLowestZ_ = 0.0;

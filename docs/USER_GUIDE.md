@@ -168,7 +168,9 @@ walls rise on both the outside boundary and around the opening, and the new top 
 
 A pull that ends exactly on another face leaves **one** face there, not two: the face it lands on is
 the end of the new volume. That is what lets a bar be pulled until it meets another part; the two
-surfaces meet without a second, hidden copy of the same face.
+surfaces meet without a second, hidden copy of the same face. A face pushed up to the top of a step
+beside it meets that step the same way: the wall between them collapses onto its own far edge, the
+corners weld together, and the two tops become one face instead of the push being refused.
 
 A face with openings is a ring, and every boundary gets its own wall: pulling it up builds a hollow
 ring-shaped solid whose cap has the same opening. A ring cut into a solid — the border left around a
@@ -250,52 +252,24 @@ that is itself part of an opening's boundary is still refused.
   faces around it with it.
 - Select first, then press M to move the selection.
 - With nothing selected, Move selects the entity under the first click.
-- A move is a ground-plane operation. The cursor chooses where the selection goes in plan, and it
-  keeps the height it had at the base point, so dragging a box never drops it through the floor.
-  This also means a click on a distant face or the ground only sets the horizontal destination.
-- The move follows the cursor wherever it goes in that plane. The red and green axis lines running
-  through the base point do **not** capture it, so a piece can be set down between the axes; the
-  arrow-key lock is the deliberate way to hold a move to one axis. Snapping to a vertex, an edge,
-  a midpoint or a face still applies as before.
+- A move is free in all three axes. The selection travels in the plane that faces the camera
+  through the base point, so it stays under the cursor: dragging sideways slides it across at the
+  height it started with, and dragging up or down raises or lowers it in the same gesture. There is
+  no key to hold for that.
+- The ground is the limit. The drag stops with the selection's lowest point on the grid and keeps
+  following the pointer at that height. Hold **Ctrl** to take it below the ground, which is the only
+  thing Ctrl does for a move now; the status bar says how far below it has gone.
+- Real geometry still wins: a vertex, midpoint, edge, face, point or guide on another object within
+  reach under the cursor is the landing point, at its own height, so a selection can be set down
+  exactly on another object or on a shelf without typing a distance.
 - The selection never snaps to the geometry it is moving. Its own corners and edges sit exactly
   where the pointer started, so treating them as targets held the object still for the first few
   pixels and then pulled it onto itself; only the rest of the model is a snap target.
-- The selection keeps following the pointer where the view gives it no ground to stand on. Above
-  the horizon the cursor ray meets neither the ground nor a face, and a move then slides in the
-  plane facing the camera instead of stopping where it was.
-- **Drag up or down** from where you grabbed and the selection moves vertically, no key needed: a
-  drag that is taller than it is wide runs along the blue axis through that point, in either
-  direction. Moving the pointer up raises the selection instead of taking it further away, and
-  moving it down lowers it instead of taking it nearer — a selection already on the ground stays on
-  it. The blue axis is drawn while the lift is active, and the status bar reads how far up or down
-  it has gone. A drag across the screen, wider than it is tall, still slides the selection over the
-  ground at the height it started at.
-- A vertical move is **not a latch**. Turn the drag clearly sideways over empty ground — well past
-  square, by about a dozen pixels — and it goes back to sliding at the height it started from, so
-  the pointer can change its mind mid-drag. While the cursor is on another object's corner, edge,
-  point or guide the lift stays on the blue axis, because that is exactly where those targets are
-  and they are what the lift is aiming at.
-- Heights **round to the project unit** while the lift is running: a millimetre in a millimetre
-  document, a metre in a metre one. A lift that would land on 0.8547 m reads 855 mm, and a corner,
-  edge or face under the cursor still takes its own exact height. Typed distances are never rounded.
-- Because vertical pointer travel always means height, a drag down the screen no longer pulls
-  something toward you. To move along the ground in depth, drag across the screen or hold an arrow
-  key for the red or green axis; **Ctrl** remains the free move, and the only way below the ground.
-- Once it is off the floor a lift snaps like any other move: another object's corner, midpoint,
-  edge or point within reach under the cursor becomes the landing point, at that point's own
-  height, so an object can be set down exactly on another one without typing a distance. Away from
-  geometry the lift stays on the blue axis through the grab point.
-- While a selection is below the ground the status bar says how far below it is, so an object
-  under the floor is never mistaken for one standing on it.
-- A plain lift stops when the lowest part of the selection reaches the ground. Hold **Ctrl** for
-  that: it is the free move, and the only way below the ground. Over empty ground the cursor's
-  height sets the elevation; a snap on real geometry still wins, so a Ctrl move lands exactly on a
-  face, edge, or vertex at any height. When the view is level enough that the cursor never meets the
-  ground, the selection travels in the plane facing the camera instead, so a free move still goes
-  sideways and up together. Release Ctrl to return to moving along the ground.
-- A lift stops on a face: drag up the blue axis and point at a face, and the selection is set down
-  on that face's plane, still directly above its base. Corners, midpoints, edges, points and guides
-  still take their exact point instead.
+- The red and green axis lines running through the base point do **not** capture the move, so a piece
+  can be set down between the axes; the arrow-key lock is the deliberate way to hold a move to one
+  axis.
+- Below the horizon the cursor ray still meets the plane facing the camera, so a move never stops
+  where it was; it keeps following the pointer to the edge of the window.
 - **Up** locks the blue axis explicitly, for a vertical move that does not start with an upward
   drag, and typing a distance then applies to it; Up-arrow again releases the lock.
 - Move preserves planar faces. A move that would bend a connected face is refused and leaves the

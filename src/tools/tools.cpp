@@ -1182,7 +1182,7 @@ std::string SelectTool::prompt() const
 void MoveTool::activate()
 {
     hasBase_ = false;
-    freeHeight_ = false;
+    allowBelowGround_ = false;
     copyMode_ = false;
     snap_ = SnapHit{};
     hoveredFace_ = -1;
@@ -1197,8 +1197,6 @@ void MoveTool::activate()
     vertexIndices_.clear();
     pointIndices_.clear();
     movingVertexIndices_.clear();
-    verticalDrag_ = false;
-    grabScreen_ = glm::dvec2(0.0);
     selectionLowestZ_ = 0.0;
 }
 
@@ -1248,8 +1246,8 @@ void MoveTool::setSelection(const std::vector<int>& faces, const std::vector<int
         addVertex(vertex);
     }
 
-    // The selection's lowest point, so a plain lift can stop at the ground
-    // rather than sinking the object through it.
+    // The selection's lowest point, so a drag without Ctrl can stop on the
+    // ground rather than sinking the object through it.
     bool haveLowest = false;
     selectionLowestZ_ = 0.0;
     for (int vertex : movingVertexIndices_) {
@@ -1276,42 +1274,6 @@ void MoveTool::setSelection(const std::vector<int>& faces, const std::vector<int
 
     preview_.clear();
 }
-
-namespace {
-
-/// Closest point on the vertical line through `base` to the cursor ray: the
-/// lift axis. False when the view looks straight along that line, where no one
-/// point is nearest.
-bool closestOnVerticalAxis(const Camera& camera, const glm::dvec2& screen, const Vec3& base,
-                           Vec3* point, double* pixelDistance)
-{
-    const Ray ray = camera.rayThrough(screen);
-    const Vec3 up(0.0, 0.0, 1.0);
-    const Vec3 gap = base - ray.origin;
-
-    const double along = glm::dot(up, ray.dir);
-    const double squared = glm::dot(ray.dir, ray.dir);
-    const double denominator = squared - along * along;
-    if (denominator <= 1e-9) return false;
-
-    const double distance = (along * glm::dot(ray.dir, gap) - squared * glm::dot(up, gap)) /
-                            denominator;
-    const Vec3 nearest = base + up * distance;
-
-    // Only a point in front of the eye can be aimed at.
-    if (glm::dot(nearest - ray.origin, ray.dir) <= 0.0) return false;
-
-    glm::dvec2 projected{0.0};
-    if (!camera.project(nearest, projected)) return false;
-
-    *point = nearest;
-    *pixelDistance = glm::distance(projected, screen);
-    return true;
-}
-
-}  // namespace
-
-bool MoveTool::lifting() const { return hasBase_ && verticalDrag_; }
 
 bool MoveTool::hitIsMovingGeometry(const SnapHit& snap) const
 {
@@ -1349,21 +1311,6 @@ bool MoveTool::hitIsMovingGeometry(const SnapHit& snap) const
     return false;
 }
 
-namespace {
-
-/// Height at which the vertical line through `base` crosses a face's plane, so a
-/// lift can land exactly on that face. False for a face too steep to stand on.
-bool facePlaneHeight(const Mesh& mesh, int face, const Vec3& base, double* height) {
-    if (face < 0 || face >= mesh.faceCount()) return false;
-    const Vec3 normal = mesh.faceNormal(face);
-    if (std::abs(normal.z) < 0.2) return false;
-    const Vec3 point = mesh.faceCenter(face);
-    *height = base.z + glm::dot(normal, point - base) / normal.z;
-    return true;
-}
-
-}  // namespace
-
 void MoveTool::hover(const InferQuery& query)
 {
     if (!query.camera || !query.mesh) return;
@@ -1391,183 +1338,48 @@ void MoveTool::hover(const InferQuery& query)
         hit.kind = SnapKind::None;
     }
 
-    // Ctrl is a free move: empty ground is no longer a floor. The cursor's
-    // height along the vertical through the base chooses the elevation, so the
-    // selection can be taken below the ground. A snap on real geometry still
-    // wins, because landing exactly on a face or edge is the whole point of a
-    // Ctrl move.
-    if (hasBase_ && freeHeight_ && query.lockedAxis < 0 &&
-        (!hit.valid || hit.kind == SnapKind::None)) {
-        InferQuery vertical = local;
-        vertical.lockedAxis = 2;
-        const SnapHit onAxis = infer(vertical);
-        if (onAxis.valid) {
-            if (hit.valid) {
-                hit.point.z = onAxis.point.z;
-            } else {
-                // A level view: the cursor ray never meets the ground, so there
-                // is no plan point to take. Drag in the plane facing the camera
-                // through the base instead, so a free move still travels
-                // sideways as well as up and down.
-                const Ray ray = query.camera->rayThrough(query.screen);
-                const double denominator = glm::dot(ray.dir, ray.dir);
-                hit = onAxis;
-                if (denominator > 1e-12) {
-                    const double t = glm::dot(base_ - ray.origin, ray.dir) / denominator;
-                    if (t > 0.0) {
-                        hit.valid = true;
-                        hit.kind = SnapKind::None;
-                        hit.point = ray.origin + ray.dir * t;
-                    }
-                }
-            }
-        }
-    }
-    // Nothing to snap to: the cursor ray meets neither the ground nor a face,
-    // because the pointer is at or above the horizon. Freezing the target here
-    // stopped the object dead while the pointer kept travelling. Keep the drag
-    // alive on the plane facing the camera through the base; the height hold
-    // below still keeps an ordinary move level.
-    if (!hit.valid) {
-        if (!hasBase_ || !query.camera) return;
+    // A move is free in all three axes: with no geometry to land on, the
+    // selection travels in the plane through the base that faces the camera, so
+    // it stays under the cursor and moves sideways, up and down in one gesture.
+    // The camera's right vector is level, so a sideways drag keeps the height;
+    // dragging up or down changes it. Real geometry still wins, because landing
+    // exactly on a face or edge is the whole point of a move.
+    if (hasBase_ && query.lockedAxis < 0 && (!hit.valid || hit.kind == SnapKind::None)) {
         const Ray ray = query.camera->rayThrough(query.screen);
         const Vec3 towardsEye = glm::normalize(query.camera->target() - query.camera->eye());
         const double denominator = glm::dot(ray.dir, towardsEye);
-        if (std::abs(denominator) <= 1e-12) return;
-        const double t = glm::dot(base_ - ray.origin, towardsEye) / denominator;
-        if (t <= 0.0) return;
-        hit.valid = true;
-        hit.kind = SnapKind::None;
-        hit.point = ray.origin + ray.dir * t;
-    }
-
-    // Lifting is not a modifier gesture: the vertical line through the base is
-    // the way up, and it is chosen by which way the pointer travels. A drag
-    // that moves up rather than sideways raises the object; a drag across the
-    // screen still slides it over the ground. Moving the pointer up no longer
-    // takes the selection further away, which was the whole point of the drag
-    // fighting the ground plane as soon as it left the floor.
-    //
-    // The gate compares the two travels rather than requiring a steep drag: any
-    // drag taller than it is wide belongs to the vertical axis, in either
-    // direction. Downward travel used to be left to the ground plane, which took
-    // the selection toward the viewer exactly when the pointer went down the
-    // screen; the vertical axis owns it now, and the floor clamp below is what
-    // stops a selection that is already on the ground.
-    //
-    // The axis is entered on a drag taller than it is wide and left again when
-    // the drag turns clearly sideways, so going vertical is a choice the pointer
-    // can undo mid-drag rather than a latch. The release margin is wide enough
-    // that the two rules cannot flicker against each other.
-    bool onVerticalAxis = false;
-    // A lift that lands on another object's corner or edge: the point carries
-    // its own height, so the ground-plane height hold must not flatten it.
-    bool geometryTarget = false;
-    if (hasBase_ && !freeHeight_ && query.lockedAxis < 0) {
-        constexpr double kLiftStartPixels = 2.0;
-        constexpr double kLiftReleasePixels = 12.0;
-        const double travelledUp = grabScreen_.y - query.screen.y;
-        const double sideways = std::abs(query.screen.x - grabScreen_.x);
-
-        // A corner, midpoint, edge or point of another object is an exact place
-        // to put a live lift down, and the point's own height is the height it
-        // lands at. It also keeps the lift alive while the pointer is out to the
-        // side, which is where those targets usually are.
-        const bool onGeometry =
-            hit.valid && (hit.kind == SnapKind::Endpoint || hit.kind == SnapKind::Midpoint ||
-                          hit.kind == SnapKind::OnEdge || hit.kind == SnapKind::Point ||
-                          hit.kind == SnapKind::OnGuide);
-
-        if (!verticalDrag_) {
-            if (std::abs(travelledUp) >= kLiftStartPixels && std::abs(travelledUp) >= sideways)
-                verticalDrag_ = true;
-        } else if (!onGeometry && sideways > std::abs(travelledUp) + kLiftReleasePixels) {
-            // Over empty ground a plainly sideways drag goes back to sliding, so
-            // the vertical axis is a choice for the drag rather than a latch.
-            verticalDrag_ = false;
-        }
-
-        if (verticalDrag_) {
-
-            // A face is a landing surface as well: the lifted selection stops on
-            // its plane, so an object can be set down on a table top without a
-            // typed distance.
-            int landingFace = -1;
-            if (hit.valid && hit.kind == SnapKind::OnFace)
-                landingFace = pickFace(*query.mesh, *query.camera, query.screen);
-            if (landingFace >= 0 &&
-                std::find(faces_.begin(), faces_.end(), landingFace) != faces_.end())
-                landingFace = -1;
-            double landingZ = 0.0;
-            const bool landing = landingFace >= 0 &&
-                                 facePlaneHeight(*query.mesh, landingFace, base_, &landingZ);
-
-            Vec3 axisPoint(0.0);
-            double axisPixels = 0.0;
-            if (onGeometry) {
-                geometryTarget = true;
-            } else if (landing) {
-                hit = SnapHit{};
-                hit.valid = true;
-                hit.kind = SnapKind::OnFace;
-                hit.point = Vec3(base_.x, base_.y, landingZ);
-                geometryTarget = true;
-            } else if (closestOnVerticalAxis(*query.camera, query.screen, base_, &axisPoint,
-                                             &axisPixels)) {
-                hit = SnapHit{};
-                hit.valid = true;
-                hit.kind = SnapKind::Axis;
-                hit.axis = Vec3(0.0, 0.0, 1.0);
-                hit.point = axisPoint;
-                // Whole steps make a vertical move easy to land: the step is the
-                // project unit, set by the viewport. A geometry snap above has
-                // already claimed the point, so exact landings never move.
-                if (heightStep_ > 0.0) {
-                    const double offset = hit.point.z - base_.z;
-                    if (std::abs(offset) > 1e-12)
-                        hit.point.z = base_.z + std::round(offset / heightStep_) * heightStep_;
-                }
-                hit.pixelDistance = axisPixels;
-                onVerticalAxis = true;
-            }
-        }
-    }
-
-    // Keep ordinary moves on the horizontal plane through their base point.
-    // Inference can hit a wall or the ground while the cursor crosses it; using
-    // that face's ray intersection and then merely replacing Z makes the cursor
-    // appear to jump sideways in perspective. Project the ray directly onto the
-    // move plane instead. Explicit edge, vertex, and axis snaps still win.
-    if (hasBase_ && !freeHeight_ && query.lockedAxis < 0 && !geometryTarget &&
-        (hit.kind == SnapKind::OnFace || hit.kind == SnapKind::None)) {
-        const Ray ray = query.camera->rayThrough(query.screen);
-        if (std::abs(ray.dir.z) > 1e-9) {
-            const double t = (base_.z - ray.origin.z) / ray.dir.z;
+        if (std::abs(denominator) > 1e-12) {
+            const double t = glm::dot(base_ - ray.origin, towardsEye) / denominator;
             if (t > 0.0) {
-                hit.point = ray.origin + ray.dir * t;
-                hit.point.z = base_.z;
-                hit.kind = SnapKind::None;
+                hit = SnapHit{};
                 hit.valid = true;
+                hit.kind = SnapKind::None;
+                hit.point = ray.origin + ray.dir * t;
             }
         }
     }
+    // A locked axis already has its point. With nothing to aim at, keep the
+    // last target rather than freezing the drag on a stale one.
+    if (!hit.valid) return;
 
-    // The cursor picks the destination in plan; the selection keeps the height
-    // it had at the base point. Without this, dragging a box whose base sits on
-    // the ground would drop it through the floor whenever the cursor moved off
-    // its top. Ctrl and the blue axis lock are the explicit ways to move
-    // vertically.
-    if (hasBase_ && !freeHeight_ && query.lockedAxis != 2 && !onVerticalAxis && !geometryTarget)
-        hit.point.z = base_.z;
-
-    // The floor. A plain lift raises the selection as far as it likes and stops
-    // once its lowest point reaches the ground; Ctrl is the deliberate way under
-    // it. An object already below the ground keeps the depth it has instead of
-    // being lifted back up.
-    if (onVerticalAxis || (hasBase_ && !freeHeight_ && query.lockedAxis == 2)) {
+    // The floor. The drag follows the cursor down as far as the ground unless
+    // Ctrl is held: then the selection may be taken under the grid. An object
+    // already below the ground keeps the depth it has instead of being pushed
+    // back up. Stopping the drag takes the height the pointer is at on the
+    // horizontal line through the ground, rather than dropping Z on the point:
+    // moving one coordinate alone would slide the target off the cursor.
+    if (hasBase_ && !allowBelowGround_) {
         const double floorZ = std::min(selectionLowestZ_, 0.0);
-        if (selectionLowestZ_ + (hit.point.z - base_.z) < floorZ)
-            hit.point.z = base_.z + (floorZ - selectionLowestZ_);
+        if (selectionLowestZ_ + (hit.point.z - base_.z) < floorZ) {
+            const double targetZ = base_.z + (floorZ - selectionLowestZ_);
+            const Ray ray = query.camera->rayThrough(query.screen);
+            if (query.lockedAxis < 0 && std::abs(ray.dir.z) > 1e-9) {
+                const double t = (targetZ - ray.origin.z) / ray.dir.z;
+                hit.point = t > 0.0 ? ray.origin + ray.dir * t : Vec3(hit.point.x, hit.point.y, targetZ);
+            } else {
+                hit.point.z = targetZ;
+            }
+        }
     }
 
     snap_ = hit;
@@ -1649,8 +1461,6 @@ bool MoveTool::click(const InferQuery& query)
         }
         base_ = target_;
         hasBase_ = true;
-        grabScreen_ = query.screen;
-        verticalDrag_ = false;
         preview_.clear();
         return false;
     }
@@ -1687,7 +1497,6 @@ bool MoveTool::commit(const Vec3& delta)
             changed = document_.movePoints(pointIndices_, delta) || changed;
     }
     hasBase_ = false;
-    verticalDrag_ = false;
     preview_.clear();
     if (changed) {
         if (copyMode_)
@@ -1721,14 +1530,15 @@ std::string MoveTool::prompt(Unit unit) const
 
     const std::string amount = formatLength(distance(), unit);
     const std::string verb = copyMode_ ? "Copy: " : "Move: ";
-    if (freeHeight_)
-        return verb + amount + " freely - click the target point, or type a distance";
-    if (lifting())
-        return verb + amount + (snap_.point.z >= base_.z ? " up" : " down") +
-               " - click to drop it, type a distance, or hold Ctrl to go below the ground";
+    if (allowBelowGround_)
+        return verb + amount +
+               " freely, below the ground included - click the target point, or type a "
+               "distance";
+    if (snap_.point.z < base_.z - kWeldTolerance)
+        return verb + amount +
+               " down - click to drop it, type a distance, or hold Ctrl to go below the ground";
     return verb + amount +
-           " along the ground - drag up the blue axis to lift, click the target, type a "
-           "distance, or hold Ctrl to move freely";
+           " - click the target point, type a distance, or hold Ctrl to go below the ground";
 }
 
 // ---------------------------------------------------------------------------

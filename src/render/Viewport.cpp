@@ -773,9 +773,6 @@ void Viewport::setTool(ToolKind tool)
         moveTool_.setSelection(selectTool_.selection(), selectTool_.edgeSelection(),
                                selectTool_.vertexSelection(), selectTool_.pointSelection(),
                                selectTool_.segmentSelection());
-        // A vertical drag rounds to the project unit, so a lift can be landed
-        // on a whole millimetre (or metre) without typing it.
-        moveTool_.setHeightStep(wb::unitInMeters(unit_));
     }
     else if (tool_ == ToolKind::Rotate)
         rotateTool_.setSelection(selectTool_.selection(), selectTool_.edgeSelection(),
@@ -796,7 +793,6 @@ void Viewport::setUnit(wb::Unit unit)
     if (unit == unit_) return;
 
     unit_ = unit;
-    moveTool_.setHeightStep(wb::unitInMeters(unit_));
     emitToolStatus();
     emit viewChanged();
     update();
@@ -1855,9 +1851,9 @@ void Viewport::mousePressEvent(QMouseEvent* event)
         const wb::InferQuery query = inferQueryAt(event->position());
         if (tool_ == ToolKind::PushPull)
             pushPullTool_.setCreateNew(event->modifiers().testFlag(Qt::ControlModifier));
-        // Ctrl lets a move follow the cursor in height, so it can leave the ground.
+        // Ctrl lets a move go under the grid.
         if (tool_ == ToolKind::Move)
-            moveTool_.setFreeHeight(event->modifiers().testFlag(Qt::ControlModifier));
+            moveTool_.setAllowBelowGround(event->modifiers().testFlag(Qt::ControlModifier));
         if (tool_ == ToolKind::Line)
             lineTool_.setDirectionLock(event->modifiers().testFlag(Qt::ShiftModifier));
         bool changed = false;
@@ -1977,13 +1973,13 @@ void Viewport::mouseMoveEvent(QMouseEvent* event)
         return;
     }
 
-    // Ctrl turns push/pull into "stand a new volume on this face", and a move
-    // into a free move; the tools have no Qt, so the modifier state is handed
-    // over here.
+    // Ctrl turns push/pull into "stand a new volume on this face", and lets a
+    // move go under the grid; the tools have no Qt, so the modifier state is
+    // handed over here.
     if (tool_ == ToolKind::PushPull)
         pushPullTool_.setCreateNew(event->modifiers().testFlag(Qt::ControlModifier));
     if (tool_ == ToolKind::Move)
-        moveTool_.setFreeHeight(event->modifiers().testFlag(Qt::ControlModifier));
+        moveTool_.setAllowBelowGround(event->modifiers().testFlag(Qt::ControlModifier));
     // Shift holds the line on the direction it was already following.
     if (tool_ == ToolKind::Line)
         lineTool_.setDirectionLock(event->modifiers().testFlag(Qt::ShiftModifier));

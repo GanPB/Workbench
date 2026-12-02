@@ -2,9 +2,70 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
-Last updated: 2026-12-02 (session 116: a face under the cursor wins, so the side-face workflow holds)
+Last updated: 2026-12-02 (session 117: a move is free in all three axes, and Ctrl is only the way under the grid)
 Current milestone: **M1–M6 — done**, feature-complete against the v1 scope in PROJECT_GUIDE §2
 Next milestone: close the remaining 1.0 gates below, then reusable component instances
+
+## Session 117 — the move is free by default
+
+The reported complaint: moving with **Ctrl** held felt right, moving without it did not. A plain
+move was a ground-plane operation — the cursor picked the plan position and the selection kept the
+height it started at, so it could never be taken up or down without a modifier or a typed distance.
+
+`MoveTool` now always moves the way the Ctrl path did, and Ctrl has one meaning left: it lets a
+move go under the grid.
+
+- **Free target.** With no geometry under the cursor, the selection travels in the plane through the
+  base point that faces the camera, so it stays under the pointer. A sideways drag keeps the height
+  (the camera's right vector is level); a drag up or down raises or lowers it in the same gesture.
+  This also replaces the special level-view path: the camera plane always exists, so a move never
+  freezes when the view looks along the ground.
+- **The ground stops a plain drag, along the ray.** The old clamp changed only the target's Z, which
+  slid the point off the cursor once the camera plane put it below the floor. The clamp now takes the
+  height on the cursor ray where the selection's lowest point meets the grid, so a box dragged down
+  stops on the ground still under the pointer. With Ctrl held nothing is clamped, and an object
+  already under the grid keeps its depth.
+- **Real geometry still wins.** Endpoint, midpoint, on-edge, face, point and guide snaps are taken
+  exactly as before, at their own height; the moving selection's own geometry is still ignored so it
+  cannot stick to itself, and the world axis lines through the base still do not capture the drag.
+
+The old lift machinery is gone: `lifting()`, `setFreeHeight()`, `setHeightStep()`, the vertical-drag
+latch with its release margin, the unit rounding and the face-landing special case. Their two helper
+functions went with them. The viewport now sets `setAllowBelowGround(Ctrl)` on press and move, and no
+longer pushes the project unit into the tool.
+
+A move is consequently a 3D translation: a click aimed at a ground point lands the selection under
+the cursor at the height the pointer implies, not necessarily at the old plane height. Typed
+distances follow the drag direction exactly (one metre means one metre along it), which is what the
+tests now pin instead of an exact X offset.
+
+### Verification
+
+```
+cmake --build build        -> succeeds, no compiler warnings
+ctest --output-on-failure  -> 6/6 passed
+./build/tools_test         -> all checks passed
+```
+
+New and rewritten tests: `moveFollowsThePointerInHeight` (a plate follows the cursor down and stops
+on the ground; the Up lock still raises it; Ctrl takes it under the grid), `moveCommitsAtTheCursorsHeight`
+(a plain drag commits at the cursor's height, one undo step, a typed metre travels exactly a metre),
+`moveSnapsToAnotherCorner` and `aMoveLandsOnAFace` (unchanged snapping, without the lift checks).
+`moveTranslatesFaces`, `movingAComponentFollowsThePointer`, `objectToolsTakeTheWholeComponent` and
+the point move now assert the drag delta and that the target stays under the cursor, instead of a
+fixed world offset.
+
+`liftStopsAtTheGroundAndCtrlGoesBelow` was dropped: the ground/ Ctrl case is covered by
+`moveFollowsThePointerInHeight`, and its other assertion (a downward drag must not push the
+selection toward the viewer) described the lift-only mode rather than a move.
+
+### Limits
+
+- Not driven in a live window this session: the behaviour is pinned by `tools_test` and the move
+  tests above, not by a pointer in a real viewport.
+- With the pointer over the selection's own face, the target is the camera-facing plane, so a drag
+  aimed at a point three metres away lands within a few centimetres of it rather than exactly on it.
+  Snapping to real geometry is the exact way to place it.
 
 ## Session 116 — the side-face workflow actually holds
 
@@ -30,6 +91,23 @@ its plane are dropped, so the line stays on the surface. Separately, hidden geom
 answers while a face is under the cursor at all: a guide may outrank the face point, but what the
 face hides still cannot be clicked through it.
 
+### A push that reaches a neighbouring face meets it
+
+The other half of the "meet a neighbour" gap from session 105: raising the second half of a
+divided top to the height of the step beside it was refused with `NeighbourWouldFold`, because the
+wall between the halves would collapse to nothing. `Mesh::extrudeFaceMeet` now handles exactly that
+shape. Every neighbour of the pushed face has to stay in its own plane, or be a quad whose two
+moving corners land on the two corners it keeps; then the wall is dissolved, the moving corners
+weld onto the corners they reach, and the pushed cap is spliced onto the coplanar face it lands on,
+so the two become one face. Anything else — a push past the neighbour, a corner-only neighbour that
+would hang, two walls landing on one face — keeps the refusal. The edit runs on a copy of the mesh,
+so a refusal leaves the model untouched, and it is one undo step.
+
+A 2 x 2 x 1 box with a divided top, the left half raised 0.5 m: pushing the right half +0.5 m now
+leaves a flat 2 x 2 top 1.5 m up, one face with six corners, 9 faces and 14 vertices, valid.
++0.1 still shears the front wall as before, and +0.6 is still refused — that wall would pass the
+step, which needs the split this does not build.
+
 ### Verification
 
 ```
@@ -43,9 +121,28 @@ second side line starts at `(1, 0, 1)`, the horizontal snaps to `Intersection` a
 U creates no face while open, closing it consumes all three loose edges, the wall gains a
 four-corner rectangle at x = 1..3, z = 1..3, and the mesh validates.
 
+`pushPullMeetsTheStep` builds the divided-top box through the tools: left half raised 0.5 m, right
+half pushed the same distance, then checks 9 faces, a single six-corner top at z = 1.5 with nothing
+left flat at z = 1, the 2 x 2 x 1.5 extent, a valid mesh, and one undo step back to the step.
+
+### In a real window
+
+The machine's display server was available, so the pointer was used on a saved 4 x 4 x 3 box
+(`DISPLAY=:1`, xcb backend, `xdotool` clicks, `import` window grabs).
+
+- A click in the middle of the front face leaves the Line tool's anchor there: the cursor label
+  reads `0 mm` and the prompt asks for the next point, rather than the anchor landing on an edge
+  behind the face.
+- Moving across the face draws a 2000 mm segment with the snap marker and the length in the status
+  bar, and the status line reported `Point (inferred)`, `Endpoint (inferred)` and `On Axis
+  (inferred)` at different cursor positions.
+- The model counter read 9 face(s) after a drawn line split a face, and the mesh stayed valid.
+
 ### Limits
 
-- Not driven in a live window this session; the run is the tools test and the FBO suite.
+- The live window confirmed the face click and the line readout, not the alignment chip: aiming
+  injected clicks at the projected corner in a tiled 761 x 345 window was not reliable, so the
+  `Intersection` hit itself rests on `sideFaceLinesCloseTheRectangle`.
 - Inference does not read the X-ray toggle and never did; the hidden tier and this face rule apply
   in both display modes. X-ray only lifts the hiding tests the tools do on their own picks.
 - The face under the cursor is the front-most one along the ray, so a line cannot be started on a
@@ -997,12 +1094,11 @@ ctest --output-on-failure  -> 6/6 passed (render_smoke included)
 
 ## Next up (not started)
 
-1. **A face cannot be pushed past a neighbouring face.** Two shapes of it: the second half of a
-   divided top cannot rise to or above an existing step (refused with `NeighbourWouldFold`, its
-   dividing wall would collapse), and a push that would sweep a wall through a cap is refused the
-   same way. Both need a "meet a neighbour" operation — collapse the wall that lands flat, split the
-   one that is passed — rather than a looser guard. Measured in session 105 on a 2 x 2 x 1 box: +0.1
-   works, +0.5 (the step's own height) is refused.
+1. **A push that sweeps a wall through a cap is refused.** A wall that lands flat on a step now
+   meets it (session 116), so the second half of a divided top rises to the step's height and the
+   two caps become one face. A push *past* a neighbouring face still has no split: that wall has to
+   be cut where it crosses the cap, which is the other half of "meet a neighbour". Measured in
+   session 105 on a 2 x 2 x 1 box: +0.1 works, +0.5 now meets, and higher is refused.
 2. **No blend surface where two fillets meet.** A second fillet on an edge that ends at a rounded
    corner goes through only while its radius fits the first fillet's arc segments, and the corner is
    then a shared face rather than a rounded patch. Larger radii are refused, and now say so.
