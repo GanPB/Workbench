@@ -1024,4 +1024,55 @@ int pickEdge(const Mesh& mesh, const Camera& camera, const glm::dvec2& screen,
     return picked;
 }
 
+Vec3 closestPointOnSegment(const Segment& segment, const Camera& camera,
+                           const glm::dvec2& screen)
+{
+    glm::dvec2 screenA;
+    glm::dvec2 screenB;
+    if (!camera.project(segment.a, screenA) || !camera.project(segment.b, screenB))
+        return 0.5 * (segment.a + segment.b);
+
+    const glm::dvec2 ab = screenB - screenA;
+    const double lengthSquared = glm::dot(ab, ab);
+    const double t = lengthSquared > 1e-12 ? glm::dot(screen - screenA, ab) / lengthSquared : 0.0;
+    return segment.a + (segment.b - segment.a) * std::clamp(t, 0.0, 1.0);
+}
+
+int pickSegment(const std::vector<Segment>& segments, const Camera& camera,
+                const glm::dvec2& screen, double tolerancePixels)
+{
+    const Ray ray = camera.rayThrough(screen);
+    int picked = -1;
+    double bestDistance = tolerancePixels;
+    double bestDepth = std::numeric_limits<double>::max();
+
+    for (std::size_t index = 0; index < segments.size(); ++index) {
+        const Segment& segment = segments[index];
+        glm::dvec2 screenA;
+        glm::dvec2 screenB;
+        if (!camera.project(segment.a, screenA) || !camera.project(segment.b, screenB)) continue;
+
+        const glm::dvec2 ab = screenB - screenA;
+        const double lengthSquared = glm::dot(ab, ab);
+        double t = lengthSquared > 1e-12
+                       ? glm::dot(screen - screenA, ab) / lengthSquared
+                       : 0.0;
+        t = std::clamp(t, 0.0, 1.0);
+        const double distance = glm::distance(screenA + ab * t, screen);
+        if (distance > tolerancePixels) continue;
+
+        const Vec3 closest = segment.a + (segment.b - segment.a) * t;
+        const double depth = glm::dot(closest - ray.origin, ray.dir);
+        if (!(depth > 0.0)) continue;
+
+        if (distance < bestDistance - 1e-9 ||
+            (std::abs(distance - bestDistance) <= 1e-9 && depth < bestDepth)) {
+            picked = static_cast<int>(index);
+            bestDistance = distance;
+            bestDepth = depth;
+        }
+    }
+    return picked;
+}
+
 }  // namespace wb

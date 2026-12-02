@@ -16,10 +16,15 @@ struct Selection {
     std::vector<int> edges;
     std::vector<int> vertices;
     std::vector<int> points;
+    /// Lines drawn outside any face, by index into `Document::looseEdges()`.
+    /// A line drawn on a face without reaching its boundary stays loose, so
+    /// this is how the user can still pick it back up and delete it.
+    std::vector<int> segments;
 
     bool empty() const
     {
-        return faces.empty() && edges.empty() && vertices.empty() && points.empty();
+        return faces.empty() && edges.empty() && vertices.empty() && points.empty() &&
+               segments.empty();
     }
     void clear()
     {
@@ -27,6 +32,7 @@ struct Selection {
         edges.clear();
         vertices.clear();
         points.clear();
+        segments.clear();
     }
 };
 
@@ -248,6 +254,7 @@ private:
         std::vector<int> edges;
         std::vector<int> vertices;
         std::vector<int> points;
+        std::vector<int> segments;
     };
 
     static constexpr std::size_t kMaxUndo = 100;

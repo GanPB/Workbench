@@ -167,6 +167,11 @@ bool selectionBounds(const wb::Document& document, wb::Vec3* minimum, wb::Vec3* 
         if (index >= 0 && index < static_cast<int>(document.points().size()))
             include(document.points()[index].position);
     }
+    for (int segment : selection.segments) {
+        if (segment < 0 || segment >= static_cast<int>(document.looseEdges().size())) continue;
+        include(document.looseEdges()[segment].a);
+        include(document.looseEdges()[segment].b);
+    }
 
     if (found) {
         *minimum = low;
@@ -337,11 +342,13 @@ void PropertiesPanel::setDocument(const wb::Document& document, wb::Unit unit)
 
     // --- what is selected ----------------------------------------------------
     const std::size_t total = selection.faces.size() + selection.edges.size() +
-                              selection.vertices.size() + selection.points.size();
+                              selection.vertices.size() + selection.points.size() +
+                              selection.segments.size();
 
     if (total == 0) {
         summary_->setText(tr("Nothing selected"));
-        details_->setText(tr("Click a face, edge, vertex or point to see what it measures."));
+        details_->setText(
+            tr("Click a face, edge, vertex, point or drawn line to see what it measures."));
         return;
     }
 
@@ -354,6 +361,7 @@ void PropertiesPanel::setDocument(const wb::Document& document, wb::Unit unit)
     addPart(selection.edges.size(), tr("edge"), tr("edges"));
     addPart(selection.vertices.size(), tr("vertex"), tr("vertices"));
     addPart(selection.points.size(), tr("point"), tr("points"));
+    addPart(selection.segments.size(), tr("drawn line"), tr("drawn lines"));
     summary_->setText(parts.join(QStringLiteral(", ")));
 
     QStringList lines;
@@ -374,6 +382,15 @@ void PropertiesPanel::setDocument(const wb::Document& document, wb::Unit unit)
             if (edge.next < 0 || edge.next >= mesh.halfEdgeCount()) continue;
             totalLength += glm::length(mesh.vertices()[mesh.halfEdges()[edge.next].origin].position -
                                        mesh.vertices()[edge.origin].position);
+        }
+        lines << tr("Total length: <b>%1</b>").arg(length(totalLength, unit));
+    }
+    if (selection.segments.size() > 1) {
+        double totalLength = 0.0;
+        for (int segment : selection.segments) {
+            if (segment < 0 || segment >= static_cast<int>(document.looseEdges().size())) continue;
+            const wb::Segment& drawn = document.looseEdges()[segment];
+            totalLength += glm::length(drawn.b - drawn.a);
         }
         lines << tr("Total length: <b>%1</b>").arg(length(totalLength, unit));
     }
@@ -438,6 +455,16 @@ void PropertiesPanel::setDocument(const wb::Document& document, wb::Unit unit)
         if (point >= 0 && point < static_cast<int>(document.points().size()))
             lines << tr("Position: %1")
                          .arg(coordinate(document.points()[point].position, unit));
+    }
+
+    if (selection.segments.size() == 1) {
+        const int segment = selection.segments.front();
+        if (segment >= 0 && segment < static_cast<int>(document.looseEdges().size())) {
+            const wb::Segment& drawn = document.looseEdges()[segment];
+            lines << tr("Length: %1").arg(length(glm::length(drawn.b - drawn.a), unit))
+                  << tr("Start: %1").arg(coordinate(drawn.a, unit))
+                  << tr("End: %1").arg(coordinate(drawn.b, unit));
+        }
     }
 
     details_->setText(lines.join(QStringLiteral("<br>")));

@@ -847,6 +847,7 @@ void SelectTool::activate()
     hoveredEdge_ = -1;
     hoveredVertex_ = -1;
     hoveredPoint_ = -1;
+    hoveredSegment_ = -1;
     hoveredKind_ = SelectionKind::None;
 }
 
@@ -896,6 +897,7 @@ bool SelectTool::isSelected(SelectionKind kind, int index) const
         case SelectionKind::Edge: values = &document_.selection().edges; break;
         case SelectionKind::Vertex: values = &document_.selection().vertices; break;
         case SelectionKind::Point: values = &document_.selection().points; break;
+        case SelectionKind::Segment: values = &document_.selection().segments; break;
         case SelectionKind::None: return false;
     }
     return std::find(values->begin(), values->end(), index) != values->end();
@@ -903,7 +905,8 @@ bool SelectTool::isSelected(SelectionKind kind, int index) const
 
 bool SelectTool::sameSelection(const std::vector<int>& faces, const std::vector<int>& edges,
                                const std::vector<int>& vertices,
-                               const std::vector<int>& points) const
+                               const std::vector<int>& points,
+                               const std::vector<int>& segments) const
 {
     const auto same = [](const std::vector<int>& a, const std::vector<int>& b) {
         if (a.size() != b.size()) return false;
@@ -914,7 +917,8 @@ bool SelectTool::sameSelection(const std::vector<int>& faces, const std::vector<
     };
     const Selection& current = document_.selection();
     return same(current.faces, faces) && same(current.edges, edges) &&
-           same(current.vertices, vertices) && same(current.points, points);
+           same(current.vertices, vertices) && same(current.points, points) &&
+           same(current.segments, segments);
 }
 
 void SelectTool::setHovered(SelectionKind kind, int index)
@@ -924,6 +928,7 @@ void SelectTool::setHovered(SelectionKind kind, int index)
     hoveredEdge_ = kind == SelectionKind::Edge ? index : -1;
     hoveredVertex_ = kind == SelectionKind::Vertex ? index : -1;
     hoveredPoint_ = kind == SelectionKind::Point ? index : -1;
+    hoveredSegment_ = kind == SelectionKind::Segment ? index : -1;
 }
 
 void SelectTool::hover(const InferQuery& query)
@@ -967,6 +972,22 @@ void SelectTool::hover(const InferQuery& query)
         return;
     }
 
+    // A line drawn outside the mesh — on the ground, or on a face without
+    // reaching its boundary — is real geometry too. It is checked before the
+    // face, otherwise the surface behind it would always take the click and the
+    // line could never be picked back up. A component edit leaves it alone: the
+    // line belongs to the model, not to the component being edited.
+    if (!scoped() && query.segments) {
+        const int segment = pickSegment(*query.segments, *query.camera, query.screen,
+                                        query.tolerancePixels);
+        if (segment >= 0 && segment < static_cast<int>(query.segments->size()) &&
+            !hidden(closestPointOnSegment((*query.segments)[segment], *query.camera,
+                                          query.screen))) {
+            setHovered(SelectionKind::Segment, segment);
+            return;
+        }
+    }
+
     const int face = pickFace(*query.mesh, *query.camera, query.screen);
     setHovered(face >= 0 && inScope(face) ? SelectionKind::Face : SelectionKind::None, face);
 }
@@ -1004,8 +1025,11 @@ bool SelectTool::click(const InferQuery& query, bool additive)
         const std::vector<int> points = hoveredKind_ == SelectionKind::Point
                                             ? std::vector<int>{hoveredPoint_}
                                             : std::vector<int>{};
-        if (sameSelection(faces, edges, vertices, points)) return false;
-        current = Selection{faces, edges, vertices, points};
+        const std::vector<int> segments = hoveredKind_ == SelectionKind::Segment
+                                              ? std::vector<int>{hoveredSegment_}
+                                              : std::vector<int>{};
+        if (sameSelection(faces, edges, vertices, points, segments)) return false;
+        current = Selection{faces, edges, vertices, points, segments};
         return true;
     }
 
@@ -1031,6 +1055,7 @@ bool SelectTool::click(const InferQuery& query, bool additive)
         case SelectionKind::Edge: values = &current.edges; index = hoveredEdge_; break;
         case SelectionKind::Vertex: values = &current.vertices; index = hoveredVertex_; break;
         case SelectionKind::Point: values = &current.points; index = hoveredPoint_; break;
+        case SelectionKind::Segment: values = &current.segments; index = hoveredSegment_; break;
         case SelectionKind::None: return false;
     }
     const auto found = std::find(values->begin(), values->end(), index);
@@ -1080,6 +1105,19 @@ bool SelectTool::boxSelect(const InferQuery& query, const glm::dvec2& other, boo
         }
     }
 
+    // A drawn line is caught by its middle, like a face by its centre.
+    std::vector<int> segmentHits;
+    if (!scoped() && query.segments) {
+        for (std::size_t i = 0; i < query.segments->size(); ++i) {
+            const Segment& segment = (*query.segments)[i];
+            glm::dvec2 centre;
+            if (!query.camera->project(0.5 * (segment.a + segment.b), centre)) continue;
+            if (centre.x < low.x || centre.x > high.x) continue;
+            if (centre.y < low.y || centre.y > high.y) continue;
+            segmentHits.push_back(static_cast<int>(i));
+        }
+    }
+
     Selection& current = document_.selection();
     if (additive) {
         std::vector<int> merged = current.faces;
@@ -1092,14 +1130,22 @@ bool SelectTool::boxSelect(const InferQuery& query, const glm::dvec2& other, boo
             if (std::find(mergedPoints.begin(), mergedPoints.end(), point) == mergedPoints.end())
                 mergedPoints.push_back(point);
         }
-        if (sameSelection(merged, current.edges, current.vertices, mergedPoints)) return false;
+        std::vector<int> mergedSegments = current.segments;
+        for (int segment : segmentHits) {
+            if (std::find(mergedSegments.begin(), mergedSegments.end(), segment) ==
+                mergedSegments.end())
+                mergedSegments.push_back(segment);
+        }
+        if (sameSelection(merged, current.edges, current.vertices, mergedPoints, mergedSegments))
+            return false;
         current.faces = merged;
         current.points = mergedPoints;
+        current.segments = mergedSegments;
         return true;
     }
 
-    if (sameSelection(hits, {}, {}, pointHits)) return false;
-    current = Selection{hits, {}, {}, pointHits};
+    if (sameSelection(hits, {}, {}, pointHits, segmentHits)) return false;
+    current = Selection{hits, {}, {}, pointHits, segmentHits};
     return true;
 }
 
@@ -1107,8 +1153,10 @@ std::string SelectTool::prompt() const
 {
     const Selection& current = document_.selection();
     const std::size_t count = current.faces.size() + current.edges.size() +
-                              current.vertices.size() + current.points.size();
-    if (count == 0) return "Select: click a face, edge, vertex, or point, or drag a box";
+                              current.vertices.size() + current.points.size() +
+                              current.segments.size();
+    if (count == 0)
+        return "Select: click a face, edge, vertex, point, or drawn line, or drag a box";
 
     return "Select: " + std::to_string(count) +
            (count == 1 ? " entity selected" : " entities selected") +

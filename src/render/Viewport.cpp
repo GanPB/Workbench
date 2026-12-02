@@ -972,7 +972,7 @@ void Viewport::selectFaces(const std::vector<int>& faces)
     const wb::Selection before = document_.selection();
     selectTool_.setSelection(faces);
     if (before.faces != document_.selection().faces || !before.edges.empty() ||
-        !before.vertices.empty())
+        !before.vertices.empty() || !before.points.empty() || !before.segments.empty())
         emit selectionChanged();
     updateHighlight();
     updateOverlay();
@@ -1210,6 +1210,11 @@ void Viewport::updateOverlay()
         appendLine(overlay, renderReference_, mesh.vertices()[edge.origin].position,
                    mesh.vertices()[destination].position, color);
     };
+    const auto appendSegment = [this, &overlay](int index, const glm::vec3& color) {
+        if (index < 0 || index >= static_cast<int>(document_.looseEdges().size())) return;
+        const wb::Segment& segment = document_.looseEdges()[index];
+        appendLine(overlay, renderReference_, segment.a, segment.b, color);
+    };
     const auto appendPointMarker = [this, &overlay, &overlayFill](const wb::Vec3& point,
                                                                   double size,
                                                                   const wb::Vec3& normal,
@@ -1250,6 +1255,7 @@ void Viewport::updateOverlay()
 
     const wb::SelectTool& selection = selectTool_;
     for (int edge : selection.edgeSelection()) appendEdge(document_.mesh(), edge, selectedColor);
+    for (int segment : selection.segmentSelection()) appendSegment(segment, selectedColor);
     for (int vertex : selection.vertexSelection()) {
         if (vertex >= 0 && vertex < document_.mesh().vertexCount())
             appendVertex(document_.mesh().vertices()[vertex].position, selectedColor);
@@ -1315,6 +1321,7 @@ void Viewport::updateOverlay()
         }
     } else if (tool_ == ToolKind::Select) {
         appendEdge(document_.mesh(), selection.hoveredEdge(), hoveredColor);
+        appendSegment(selection.hoveredSegment(), hoveredColor);
         if (selection.hoveredVertex() >= 0 &&
             selection.hoveredVertex() < document_.mesh().vertexCount())
             appendVertex(document_.mesh().vertices()[selection.hoveredVertex()].position,
@@ -2089,6 +2096,15 @@ void Viewport::contextMenuEvent(QContextMenuEvent* event)
     if (edgeHit >= 0 && hidden(wb::closestPointOnHalfEdge(document_.mesh(), camera_, edgeHit,
                                                          query.screen)))
         edgeHit = -1;
+    int segmentHit = -1;
+    if (query.segments) {
+        segmentHit = wb::pickSegment(*query.segments, camera_, query.screen,
+                                     query.tolerancePixels);
+        if (segmentHit >= 0 &&
+            hidden(wb::closestPointOnSegment((*query.segments)[segmentHit], camera_,
+                                             query.screen)))
+            segmentHit = -1;
+    }
     const int faceHit = wb::pickFace(document_.mesh(), camera_, query.screen);
     // The pointer's own pick, so the menu agrees with what a click would take.
     selectTool_.hover(query);
@@ -2099,6 +2115,8 @@ void Viewport::contextMenuEvent(QContextMenuEvent* event)
                                  ? selectTool_.hoveredEdge()
                              : hoveredKind == wb::SelectionKind::Point
                                  ? selectTool_.hoveredPoint()
+                             : hoveredKind == wb::SelectionKind::Segment
+                                 ? selectTool_.hoveredSegment()
                                  : selectTool_.hoveredVertex();
     // A point is a dot drawn on top of everything, so a point already in the
     // selection wins over the edge or vertex underneath it. Without this, Delete
@@ -2115,6 +2133,9 @@ void Viewport::contextMenuEvent(QContextMenuEvent* event)
     } else if (contains(current.faces, faceHit)) {
         kind = wb::SelectionKind::Face;
         index = faceHit;
+    } else if (contains(current.segments, segmentHit)) {
+        kind = wb::SelectionKind::Segment;
+        index = segmentHit;
     } else {
         kind = hoveredKind;
         index = hoveredIndex;
@@ -2133,7 +2154,9 @@ void Viewport::contextMenuEvent(QContextMenuEvent* event)
                                  (kind == wb::SelectionKind::Vertex &&
                                   contains(current.vertices, index)) ||
                                  (kind == wb::SelectionKind::Point &&
-                                  contains(current.points, index)));
+                                  contains(current.points, index)) ||
+                                 (kind == wb::SelectionKind::Segment &&
+                                  contains(current.segments, index)));
     if (hasTarget) {
         if (!targetSelected) {
             if (selectTool_.click(query, false)) emit selectionChanged();
@@ -2175,6 +2198,7 @@ void Viewport::contextMenuEvent(QContextMenuEvent* event)
                                       ? current.faces.size()
                                       : kind == wb::SelectionKind::Edge ? current.edges.size()
                                       : kind == wb::SelectionKind::Point ? current.points.size()
+                                      : kind == wb::SelectionKind::Segment ? current.segments.size()
                                                                          : current.vertices.size();
         const QString label =
             kind == wb::SelectionKind::Face
@@ -2185,6 +2209,9 @@ void Viewport::contextMenuEvent(QContextMenuEvent* event)
                 : kind == wb::SelectionKind::Point
                       ? (count > 1 ? tr("%1 points selected").arg(count)
                                    : tr("Point selected"))
+                : kind == wb::SelectionKind::Segment
+                      ? (count > 1 ? tr("%1 drawn lines selected").arg(count)
+                                   : tr("Drawn line selected"))
                       : (count > 1 ? tr("%1 vertices selected").arg(count)
                                    : tr("Vertex selected"));
         QAction* target = menu.addAction(label);

@@ -2,9 +2,95 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
-Last updated: 2026-11-30 (session 107: a fuller Properties panel, and a vertical move you can leave)
-Current milestone: **M1–M6 — done**, edge fillets and multi-loop holes implemented
-Next milestone: reusable component instances and independent component definitions
+Last updated: 2026-12-01 (session 109: a drawn line is selectable, inspectable and deletable)
+Current milestone: **M1–M6 — done**, feature-complete against the v1 scope in PROJECT_GUIDE §2
+Next milestone: close the 1.0 gates below, then reusable component instances
+
+## Session 109 — a drawn line is an entity the selection can take
+
+Picked up unfinished work found in the tree: `infer` had a `pickSegment`/`closestPointOnSegment`
+and `Document::Selection` had a `segments` list wired into delete and undo, but nothing ever filled
+it. A line drawn outside the mesh — on the ground, or on a face without reaching its boundary —
+could only be removed with the eraser (and not at all when it lay on a face, because the eraser
+checks the face first). It is now first-class geometry.
+
+- `SelectionKind::Segment` and `SelectTool::hoveredSegment()`; `SelectTool` picks a drawn line
+  after edges and **before the face**, so a line lying on a surface is reachable rather than always
+  losing to the surface behind it. A component edit leaves drawn lines alone, like points.
+- Click, Shift-click and box select take drawn lines (`Selection::segments` was already reconciled
+  through undo and consumed by `Document::deleteSelection`). The hover and selection highlights
+  draw the line in the overlay, in the same teal/blue as the other entities.
+- The context menu reports "Drawn line selected" and treats the line like the other kinds for its
+  Delete/Move entries. The Properties panel counts the lines in the Summary and measures a single
+  one (length, start, end); its selection bounds and multi-selection total length include them.
+- Fixed the aggregate initialisations this exposed: every `Selection{...}` now names all five
+  lists, so the warning-free build holds.
+
+New `tools_test::drawnLinesCanBeSelectedAndDeleted`: a line on the ground is hovered, selected,
+and deleted, then restored by undo; a line drawn on a plate stays loose, is picked before the face,
+and the plate survives its deletion; a face and a drawn line selected together are deleted in one
+undoable step. Boundaries: a tool that only works from faces (push/pull, offset) still ignores a
+selected line, and Move does not carry one — moving drawn lines would need `Document` support that
+the interrupted feature did not start.
+
+### Verification
+
+```
+cmake --build build        -> succeeds, no compiler warnings
+ctest --output-on-failure  -> 6/6 passed (render_smoke included)
+./build/tools_test         -> all checks passed
+```
+
+### Limits
+
+- No display server: the overlay highlight, context-menu labels and Properties rows are compiled
+  and reviewed, not seen. Picking was checked through the tools with the camera these tests use.
+- A drawn line is picked before the face behind it at any zoom; the 10 px pick tolerance is the
+  same one mesh edges use, so a very short line still needs a precise click.
+
+## Session 108 — is this 1.0? (review only, nothing changed)
+
+Asked to check the project's state and judge readiness for 1.0. No code was touched. The v1 scope in
+PROJECT_GUIDE §2 was read against `src/`, the suite was run, the binary was started, and the things
+a release needs outside the code were looked for.
+
+**Verdict: feature-complete for the declared v1 scope, not release-ready.** Four gates, in order:
+
+1. **Nobody has used it on a screen.** Every session has run without a display server: the canvas
+   under `QT_QPA_PLATFORM=offscreen` gets no `QOpenGLWidget` surface, and the window grabs (session
+   96) show chrome with a blank canvas. Mouse feel, picking under a real context, cursor labels,
+   dialogs and menus have only been exercised through tools, the camera and probes. This is the one
+   gate that no amount of headless testing closes.
+2. **Push/pull still refuses three ordinary shapes** (first three items under `Next up`): the second
+   half of a divided top cannot reach a step's height, a push cannot sweep a wall through a cap, and
+   a face of a solid cannot be pushed into it as a recess. The first is a core modelling move.
+3. **There is no release surface.** `CMakeLists.txt` says version 0.1.0, there is no LICENSE, no
+   `install()`/CPack target and no packaging; CI (`.github/workflows/ci.yml`) builds and tests Linux
+   only, and `main` is 7 commits ahead of `origin/main`, so none of that CI has ever run on it.
+4. **Two documented capability gaps** that a 1.0 buyer would notice: no scale handles (mouse scale is
+   uniform; per-axis factors are typed only) and two fillets meeting at a corner share a face instead
+   of blending.
+
+What is solid: every tool in the v1 table exists plus arc, offset, fillet, rotate, scale and
+components; 1,482 assertions across five test binaries (304 kernel, 1,044 tools, 53 camera, 55 io,
+26 units) plus the render check; a warning-free build under `-Wall -Wextra -Wpedantic -Wshadow`;
+and docs that keep up with the code.
+
+### Verification
+
+```
+cmake --build build                     -> exit 0, no warnings
+ctest --output-on-failure               -> 6/6 passed
+QT_QPA_PLATFORM=offscreen ./workbench   -> runs, killed after 6 s (exit 124), no log output
+git status -sb                           -> clean, main ahead of origin/main by 7
+```
+
+### Limits
+
+- The offscreen launch proves the window builds and the event loop runs; it cannot prove the GL
+  canvas draws, because the platform plugin gives the widget no surface.
+- The assertion count is `grep`, not a coverage measurement; nothing here says which code paths the
+  tests miss.
 
 ## Session 107 — a fuller Properties panel, and a vertical drag you can leave
 

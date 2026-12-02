@@ -97,6 +97,12 @@ int pickVertex(const Mesh& mesh, const Camera& camera, const glm::dvec2& screen,
 int pickEdge(const Mesh& mesh, const Camera& camera, const glm::dvec2& screen,
              double tolerancePixels = 10.0);
 
+/// Picks the nearest line drawn outside any face (`Document::looseEdges()`) within
+/// `tolerancePixels`, or -1. Those lines are real geometry the user drew, so
+/// they are picked, selected and erased like mesh edges.
+int pickSegment(const std::vector<Segment>& segments, const Camera& camera,
+                const glm::dvec2& screen, double tolerancePixels = 10.0);
+
 /// True when a face lies between the eye and `point`, so the point is hidden
 /// from this view. Picking uses it to ignore geometry behind surfaces; x-ray
 /// drawing turns it off, because then looking through them is the point.
@@ -106,5 +112,9 @@ bool hiddenBehindFaces(const Mesh& mesh, const Camera& camera, const Vec3& point
 /// point of its projected segment. Used to depth-test an edge candidate.
 Vec3 closestPointOnHalfEdge(const Mesh& mesh, const Camera& camera, int halfEdge,
                             const glm::dvec2& screen);
+
+/// The same for a drawn line.
+Vec3 closestPointOnSegment(const Segment& segment, const Camera& camera,
+                           const glm::dvec2& screen);
 
 }  // namespace wb

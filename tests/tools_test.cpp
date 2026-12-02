@@ -3779,6 +3779,96 @@ void pointsFromTheLineToolAreTheirOwnEntity()
                                              std::to_string(document.points().size()));
 }
 
+/// A line drawn outside the mesh is an entity of its own: the selection tool
+/// takes it, the status shows what it measures, and Delete removes it. A line
+/// drawn across a face stays above that face for picking, because otherwise the
+/// surface behind it would always take the click.
+void drawnLinesCanBeSelectedAndDeleted()
+{
+    wb::Document document;
+    Camera camera = testCamera();
+
+    wb::LineTool line(document);
+    line.activate();
+    check(!line.click(queryAt(camera, document, wb::Vec3(1.0, 1.0, 0.0))),
+          "the line anchors on the ground");
+    check(line.click(queryAt(camera, document, wb::Vec3(4.0, 1.0, 0.0))),
+          "the line is drawn");
+    check(document.looseEdges().size() == 1, "the line is a loose edge");
+
+    wb::SelectTool select(document);
+    select.activate();
+    select.hover(queryAt(camera, document, wb::Vec3(2.5, 1.0, 0.0)));
+    check(select.hoveredKind() == wb::SelectionKind::Segment,
+          "hovering the drawn line reports a segment");
+    check(select.hoveredSegment() == 0, "the hover names the line, got " +
+                                             std::to_string(select.hoveredSegment()));
+    check(select.click(queryAt(camera, document, wb::Vec3(2.5, 1.0, 0.0)), false),
+          "clicking selects the drawn line");
+    check(document.selection().segments.size() == 1 && select.selection().empty(),
+          "the selection holds the line, not a face");
+
+    check(document.deleteSelection(), "Delete removes a selected drawn line");
+    check(document.looseEdges().empty(), "the drawn line is gone");
+    check(document.undo(), "the delete can be undone");
+    check(document.looseEdges().size() == 1, "undo brings the drawn line back");
+
+    // A line drawn on a face without reaching its boundary does not cut it, so
+    // it stays loose and lies on the surface. The selection still has to take
+    // the line rather than the face behind it.
+    wb::Document plate;
+    plate.addFace({wb::Vec3(0.0, 0.0, 2.0), wb::Vec3(4.0, 0.0, 2.0),
+                   wb::Vec3(4.0, 4.0, 2.0), wb::Vec3(0.0, 4.0, 2.0)});
+    wb::LineTool onFace(plate);
+    onFace.activate();
+    check(!onFace.click(queryAt(camera, plate, wb::Vec3(1.0, 1.0, 2.0))),
+          "the line anchors on the plate");
+    check(onFace.click(queryAt(camera, plate, wb::Vec3(3.0, 1.0, 2.0))),
+          "the line is drawn on the plate");
+    check(plate.looseEdges().size() == 1, "the line stays loose on the face, got " +
+                                               std::to_string(plate.looseEdges().size()));
+    const int faces = plate.mesh().faceCount();
+
+    wb::SelectTool plateSelect(plate);
+    plateSelect.activate();
+    plateSelect.hover(queryAt(camera, plate, wb::Vec3(2.0, 1.0, 2.0)));
+    check(plateSelect.hoveredKind() == wb::SelectionKind::Segment,
+          "the line drawn on a face is picked before the face");
+    check(plateSelect.click(queryAt(camera, plate, wb::Vec3(2.0, 1.0, 2.0)), false),
+          "clicking takes the line");
+    check(plate.selection().segments.size() == 1 && plate.selection().faces.empty(),
+          "the face behind the line is not selected");
+    check(plate.deleteSelection(), "Delete removes the line drawn on a face");
+    check(plate.looseEdges().empty(), "the drawn line is gone");
+    check(plate.mesh().faceCount() == faces, "the plate is untouched");
+
+    // Shift-click adds a drawn line to a face selection and takes it away again.
+    wb::Document mixed;
+    mixed.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(4.0, 0.0, 0.0),
+                   wb::Vec3(4.0, 4.0, 0.0), wb::Vec3(0.0, 4.0, 0.0)});
+    wb::LineTool mixedLine(mixed);
+    mixedLine.activate();
+    check(!mixedLine.click(queryAt(camera, mixed, wb::Vec3(5.0, 1.0, 0.0))),
+          "the extra line anchors");
+    check(mixedLine.click(queryAt(camera, mixed, wb::Vec3(6.0, 1.0, 0.0))),
+          "the extra line is drawn");
+    check(mixed.looseEdges().size() == 1, "the extra line is a loose edge");
+    wb::SelectTool mixedSelect(mixed);
+    mixedSelect.activate();
+    check(mixedSelect.click(queryAt(camera, mixed, wb::Vec3(2.0, 2.0, 0.0)), false),
+          "the face is selected");
+    check(mixedSelect.click(queryAt(camera, mixed, wb::Vec3(5.5, 1.0, 0.0)), true),
+          "Shift-click adds the drawn line");
+    check(mixed.selection().faces.size() == 1 && mixed.selection().segments.size() == 1,
+          "the selection holds both");
+    check(mixed.deleteSelection(), "Delete removes both kinds at once");
+    check(mixed.looseEdges().empty() && mixed.mesh().faceCount() == 0,
+          "the line and the face are gone");
+    check(mixed.undo(), "one undo restores both");
+    check(mixed.looseEdges().size() == 1 && mixed.mesh().faceCount() == 1,
+          "the line and the face are back");
+}
+
 /// A point is not just a marker: inference snaps to it like a vertex, so a line
 /// can be drawn exactly to the location it holds.
 void lineSnapsToAStandalonePoint()
@@ -4339,7 +4429,7 @@ void selectionBelowTheGroundIsMeasured()
 
     std::vector<int> faces;
     for (int face = 0; face < document.mesh().faceCount(); ++face) faces.push_back(face);
-    document.selection() = wb::Selection{faces, {}, {}, {}};
+    document.selection() = wb::Selection{faces, {}, {}, {}, {}};
     check(document.selectionLowestZ(&lowest) && near(lowest, 0.0, 1e-9),
           "a box standing on the ground is at z 0, got " + std::to_string(lowest));
 
@@ -4358,7 +4448,7 @@ void selectionBelowTheGroundIsMeasured()
     check(tool.snap().point.z < tool.base().z - 0.5, "Ctrl takes the box under the floor");
     check(tool.click(queryAtScreen(camera, document, below)), "the move down commits");
 
-    document.selection() = wb::Selection{faces, {}, {}, {}};
+    document.selection() = wb::Selection{faces, {}, {}, {}, {}};
     check(document.selectionLowestZ(&lowest) && lowest < -0.5,
           "the moved box is below the ground, z " + std::to_string(lowest));
 }
@@ -4577,6 +4667,7 @@ int main()
     componentEditScopesSelection();
     objectToolsTakeTheWholeComponent();
     pointsFromTheLineToolAreTheirOwnEntity();
+    drawnLinesCanBeSelectedAndDeleted();
     lineSnapsToAStandalonePoint();
     pointsOnAnEdgeCanBeDeleted();
     editingAComponentCapturesNewFaces();

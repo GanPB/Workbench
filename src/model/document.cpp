@@ -405,6 +405,8 @@ Document::SelectionIds Document::selectionIds() const
     for (int vertex : selection_.vertices) ids.vertices.push_back(mesh_.vertexId(vertex));
     // Points have no topology to survive: their index is their identity.
     ids.points = selection_.points;
+    // The same goes for a drawn line outside any face.
+    ids.segments = selection_.segments;
     return ids;
 }
 
@@ -425,6 +427,9 @@ void Document::reconcileEntities(const SelectionIds& ids)
     }
     for (int id : ids.points) {
         if (id >= 0 && id < static_cast<int>(points_.size())) remapped.points.push_back(id);
+    }
+    for (int id : ids.segments) {
+        if (id >= 0 && id < static_cast<int>(looseEdges_.size())) remapped.segments.push_back(id);
     }
     selection_ = remapped;
 
@@ -983,7 +988,8 @@ bool Document::deleteSelection()
     if (selection_.empty()) return false;
 
     const SelectionIds ids = selectionIds();
-    if (ids.faces.empty() && ids.edges.empty() && ids.vertices.empty() && ids.points.empty())
+    if (ids.faces.empty() && ids.edges.empty() && ids.vertices.empty() && ids.points.empty() &&
+        ids.segments.empty())
         return false;
 
     const Snapshot before = snapshot();
@@ -1091,12 +1097,26 @@ bool Document::deleteSelection()
         changed = true;
     }
 
+    // Drawn lines are removed from the back, so the remaining indices stay
+    // valid while the list shrinks, and one Delete on several lines is a single
+    // undo step.
+    std::vector<int> segmentIds = ids.segments;
+    std::sort(segmentIds.begin(), segmentIds.end());
+    for (auto it = segmentIds.rbegin(); it != segmentIds.rend(); ++it) {
+        const int index = *it;
+        if (index < 0 || index >= static_cast<int>(looseEdges_.size())) continue;
+        looseEdges_.erase(looseEdges_.begin() + index);
+        changed = true;
+    }
+
     if (!changed) return false;
 
-    // Points are gone by now, so they are not part of the remap: passing the
-    // old indices through would select whatever moved into their place.
+    // Points and drawn lines are gone by now, so they are not part of the remap:
+    // passing the old indices through would select whatever moved into their
+    // place.
     SelectionIds surviving = ids;
     surviving.points.clear();
+    surviving.segments.clear();
     reconcileEntities(surviving);
     record(before);
     touch();
@@ -1786,6 +1806,11 @@ bool Document::selectionLowestZ(double* lowest) const
     for (int point : selection_.points) {
         if (point < 0 || point >= static_cast<int>(points_.size())) continue;
         consider(points_[static_cast<std::size_t>(point)].position);
+    }
+    for (int segment : selection_.segments) {
+        if (segment < 0 || segment >= static_cast<int>(looseEdges_.size())) continue;
+        consider(looseEdges_[static_cast<std::size_t>(segment)].a);
+        consider(looseEdges_[static_cast<std::size_t>(segment)].b);
     }
     return found;
 }
