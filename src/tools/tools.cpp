@@ -453,6 +453,7 @@ void LineTool::hover(const InferQuery& query)
     local.anchor = hasAnchor_ ? &anchor_ : nullptr;
     local.allowOppositeEdge = hasAnchor_;
     local.allowDirections = hasAnchor_;
+    local.allowIntersections = hasAnchor_;
     lockedAxis_ = local.lockedAxis;
     snap_ = infer(local);
 

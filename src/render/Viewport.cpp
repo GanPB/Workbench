@@ -140,6 +140,7 @@ glm::vec3 snapColor(wb::SnapKind kind, const wb::Vec3& axis)
         case wb::SnapKind::Point: return {0.76f, 0.43f, 0.06f};
         case wb::SnapKind::Midpoint: return {0.02f, 0.62f, 0.72f};
         case wb::SnapKind::OnEdge: return {0.72f, 0.16f, 0.16f};
+        case wb::SnapKind::Intersection: return {0.82f, 0.66f, 0.04f};
         case wb::SnapKind::Parallel:
         case wb::SnapKind::Perpendicular: return {0.72f, 0.16f, 0.62f};
         case wb::SnapKind::Axis: return axisColor(axis);
@@ -384,6 +385,7 @@ void Viewport::paintGL()
                                snap.kind == wb::SnapKind::Point ||
                                snap.kind == wb::SnapKind::Midpoint ||
                                snap.kind == wb::SnapKind::OnEdge ||
+                               snap.kind == wb::SnapKind::Intersection ||
                                snap.kind == wb::SnapKind::Parallel ||
                                snap.kind == wb::SnapKind::Perpendicular);
 
@@ -1104,6 +1106,7 @@ void Viewport::scheduleSnapLabel()
                        snap.kind == wb::SnapKind::Point ||
                        snap.kind == wb::SnapKind::Midpoint ||
                        snap.kind == wb::SnapKind::OnEdge ||
+                       snap.kind == wb::SnapKind::Intersection ||
                        snap.kind == wb::SnapKind::Parallel ||
                        snap.kind == wb::SnapKind::Perpendicular))
         snapLabelTimer_.start();
@@ -1431,6 +1434,7 @@ void Viewport::updateOverlay()
             const bool pointSnap =
                 snap.kind == wb::SnapKind::Endpoint || snap.kind == wb::SnapKind::Point ||
                 snap.kind == wb::SnapKind::Midpoint || snap.kind == wb::SnapKind::OnEdge ||
+                snap.kind == wb::SnapKind::Intersection ||
                 snap.kind == wb::SnapKind::OnGuide ||
                 (snap.kind == wb::SnapKind::Parallel && snap.edge >= 0);
             if (pointSnap) {

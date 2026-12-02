@@ -2,9 +2,38 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
-Last updated: 2026-12-01 (session 113: a start window with recent projects and previews)
+Last updated: 2026-12-01 (session 114: line intersections snap exactly on side faces)
 Current milestone: **M1–M6 — done**, feature-complete against the v1 scope in PROJECT_GUIDE §2
 Next milestone: close the remaining 1.0 gates below, then reusable component instances
+
+## Session 114 — line intersections snap exactly
+
+An on-edge hit is now refined to the exact crossing of the line being drawn with that edge, instead
+of the cursor's nearest point along it. While the Line tool has an anchor and the cursor is riding a
+world axis in the face plane, the axis direction is used, so a horizontal line on a side face meets
+a vertical side line at the height it started from; both lines then share a vertex. This is the case
+reported from drawing the side-face grid under lines that run across the top face.
+
+- `infer` computes the refined candidate against mesh edges and loose lines on the face under the
+  cursor. It is reported as `SnapKind::Intersection` (yellow dot, "Intersection") but keeps the
+  OnEdge rank, so the nearest edge still wins and the opposite-boundary/parallel inference is not
+  disturbed. The axis direction is chosen with the same test the straight-across guide uses; a
+  diagonal line uses its own direction.
+- `InferQuery::allowIntersections` is off by default and set only by `LineTool` while it has an
+  anchor, so selection, move, the shape tools and snapping elsewhere keep ordinary on-edge
+  behaviour. Typed lengths and the direction lock are untouched.
+
+### Verification
+
+```
+cmake --build build           -> succeeds, no compiler warnings
+ctest --output-on-failure     -> 6/6 passed
+```
+
+New `lineIntersectionLandsOnTheCrossing`: a 4 x 4 x 3 box with vertical side lines at x = 1 and
+x = 3, two horizontal lines drawn with the Line tool, and checks that both snap as `Intersection`
+at (1, 0, 2) and (3, 0, 2), that the crossings become vertices, that the lines stay mesh edges and
+that the mesh validates. The test was not driven live in a window this session.
 
 ## Session 113 — a start window that remembers the work
 

@@ -4887,6 +4887,71 @@ void aRefusedPushSaysWhy()
     check(document.mesh().faceCount() == 6, "the refused push left the box as it was");
 }
 
+/// Horizontal lines on a side face meet the vertical side lines exactly at the
+/// crossing, at the height the line started from, so the two lines share a
+/// vertex instead of missing each other by a few pixels.
+void lineIntersectionLandsOnTheCrossing()
+{
+    wb::Document document;
+    document.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(4.0, 0.0, 0.0),
+                      wb::Vec3(4.0, 4.0, 0.0), wb::Vec3(0.0, 4.0, 0.0)});
+    check(document.extrudeFace(0, 3.0) >= 0, "the plate becomes a box");
+    check(document.addEdge(wb::Vec3(1.0, 0.0, 3.0), wb::Vec3(1.0, 0.0, 0.0)),
+          "the first vertical side line is drawn");
+    check(document.addEdge(wb::Vec3(3.0, 0.0, 3.0), wb::Vec3(3.0, 0.0, 0.0)),
+          "the second vertical side line is drawn");
+
+    Camera camera;
+    camera.setViewport(800, 600);
+    camera.setTarget(wb::Vec3(2.0, 0.0, 1.5));
+    camera.setDistance(20.0);
+
+    wb::LineTool line(document);
+    line.activate();
+    check(!line.click(queryAt(camera, document, wb::Vec3(0.0, 0.0, 2.0), 8.0)),
+          "the horizontal line starts on the left edge");
+
+    // The cursor is a little above and past the vertical line. On Edge alone
+    // would take the cursor's own height; the crossing keeps the line level.
+    line.hover(queryAt(camera, document, wb::Vec3(1.03, 0.0, 2.05), 8.0));
+    check(line.snap().kind == wb::SnapKind::Intersection,
+          "the vertical side line offers an intersection, got " +
+              std::string(wb::snapLabel(line.snap().kind)));
+    check(near(line.snap().point.x, 1.0, 1e-9),
+          "the endpoint sits on the vertical, got x=" +
+              std::to_string(line.snap().point.x));
+    check(near(line.snap().point.z, 2.0, 1e-6),
+          "the endpoint keeps the line's height, got z=" +
+              std::to_string(line.snap().point.z));
+
+    check(line.click(queryAt(camera, document, wb::Vec3(1.03, 0.0, 2.05), 8.0)),
+          "the first horizontal line commits");
+
+    line.hover(queryAt(camera, document, wb::Vec3(3.03, 0.0, 2.02), 8.0));
+    check(line.snap().kind == wb::SnapKind::Intersection,
+          "the second vertical offers an intersection, got " +
+              std::string(wb::snapLabel(line.snap().kind)));
+    check(near(line.snap().point.x, 3.0, 1e-9) && near(line.snap().point.z, 2.0, 1e-6),
+          "the second crossing is exact, got (" +
+              std::to_string(line.snap().point.x) + ", " +
+              std::to_string(line.snap().point.z) + ")");
+    check(line.click(queryAt(camera, document, wb::Vec3(3.03, 0.0, 2.02), 8.0)),
+          "the second horizontal line commits");
+
+    bool firstCrossing = false;
+    bool secondCrossing = false;
+    for (const wb::Vertex& vertex : document.mesh().vertices()) {
+        if (!near(vertex.position.y, 0.0, 1e-9)) continue;
+        if (near(vertex.position.x, 1.0, 1e-6) && near(vertex.position.z, 2.0, 1e-6))
+            firstCrossing = true;
+        if (near(vertex.position.x, 3.0, 1e-6) && near(vertex.position.z, 2.0, 1e-6))
+            secondCrossing = true;
+    }
+    check(firstCrossing && secondCrossing, "both crossings became vertices");
+    check(document.looseEdges().empty(), "both horizontal lines are mesh edges");
+    checkValid(document, "after two horizontal lines on the side face");
+}
+
 int main()
 {
     moveLiftsAlongTheVerticalAxis();
@@ -4956,6 +5021,7 @@ int main()
     redrawingADeletedEdgeRestoresBothFaces();
     lineAcrossAStackedSeamReachesTheTopEdge();
     lineIgnoresAHiddenSeamOnTheFarWall();
+    lineIntersectionLandsOnTheCrossing();
     linesCutEveryStackedWallBand();
     rectangleFillsAnOpening();
     stableIdsKeepSelectionAndGroups();

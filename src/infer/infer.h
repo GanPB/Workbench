@@ -17,6 +17,9 @@ enum class SnapKind {
     Point,
     Midpoint,
     OnEdge,
+    /// A line being drawn crosses an existing edge exactly. It is an On Edge
+    /// hit refined to the crossing, so it ranks with OnEdge.
+    Intersection,
     Parallel,
     Perpendicular,
     Axis,
@@ -73,6 +76,10 @@ struct InferQuery {
     /// Line drawing also infers directions parallel or perpendicular to existing
     /// edges. Other tools leave this off so they do not become magnetic.
     bool allowDirections = false;
+    /// While a line is being drawn, an on-edge hit lands on the exact point where
+    /// the line crosses that edge, at the height the line is held at, instead of
+    /// at the cursor's nearest point along the edge.
+    bool allowIntersections = false;
     /// X-ray drawing: the user is looking through the surfaces on purpose, so
     /// picks may take geometry a face would otherwise hide.
     bool seeThrough = false;

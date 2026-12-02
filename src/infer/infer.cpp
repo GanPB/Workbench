@@ -420,6 +420,7 @@ const char* snapLabel(SnapKind kind)
         case SnapKind::Point: return "Point";
         case SnapKind::Midpoint: return "Midpoint";
         case SnapKind::OnEdge: return "On Edge";
+        case SnapKind::Intersection: return "Intersection";
         case SnapKind::Parallel: return "Parallel";
         case SnapKind::Perpendicular: return "Perpendicular";
         case SnapKind::Axis: return "On Axis";
@@ -509,6 +510,98 @@ SnapHit infer(const InferQuery& query)
     }
 
     const Mesh* mesh = query.mesh;
+
+    // While a line is drawn, an edge hit is refined to the exact crossing of
+    // the line with that edge. The direction is the cursor's, except when the
+    // cursor is riding a world axis in the face plane: then the axis is used,
+    // so a horizontal line on a wall meets a vertical at the height it started
+    // from rather than a few pixels up or down. The refined hit still ranks as
+    // OnEdge, so which edge wins is unchanged.
+    int crossingAxis = -1;
+    Vec3 crossingOrigin{0.0};
+    Vec3 crossingNormal{0.0};
+    Vec3 crossingDirection{0.0};
+    if (mesh && query.anchor && query.allowIntersections) {
+        const Ray ray = camera.rayThrough(query.screen);
+        const int face = pickFace(*mesh, camera, query.screen);
+        const std::vector<int> loop = face >= 0 ? mesh->faceLoop(face) : std::vector<int>{};
+        if (loop.size() >= 3) {
+            const Vec3 normal = mesh->faceNormal(face);
+            const Vec3 origin = mesh->vertices()[loop.front()].position;
+            const double denominator = glm::dot(ray.dir, normal);
+            if (std::abs(denominator) > 1e-12 &&
+                std::abs(glm::dot(*query.anchor - origin, normal)) <= kWeldTolerance) {
+                const double t = glm::dot(origin - ray.origin, normal) / denominator;
+                if (t > 0.0) {
+                    const Vec3 cursorPoint = ray.origin + ray.dir * t;
+                    Vec3 direction = cursorPoint - *query.anchor;
+
+                    if (query.allowAxis) {
+                        const Vec3 worldAxes[3] = {Vec3(1.0, 0.0, 0.0),
+                                                   Vec3(0.0, 1.0, 0.0),
+                                                   Vec3(0.0, 0.0, 1.0)};
+                        for (const Vec3& worldAxis : worldAxes) {
+                            if (std::abs(glm::dot(worldAxis, normal)) > 1e-7) continue;
+
+                            const double along =
+                                glm::dot(cursorPoint - *query.anchor, worldAxis);
+                            if (std::abs(along) <= kGeometryEpsilon) continue;
+
+                            glm::dvec2 axisScreen;
+                            if (!camera.project(*query.anchor + worldAxis * along, axisScreen))
+                                continue;
+                            if (glm::distance(axisScreen, query.screen) >
+                                tolerance * 1.5)
+                                continue;
+
+                            direction = worldAxis * (along < 0.0 ? -1.0 : 1.0);
+                            break;
+                        }
+                    }
+
+                    if (glm::dot(direction, direction) > kGeometryEpsilon) {
+                        crossingAxis = dominantAxis(normal);
+                        crossingOrigin = origin;
+                        crossingNormal = normal;
+                        crossingDirection = direction;
+                    }
+                }
+            }
+        }
+    }
+
+    const auto refineOnEdge = [&](const Vec3& a, const Vec3& b, Vec3& point,
+                                  double& pixels) {
+        if (crossingAxis < 0) return false;
+        if (std::abs(glm::dot(a - crossingOrigin, crossingNormal)) > kWeldTolerance ||
+            std::abs(glm::dot(b - crossingOrigin, crossingNormal)) > kWeldTolerance)
+            return false;
+
+        const glm::dvec2 start = dropAxis(*query.anchor, crossingAxis);
+        const glm::dvec2 toward =
+            dropAxis(*query.anchor + crossingDirection, crossingAxis) - start;
+        const glm::dvec2 edgeA = dropAxis(a, crossingAxis);
+        const glm::dvec2 edge = dropAxis(b, crossingAxis) - edgeA;
+        const double denominator = cross2(toward, edge);
+        if (std::abs(denominator) <= 1e-12) return false;
+
+        const glm::dvec2 offset = edgeA - start;
+        const double along = cross2(offset, edge) / denominator;
+        const double edgeParameter = cross2(offset, toward) / denominator;
+        if (along <= 1e-9) return false;
+        if (edgeParameter < -1e-7 || edgeParameter > 1.0 + 1e-7) return false;
+
+        const Vec3 candidate = a + (b - a) * edgeParameter;
+        glm::dvec2 screen;
+        if (!camera.project(candidate, screen)) return false;
+        const double distance = glm::distance(screen, query.screen);
+        if (distance > tolerance) return false;
+
+        point = candidate;
+        pixels = distance;
+        return true;
+    };
+
     if (mesh) {
         // Endpoints are the strongest snap: they are what "sticky geometry"
         // means to the user.
@@ -562,8 +655,16 @@ SnapHit infer(const InferQuery& query)
             onEdge.kind = SnapKind::OnEdge;
             const double worldT = worldEdgeParameter(camera, a, b, t);
             onEdge.point = a + (b - a) * worldT;
+            double onEdgePixels = distance;
+            Vec3 crossed;
+            double crossedPixels = 0.0;
+            if (refineOnEdge(a, b, crossed, crossedPixels)) {
+                onEdge.kind = SnapKind::Intersection;
+                onEdge.point = crossed;
+                onEdgePixels = crossedPixels;
+            }
             onEdge.edge = h;
-            considerSnap(onEdge, kRankOnEdge, distance, tolerance);
+            considerSnap(onEdge, kRankOnEdge, onEdgePixels, tolerance);
         }
     }
 
@@ -633,8 +734,16 @@ SnapHit infer(const InferQuery& query)
             onEdge.kind = SnapKind::OnEdge;
             const double worldT = worldEdgeParameter(camera, segment.a, segment.b, t);
             onEdge.point = segment.a + (segment.b - segment.a) * worldT;
+            double onEdgePixels = distance;
+            Vec3 crossed;
+            double crossedPixels = 0.0;
+            if (refineOnEdge(segment.a, segment.b, crossed, crossedPixels)) {
+                onEdge.kind = SnapKind::Intersection;
+                onEdge.point = crossed;
+                onEdgePixels = crossedPixels;
+            }
             onEdge.segment = index;
-            consider(onEdge, kRankOnEdge, distance, tolerance);
+            consider(onEdge, kRankOnEdge, onEdgePixels, tolerance);
         }
     }
 
@@ -702,7 +811,9 @@ SnapHit infer(const InferQuery& query)
             if (hiddenUnder(hit)) {
                 considerHidden(hit, kRankOnEdge, distance, kOppositeEdgeTolerancePixels);
             } else if (hit.kind == SnapKind::Parallel &&
-                       (bestRank >= kRankOnEdge || distance < bestDistance || midpointOffPlane)) {
+                       ((bestRank > kRankOnEdge ||
+                         (bestRank == kRankOnEdge && result.kind != SnapKind::Intersection)) ||
+                        distance < bestDistance || midpointOffPlane)) {
                 bestRank = kRankOnEdge;
                 bestDistance = distance;
                 hit.pixelDistance = distance;

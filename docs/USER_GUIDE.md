@@ -436,6 +436,7 @@ The status bar and the viewport label the active inference:
 | Endpoint | A mesh or loose-line endpoint | Green dot |
 | Midpoint | The centre of an edge or loose line | Blue dot |
 | On Edge | A point along an edge | Red dot |
+| Intersection | A line being drawn crosses an edge exactly | Yellow dot |
 | Parallel | The line follows an existing edge's direction | Magenta cross |
 | Perpendicular | The line is at right angles to an existing edge | Magenta cross |
 | On Guide | A point along a tape measure guide | Purple cross |
@@ -475,6 +476,14 @@ they do not unexpectedly magnetize interior points to a boundary.
 The Line tool also infers directions parallel and perpendicular to existing edges once it has an
 anchor. Perpendicular is measured in the ground plane. These snaps are magenta and rank below
 endpoint, midpoint, and on-edge snaps, but above the world axes.
+
+While a line has an anchor, an edge hit is refined to the exact point where the line crosses that
+edge, reported as `Intersection`. When the cursor is following a world axis in the face, the axis
+direction is used, so a horizontal line on a side face meets a vertical side line at the height it
+started from and the two share a vertex. This is what keeps the side-face grid built from the
+top-face lines square: click near a vertical and the line lands on it exactly rather than at the
+cursor's nearest point along it. The refined hit ranks with `On Edge`, so which edge wins does not
+change, and both mesh edges and loose lines take part.
 
 ### Snapping to the axes
 
