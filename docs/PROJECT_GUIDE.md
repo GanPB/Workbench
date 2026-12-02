@@ -358,9 +358,10 @@ Not yet implemented (deliberately, with selection):
 - **Manual**: the app needs a display server; visual polish (feel of orbit/zoom, inference
   responsiveness) is judged by hand.
 
-**Environment note:** this development machine has no X server. `QOpenGLWidget` cannot create a
-context under Qt's `offscreen` platform, so the app's window cannot be exercised here — only the
-GL code behind it, via the harness. See `docs/STATUS.md`.
+**Environment note:** this development machine has a Wayland session with Xwayland (`DISPLAY=:1`),
+so the app's window can be launched and inspected; the offscreen harness remains the check for CI
+and for sessions without a display. `QOpenGLWidget` still gets no surface under Qt's `offscreen`
+platform, so tests must keep away from a live widget context. See `docs/STATUS.md`.
 
 ## 12. Milestones
 

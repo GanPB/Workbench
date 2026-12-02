@@ -1,8 +1,12 @@
 #include <QApplication>
+#include <QDialog>
+#include <QFileInfo>
+#include <QStringList>
 #include <QSurfaceFormat>
 
 #include "ui/AppStyle.h"
 #include "ui/MainWindow.h"
+#include "ui/StartWindow.h"
 
 namespace {
 
@@ -21,6 +25,22 @@ void configureSurfaceFormat()
     QSurfaceFormat::setDefaultFormat(format);
 }
 
+/// An existing project file on the command line, so a file manager can open a
+/// .wb file directly. Only a real file counts: Qt's own options have values
+/// that are not prefixed with a dash (`-platform xcb`), and those must not be
+/// mistaken for a project.
+QString startupProject()
+{
+    const QStringList arguments = QApplication::arguments();
+    for (int i = 1; i < arguments.size(); ++i) {
+        const QString& argument = arguments.at(i);
+        if (argument.startsWith(QLatin1Char('-'))) continue;
+        if (!QFileInfo(argument).isFile()) continue;
+        return argument;
+    }
+    return {};
+}
+
 }  // namespace
 
 int main(int argc, char** argv)
@@ -33,8 +53,16 @@ int main(int argc, char** argv)
     QApplication::setOrganizationName(QStringLiteral("Workbench"));
     applyAppStyle(app);
 
+    QString project = startupProject();
+    if (project.isEmpty()) {
+        StartWindow start;
+        if (start.exec() != QDialog::Accepted) return 0;
+        project = start.selectedProject();
+    }
+
     MainWindow window;
     window.resize(1280, 800);
+    if (!project.isEmpty()) window.openProject(project);
     window.show();
 
     return app.exec();

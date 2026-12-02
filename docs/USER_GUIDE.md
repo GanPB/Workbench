@@ -25,6 +25,24 @@ cmake --build build
 The application requires a display server and an OpenGL 3.3-capable context. Automated render
 checks use a separate offscreen harness.
 
+### The start window
+
+Launching Workbench opens a start window before the model canvas. It lists up to eight **recent
+projects**, newest first, each as a card with a preview of the model inside it and the folder and
+date it was last changed. Double-click a card to open that project.
+
+- **New project** starts an empty document.
+- **Open project...** picks an existing `.wb` file.
+- Closing the start window quits Workbench.
+
+A project that has never been saved from this version has no preview yet; Workbench draws one from
+its geometry when the start window opens. If the file is damaged, or has nothing drawn in it, the
+card shows a plain cube placeholder instead. The list forgets projects whose files have been moved
+or deleted.
+
+Passing a `.wb` file on the command line (`./build/workbench path/to/model.wb`) skips the start
+window and opens that project directly.
+
 ## Navigation
 
 | Action | Input |
@@ -396,7 +414,9 @@ selection, and inside a component being edited it leaves the component.
 ## Files
 
 File -> New starts an empty document, Open and Save use Workbench's own `.wb` text format, and Save
-As picks a new path. The file stores faces, loose edges, guide lines, text labels, groups, and
+As picks a new path. Saving and opening a project add it to the start window's recent list, and the
+preview there is refreshed from the viewport when the project is saved and when the window closes
+without unsaved changes. The file stores faces, loose edges, guide lines, text labels, groups, and
 components; undo history is not saved. Opening a malformed file leaves the current document
 untouched.
 

@@ -41,6 +41,7 @@
 #include "render/Viewport.h"
 #include "ui/CollectionsPanel.h"
 #include "ui/PreferencesDialog.h"
+#include "ui/ProjectLibrary.h"
 #include "ui/PropertiesPanel.h"
 #include "units/units.h"
 
@@ -1130,27 +1131,38 @@ void MainWindow::newDocument()
     viewport_->reloadDocument();
 }
 
-void MainWindow::openDocument()
+bool MainWindow::openProject(const QString& path)
 {
-    if (!maybeSave()) return;
-
-    const QString path = QFileDialog::getOpenFileName(
-        this, tr("Open Workbench Document"), QString(),
-        tr("Workbench documents (*.wb);;All files (*)"));
-    if (path.isEmpty()) return;
+    if (path.isEmpty() || !maybeSave()) return false;
 
     std::string error;
     if (!wb::loadDocumentFile(viewport_->document(), path.toStdString(), &error)) {
         QMessageBox::warning(this, tr("Workbench"),
                              tr("Could not open that document.\n\n%1")
                                  .arg(QString::fromStdString(error)));
-        return;
+        return false;
     }
 
-    currentPath_ = path;
+    currentPath_ = QFileInfo(path).absoluteFilePath();
     savedRevision_ = viewport_->document().revision();
     updateWindowTitle();
     viewport_->reloadDocument();
+    noteRecentProject(currentPath_);
+    refreshProperties();
+    return true;
+}
+
+void MainWindow::openDocument()
+{
+    const QStringList paths = recentProjects();
+    const QString folder = paths.isEmpty() ? QString()
+                                           : QFileInfo(paths.first()).absolutePath();
+    const QString path = QFileDialog::getOpenFileName(
+        this, tr("Open Workbench Document"), folder,
+        tr("Workbench documents (*.wb);;All files (*)"));
+    if (path.isEmpty()) return;
+
+    openProject(path);
 }
 
 bool MainWindow::saveDocument()
@@ -1166,6 +1178,8 @@ bool MainWindow::saveDocument()
     }
     savedRevision_ = viewport_->document().revision();
     updateWindowTitle();
+    noteRecentProject(currentPath_);
+    capturePreview();
     statusBar()->showMessage(tr("Saved %1").arg(QFileInfo(currentPath_).fileName()), 3000);
     return true;
 }
@@ -1191,6 +1205,8 @@ bool MainWindow::saveDocumentAs()
     currentPath_ = path;
     savedRevision_ = viewport_->document().revision();
     updateWindowTitle();
+    noteRecentProject(currentPath_);
+    capturePreview();
     statusBar()->showMessage(tr("Saved %1").arg(QFileInfo(path).fileName()), 3000);
     return true;
 }
@@ -1198,6 +1214,12 @@ bool MainWindow::saveDocumentAs()
 bool MainWindow::isModified() const
 {
     return viewport_ && viewport_->document().revision() != savedRevision_;
+}
+
+void MainWindow::capturePreview()
+{
+    if (currentPath_.isEmpty() || !viewport_ || !viewport_->ready()) return;
+    storeProjectPreview(currentPath_, viewport_->grabFramebuffer());
 }
 
 bool MainWindow::maybeSave()
@@ -1222,10 +1244,14 @@ void MainWindow::updateWindowTitle()
 
 void MainWindow::closeEvent(QCloseEvent* event)
 {
-    if (maybeSave())
-        event->accept();
-    else
+    if (!maybeSave()) {
         event->ignore();
+        return;
+    }
+
+    // A discarded edit must not replace the preview of what is still on disk.
+    if (!isModified()) capturePreview();
+    event->accept();
 }
 
 void MainWindow::setProjection(bool orthographic)

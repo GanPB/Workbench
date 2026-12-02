@@ -35,6 +35,11 @@ public:
 
     Viewport* viewport() const { return viewport_; }
 
+    /// Replaces the document with the project at `path`, recording it in the
+    /// recent-projects list. Offers to save the current model first. Returns
+    /// false (and leaves the model alone) when the file cannot be read.
+    bool openProject(const QString& path);
+
 protected:
     bool eventFilter(QObject* watched, QEvent* event) override;
     void closeEvent(QCloseEvent* event) override;
@@ -89,6 +94,9 @@ private:
     /// Offers to save before an action that would discard the model. Returns
     /// false when the user cancels.
     bool maybeSave();
+    /// Stores the current view as this project's start-window preview. Best
+    /// effort: a context that is not up yet simply leaves the old preview.
+    void capturePreview();
     void updateWindowTitle();
 
     Viewport* viewport_ = nullptr;
