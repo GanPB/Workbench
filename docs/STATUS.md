@@ -2,9 +2,89 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
-Last updated: 2026-12-01 (session 114: line intersections snap exactly on side faces)
+Last updated: 2026-12-02 (session 116: a face under the cursor wins, so the side-face workflow holds)
 Current milestone: **M1–M6 — done**, feature-complete against the v1 scope in PROJECT_GUIDE §2
 Next milestone: close the remaining 1.0 gates below, then reusable component instances
+
+## Session 116 — the side-face workflow actually holds
+
+Picked up the tree as session 115 left it: uncommitted, and its own new test failing in five places.
+`sideFaceLinesCloseTheRectangle` reported `Parallel` instead of the alignment, a horizontal at
+`(1.96, 0)`, three remaining loose lines and no rectangle face.
+
+Two inference defects, both older than session 115 and only exposed by that test:
+
+- **A click in the middle of a visible face landed on a hidden edge behind it.** The Line tool's
+  click at (1, 0, 1) took an `On Edge` hit at (0, 1.019, 0) — the left bottom edge, which projects
+  onto the same pixel because it lies along the cursor ray. The visible face point only ranks
+  `kRankOnFace`; `allowDirections` was on, so a `Parallel` hit replaced it with `kRankDirection`,
+  and the hidden tier (which answers whenever `bestRank > kRankOnEdge`) was then allowed to adopt
+  the edge. The anchor left the front face, so nothing downstream could find the face plane.
+- **A direction taken from another wall left the face.** With `allowDirections`, a line starting on
+  a face could follow an edge direction that is not in that face, putting the point behind the
+  surface the user is drawing on.
+
+`infer` now picks the face under the cursor once (when the query carries an anchor and wants
+crossings or directions). While the anchor lies in that face, direction candidates that are not in
+its plane are dropped, so the line stays on the surface. Separately, hidden geometry no longer
+answers while a face is under the cursor at all: a guide may outrank the face point, but what the
+face hides still cannot be clicked through it.
+
+### Verification
+
+```
+cmake --build build        -> succeeds, no compiler warnings
+ctest --output-on-failure  -> 6/6 passed
+./build/tools_test         -> all checks passed
+```
+
+`sideFaceLinesCloseTheRectangle` now runs the whole reported sequence with the real tools: the
+second side line starts at `(1, 0, 1)`, the horizontal snaps to `Intersection` at `(3, 0, 1)`, the
+U creates no face while open, closing it consumes all three loose edges, the wall gains a
+four-corner rectangle at x = 1..3, z = 1..3, and the mesh validates.
+
+### Limits
+
+- Not driven in a live window this session; the run is the tools test and the FBO suite.
+- Inference does not read the X-ray toggle and never did; the hidden tier and this face rule apply
+  in both display modes. X-ray only lifts the hiding tests the tools do on their own picks.
+- The face under the cursor is the front-most one along the ray, so a line cannot be started on a
+  hidden face without orbiting to it.
+
+## Session 115 — side-face lines close into faces
+
+The reported workflow was a box with two lines across the top, two side-face lines from their
+endpoints, and a horizontal joining those two. Two things were missing: the horizontal had no snap
+to where the second side line would be, and the completed U never became a face because its lower
+corners were loose and `closeLoops` only closes cycles made entirely of loose lines.
+
+- **Face from a boundary-hung chain.** `Document::fillLoosePaths` looks at each connected chain of
+  loose edges. When it is a simple path with exactly two ends on the outer boundary of the same
+  face, lies in that face's plane, stays inside it, and only touches the boundary at its ends, the
+  face is split along the chain. `Mesh::splitFaceByPath` builds the two loops from the boundary
+  sub-path and the chain, keeps the original winding, and refuses a face with openings rather than
+  assign a hole to the wrong side. The chain's loose edges are consumed, so all three sides become
+  shared mesh edges. A U that is still open, or whose ends are on different faces, stays loose.
+- **Alignment intersection.** `infer` now also intersects the line being drawn with the X, Y, and Z
+  axes through existing mesh corners, loose-line ends and point markers on the same face plane.
+  Drawn horizontally, from the first side line towards the second top-face endpoint, the line snaps
+  at the exact square corner (3, 0, 1) before the second side line exists. It reports
+  `Intersection`, ranks with OnEdge, and is rejected when the point is outside the face.
+
+### Verification
+
+```
+cmake --build build           -> succeeds, no compiler warnings
+ctest --output-on-failure     -> 6/6 passed only after session 116; at the end of this session
+                                 tools_test failed five checks in the new case below
+```
+
+New `sideFaceLinesCloseTheRectangle` follows the whole reported sequence with the real tools: two
+lines across the top, the first side line hanging to mid-face, a horizontal that snaps to the
+vertical alignment at (3, 0, 1), then the second side line. It checks that the open U creates no
+face, that closing it consumes all three loose edges, that the front wall gains a four-corner
+rectangle at x = 1..3, z = 1..3, and that the mesh validates. The path split and alignment were not
+driven in a live window this session.
 
 ## Session 114 — line intersections snap exactly
 

@@ -4952,6 +4952,85 @@ void lineIntersectionLandsOnTheCrossing()
     checkValid(document, "after two horizontal lines on the side face");
 }
 
+/// The reported side-face workflow: two lines across the top, their side-face
+/// continuations, and a horizontal joining them. The horizontal has to land
+/// under the second line before that line exists, and the completed U has to
+/// close into a rectangle even though its lower corners are loose.
+void sideFaceLinesCloseTheRectangle()
+{
+    wb::Document document;
+    document.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(4.0, 0.0, 0.0),
+                      wb::Vec3(4.0, 4.0, 0.0), wb::Vec3(0.0, 4.0, 0.0)});
+    check(document.extrudeFace(0, 3.0) >= 0, "the plate becomes a box");
+    check(document.addEdge(wb::Vec3(1.0, 0.0, 3.0), wb::Vec3(1.0, 4.0, 3.0)),
+          "the first top-face line is drawn");
+    check(document.addEdge(wb::Vec3(3.0, 0.0, 3.0), wb::Vec3(3.0, 4.0, 3.0)),
+          "the second top-face line is drawn");
+    check(document.mesh().faceCount() == 8,
+          "the top is three strips, got " + std::to_string(document.mesh().faceCount()));
+
+    Camera camera;
+    camera.setViewport(800, 600);
+    camera.setTarget(wb::Vec3(2.0, 0.0, 1.5));
+    camera.setDistance(20.0);
+
+    wb::LineTool line(document);
+    line.activate();
+    check(!line.click(queryAt(camera, document, wb::Vec3(1.0, 0.0, 3.0), 8.0)),
+          "the first side line starts at its top-face endpoint");
+    check(line.click(queryAt(camera, document, wb::Vec3(1.0, 0.0, 1.0), 8.0)),
+          "the first side line hangs from the top edge");
+    check(document.looseEdges().size() == 1,
+          "the first side line stays loose until a face closes, got " +
+              std::to_string(document.looseEdges().size()));
+
+    // The second side line does not exist yet. The horizontal has to stop on
+    // the vertical alignment through the second top-face endpoint.
+    line.hover(queryAt(camera, document, wb::Vec3(2.97, 0.0, 1.02), 8.0));
+    check(line.snap().kind == wb::SnapKind::Intersection,
+          "the horizontal finds the next side line's alignment, got " +
+              std::string(wb::snapLabel(line.snap().kind)));
+    check(near(line.snap().point.x, 3.0, 1e-9) && near(line.snap().point.z, 1.0, 1e-6),
+          "the alignment is square, got (" + std::to_string(line.snap().point.x) +
+              ", " + std::to_string(line.snap().point.z) + ")");
+    check(line.click(queryAt(camera, document, wb::Vec3(2.97, 0.0, 1.02), 8.0)),
+          "the horizontal is committed");
+
+    check(document.mesh().faceCount() == 8,
+          "the open U has not created a face yet, got " +
+              std::to_string(document.mesh().faceCount()));
+    check(line.click(queryAt(camera, document, wb::Vec3(3.0, 0.0, 3.0), 8.0)),
+          "the second side line closes the rectangle");
+
+    check(document.looseEdges().empty(),
+          "all three sides became mesh edges, got " +
+              std::to_string(document.looseEdges().size()) + " loose");
+    check(document.mesh().faceCount() == 9,
+          "the wall is split by the new rectangle, got " +
+              std::to_string(document.mesh().faceCount()));
+
+    int rectangle = -1;
+    for (int face = 0; face < document.mesh().faceCount(); ++face) {
+        if (document.mesh().faceNormal(face).y > -0.99) continue;
+        const std::vector<int> loop = document.mesh().faceLoop(face);
+        if (loop.size() != 4) continue;
+        bool topLeft = false;
+        bool bottomLeft = false;
+        bool bottomRight = false;
+        bool topRight = false;
+        for (int vertex : loop) {
+            const wb::Vec3& point = document.mesh().vertices()[vertex].position;
+            if (near(point.x, 1.0, 1e-6) && near(point.z, 3.0, 1e-6)) topLeft = true;
+            if (near(point.x, 1.0, 1e-6) && near(point.z, 1.0, 1e-6)) bottomLeft = true;
+            if (near(point.x, 3.0, 1e-6) && near(point.z, 1.0, 1e-6)) bottomRight = true;
+            if (near(point.x, 3.0, 1e-6) && near(point.z, 3.0, 1e-6)) topRight = true;
+        }
+        if (topLeft && bottomLeft && bottomRight && topRight) rectangle = face;
+    }
+    check(rectangle >= 0, "the side-face rectangle is its own face");
+    checkValid(document, "after closing a side-face rectangle from loose lines");
+}
+
 int main()
 {
     moveLiftsAlongTheVerticalAxis();
@@ -5022,6 +5101,7 @@ int main()
     lineAcrossAStackedSeamReachesTheTopEdge();
     lineIgnoresAHiddenSeamOnTheFarWall();
     lineIntersectionLandsOnTheCrossing();
+    sideFaceLinesCloseTheRectangle();
     linesCutEveryStackedWallBand();
     rectangleFillsAnOpening();
     stableIdsKeepSelectionAndGroups();

@@ -1371,6 +1371,7 @@ bool Document::addEdgeInternal(const Vec3& a, const Vec3& b)
     }
 
     closeLoops();
+    fillLoosePaths();
     return true;
 }
 
@@ -1657,6 +1658,197 @@ int Document::closeLoops()
 
             std::sort(used.begin(), used.end());
             for (auto it = used.rbegin(); it != used.rend(); ++it)
+                looseEdges_.erase(looseEdges_.begin() + *it);
+
+            ++created;
+            progress = true;
+        }
+    }
+
+    return created;
+}
+
+int Document::fillLoosePaths()
+{
+    int created = 0;
+    bool progress = true;
+
+    while (progress) {
+        progress = false;
+        if (looseEdges_.size() < 2) break;
+
+        std::vector<Vec3> nodes;
+        const auto nodeOf = [&nodes](const Vec3& point) {
+            for (std::size_t i = 0; i < nodes.size(); ++i) {
+                if (glm::distance(nodes[i], point) <= kWeldTolerance)
+                    return static_cast<int>(i);
+            }
+            nodes.push_back(point);
+            return static_cast<int>(nodes.size()) - 1;
+        };
+
+        struct Link {
+            int a = -1;
+            int b = -1;
+            int segment = -1;
+        };
+        std::vector<Link> links;
+        links.reserve(looseEdges_.size());
+        for (std::size_t i = 0; i < looseEdges_.size(); ++i) {
+            const Segment& segment = looseEdges_[i];
+            links.push_back(Link{nodeOf(segment.a), nodeOf(segment.b), static_cast<int>(i)});
+        }
+
+        std::vector<char> seen(links.size(), 0);
+        for (std::size_t seed = 0; seed < links.size() && !progress; ++seed) {
+            if (seen[seed]) continue;
+
+            std::vector<int> componentLinks;
+            std::vector<char> reached(nodes.size(), 0);
+            std::vector<int> stack{links[seed].a};
+            reached[links[seed].a] = 1;
+            while (!stack.empty()) {
+                const int node = stack.back();
+                stack.pop_back();
+                for (std::size_t j = 0; j < links.size(); ++j) {
+                    if (seen[j]) continue;
+                    if (links[j].a != node && links[j].b != node) continue;
+                    seen[j] = 1;
+                    componentLinks.push_back(static_cast<int>(j));
+                    const int other = links[j].a == node ? links[j].b : links[j].a;
+                    if (!reached[other]) {
+                        reached[other] = 1;
+                        stack.push_back(other);
+                    }
+                }
+            }
+            if (componentLinks.size() < 2) continue;
+
+            std::vector<int> componentNodes;
+            componentNodes.reserve(nodes.size());
+            for (std::size_t n = 0; n < nodes.size(); ++n)
+                if (reached[n]) componentNodes.push_back(static_cast<int>(n));
+
+            std::vector<int> ends;
+            bool simple = true;
+            for (int node : componentNodes) {
+                int degree = 0;
+                for (int link : componentLinks) {
+                    if (links[link].a == node || links[link].b == node) ++degree;
+                }
+                if (degree == 1) ends.push_back(node);
+                else if (degree != 2) simple = false;
+            }
+            if (!simple || ends.size() != 2) continue;
+
+            std::vector<int> chainNodes{ends[0]};
+            std::vector<int> chainLinks;
+            int previous = -1;
+            int current = ends[0];
+            while (current != ends[1] && chainLinks.size() <= componentLinks.size()) {
+                int nextLink = -1;
+                for (int link : componentLinks) {
+                    if (link == previous) continue;
+                    if (links[link].a != current && links[link].b != current) continue;
+                    nextLink = link;
+                    break;
+                }
+                if (nextLink < 0) break;
+                chainLinks.push_back(nextLink);
+                const int other =
+                    links[nextLink].a == current ? links[nextLink].b : links[nextLink].a;
+                previous = nextLink;
+                current = other;
+                chainNodes.push_back(current);
+            }
+            if (current != ends[1] || chainLinks.size() < 2) continue;
+
+            const Vec3 a = nodes[ends[0]];
+            const Vec3 b = nodes[ends[1]];
+            const auto onBoundary = [this](int face, const Vec3& point) {
+                const std::vector<int> loop = mesh_.faceLoop(face);
+                for (std::size_t i = 0; i < loop.size(); ++i) {
+                    const Vec3& from = mesh_.vertices()[loop[i]].position;
+                    const Vec3& to = mesh_.vertices()[loop[(i + 1) % loop.size()]].position;
+                    if (distanceToSegment(from, to, point, nullptr) <= kOnEdgeTolerance)
+                        return true;
+                }
+                return false;
+            };
+
+            int face = -1;
+            for (int candidate = 0; candidate < mesh_.faceCount() && face < 0; ++candidate) {
+                if (!onBoundary(candidate, a) || !onBoundary(candidate, b)) continue;
+                if (mesh_.faceHasHoles(candidate)) continue;
+
+                const std::vector<int> loop = mesh_.faceLoop(candidate);
+                if (loop.size() < 4) continue;
+                const Vec3 normal = mesh_.faceNormal(candidate);
+                const Vec3 origin = mesh_.vertices()[loop.front()].position;
+
+                bool valid = true;
+                for (std::size_t i = 0; i < chainNodes.size() && valid; ++i) {
+                    const Vec3& point = nodes[chainNodes[i]];
+                    if (std::abs(glm::dot(point - origin, normal)) > kOnEdgeTolerance) {
+                        valid = false;
+                        break;
+                    }
+                    if (!pointInFace(candidate, point)) {
+                        valid = false;
+                        break;
+                    }
+                    // Only the two ends may touch the boundary. A middle point
+                    // on an edge needs a different split and is left loose.
+                    if (i > 0 && i + 1 < chainNodes.size() && onBoundary(candidate, point)) {
+                        valid = false;
+                        break;
+                    }
+                }
+
+                for (std::size_t i = 0; i + 1 < chainNodes.size() && valid; ++i) {
+                    const Vec3 middle =
+                        0.5 * (nodes[chainNodes[i]] + nodes[chainNodes[i + 1]]);
+                    if (!pointInFace(candidate, middle) || onBoundary(candidate, middle))
+                        valid = false;
+                }
+
+                if (valid) {
+                    const int axis = dominantAxis(normal);
+                    std::vector<glm::dvec2> flat;
+                    flat.reserve(chainNodes.size());
+                    for (int node : chainNodes) flat.push_back(dropAxis(nodes[node], axis));
+                    for (std::size_t i = 0; i + 1 < flat.size() && valid; ++i) {
+                        for (std::size_t j = i + 2; j + 1 < flat.size(); ++j) {
+                            if (segmentsTouch2(flat[i], flat[i + 1], flat[j], flat[j + 1])) {
+                                valid = false;
+                                break;
+                            }
+                        }
+                    }
+                }
+
+                if (valid) face = candidate;
+            }
+            if (face < 0) continue;
+
+            const int vertexA = boundaryVertexAt(face, a);
+            if (vertexA < 0) continue;
+            const int vertexB = boundaryVertexAt(face, b);
+            if (vertexB < 0 || vertexB == vertexA) continue;
+
+            std::vector<Vec3> path;
+            path.reserve(chainNodes.size() - 2);
+            for (std::size_t i = 1; i + 1 < chainNodes.size(); ++i)
+                path.push_back(nodes[chainNodes[i]]);
+
+            if (!mesh_.splitFaceByPath(face, vertexA, vertexB, path)) continue;
+
+            std::vector<int> segments;
+            segments.reserve(chainLinks.size());
+            for (int link : chainLinks) segments.push_back(links[link].segment);
+            std::sort(segments.begin(), segments.end());
+            segments.erase(std::unique(segments.begin(), segments.end()), segments.end());
+            for (auto it = segments.rbegin(); it != segments.rend(); ++it)
                 looseEdges_.erase(looseEdges_.begin() + *it);
 
             ++created;

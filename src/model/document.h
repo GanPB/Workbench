@@ -298,6 +298,12 @@ private:
     /// Returns the number of faces created.
     int closeLoops();
 
+    /// Fills a face split by a loose chain whose two ends lie on that face's
+    /// boundary: a U of drawn lines hanging from an edge closes into a face
+    /// even when its lower corners are loose. Consumes the chain's loose edges.
+    /// Returns the number of faces created.
+    int fillLoosePaths();
+
     /// Gives back the faces an erased hard edge took with it. A new segment
     /// closes a flat loop with existing edges wherever a face is missing; each
     /// empty loop it closes is filled. Returns the number of faces created.

@@ -436,7 +436,7 @@ The status bar and the viewport label the active inference:
 | Endpoint | A mesh or loose-line endpoint | Green dot |
 | Midpoint | The centre of an edge or loose line | Blue dot |
 | On Edge | A point along an edge | Red dot |
-| Intersection | A line being drawn crosses an edge exactly | Yellow dot |
+| Intersection | A line being drawn crosses an edge, or a corner's axis, exactly | Yellow dot |
 | Parallel | The line follows an existing edge's direction | Magenta cross |
 | Perpendicular | The line is at right angles to an existing edge | Magenta cross |
 | On Guide | A point along a tape measure guide | Purple cross |
@@ -484,6 +484,16 @@ started from and the two share a vertex. This is what keeps the side-face grid b
 top-face lines square: click near a vertical and the line lands on it exactly rather than at the
 cursor's nearest point along it. The refined hit ranks with `On Edge`, so which edge wins does not
 change, and both mesh edges and loose lines take part.
+
+While the line has an anchor, the vertical or horizontal axis through an existing corner counts as a
+guide too. A horizontal line on a side face can therefore stop where the next side line would be
+drawn, before that line exists, so the two meet at a right angle.
+
+A chain of drawn lines that hangs from a face boundary closes the face it encloses: two side lines
+and a horizontal joining them make a rectangle with the boundary above, even though the lower
+corners are in the middle of the face and none of the three lines is on the boundary. The rectangle
+becomes its own face and the rest of the face stays around it. The chain has to lie in one face and
+touch that face's outer boundary only at its two ends.
 
 ### Snapping to the axes
 

@@ -158,6 +158,15 @@ public:
     /// false on failure (the mesh is untouched).
     bool splitFace(int face, int vertexA, int vertexB);
 
+    /// Cuts `face` along a polyline from `vertexA` to `vertexB`, both on the
+    /// outer loop, with `path` the interior points in order (excluding the
+    /// ends). This is how a U of drawn lines hanging from a face boundary
+    /// closes into a face. An empty path is a plain chord. Refused when the face
+    /// has openings, when a path point is on the boundary, or when the result
+    /// would be degenerate. Returns false with the mesh untouched.
+    bool splitFaceByPath(int face, int vertexA, int vertexB,
+                         const std::vector<Vec3>& path);
+
     /// Removes a face. Edges that belonged only to it disappear with it; edges it
     /// shared with neighbours stay, so the surface is left open.
     bool removeFace(int face);

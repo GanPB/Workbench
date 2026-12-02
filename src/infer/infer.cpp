@@ -464,6 +464,9 @@ SnapHit infer(const InferQuery& query)
     int hiddenRank = kRankNone;
     double hiddenDistance = std::numeric_limits<double>::max();
     SnapHit hiddenResult;
+    // Set when a face is under the cursor, which is enough to rule out every
+    // hidden candidate even when some other snap outranked the face point.
+    bool visibleFaceUnderCursor = false;
 
     const auto hiddenUnder = [&](const SnapHit& hit) {
         return query.mesh != nullptr && hiddenBehindFaces(*query.mesh, camera, hit.point);
@@ -511,6 +514,12 @@ SnapHit infer(const InferQuery& query)
 
     const Mesh* mesh = query.mesh;
 
+    // The face under the cursor, picked once and reused: crossing inference
+    // works in its plane, and direction inference keeps a line on it.
+    int cursorFace = -1;
+    if (mesh && query.anchor && (query.allowIntersections || query.allowDirections))
+        cursorFace = pickFace(*mesh, camera, query.screen);
+
     // While a line is drawn, an edge hit is refined to the exact crossing of
     // the line with that edge. The direction is the cursor's, except when the
     // cursor is riding a world axis in the face plane: then the axis is used,
@@ -518,12 +527,13 @@ SnapHit infer(const InferQuery& query)
     // from rather than a few pixels up or down. The refined hit still ranks as
     // OnEdge, so which edge wins is unchanged.
     int crossingAxis = -1;
+    int crossingFace = -1;
     Vec3 crossingOrigin{0.0};
     Vec3 crossingNormal{0.0};
     Vec3 crossingDirection{0.0};
     if (mesh && query.anchor && query.allowIntersections) {
         const Ray ray = camera.rayThrough(query.screen);
-        const int face = pickFace(*mesh, camera, query.screen);
+        const int face = cursorFace;
         const std::vector<int> loop = face >= 0 ? mesh->faceLoop(face) : std::vector<int>{};
         if (loop.size() >= 3) {
             const Vec3 normal = mesh->faceNormal(face);
@@ -561,6 +571,7 @@ SnapHit infer(const InferQuery& query)
 
                     if (glm::dot(direction, direction) > kGeometryEpsilon) {
                         crossingAxis = dominantAxis(normal);
+                        crossingFace = face;
                         crossingOrigin = origin;
                         crossingNormal = normal;
                         crossingDirection = direction;
@@ -747,6 +758,62 @@ SnapHit infer(const InferQuery& query)
         }
     }
 
+    // Alignment: while a line is drawn, the axis through an existing corner is
+    // a guide of its own. A horizontal line on a side face can stop where the
+    // next side line would be drawn, before that line exists, so the two meet
+    // at a right angle. It ranks with OnEdge and stays on the visible face.
+    if (crossingAxis >= 0 && crossingFace >= 0 && mesh) {
+        const Vec3 worldAxes[3] = {Vec3(1.0, 0.0, 0.0), Vec3(0.0, 1.0, 0.0),
+                                   Vec3(0.0, 0.0, 1.0)};
+        const glm::dvec2 start = dropAxis(*query.anchor, crossingAxis);
+        const glm::dvec2 direction =
+            dropAxis(*query.anchor + crossingDirection, crossingAxis) - start;
+
+        const auto considerAlignment = [&](const Vec3& source) {
+            if (std::abs(glm::dot(source - crossingOrigin, crossingNormal)) > kWeldTolerance)
+                return;
+
+            for (const Vec3& axis : worldAxes) {
+                if (std::abs(glm::dot(axis, crossingNormal)) > 1e-7) continue;
+
+                const glm::dvec2 base = dropAxis(source, crossingAxis);
+                const glm::dvec2 along = dropAxis(source + axis, crossingAxis) - base;
+                const double denominator = cross2(direction, along);
+                if (std::abs(denominator) <= 1e-12) continue;
+
+                const glm::dvec2 offset = base - start;
+                const double t = cross2(offset, along) / denominator;
+                if (t <= 1e-9) continue;
+
+                const Vec3 candidate = *query.anchor + crossingDirection * t;
+                if (!insidePolygon(*mesh, crossingFace, crossingNormal, candidate)) continue;
+
+                glm::dvec2 screen;
+                if (!camera.project(candidate, screen)) continue;
+                const double distance = glm::distance(screen, query.screen);
+                if (distance > tolerance) continue;
+
+                SnapHit hit;
+                hit.kind = SnapKind::Intersection;
+                hit.point = candidate;
+                hit.face = crossingFace;
+                consider(hit, kRankOnEdge, distance, tolerance);
+            }
+        };
+
+        for (int vertex = 0; vertex < mesh->vertexCount(); ++vertex)
+            considerAlignment(mesh->vertices()[vertex].position);
+        if (query.segments) {
+            for (const Segment& segment : *query.segments) {
+                considerAlignment(segment.a);
+                considerAlignment(segment.b);
+            }
+        }
+        if (query.points) {
+            for (const PointMarker& point : *query.points) considerAlignment(point.position);
+        }
+    }
+
     // Guides are construction lines: not geometry, but a drawing has to be able
     // to land on one or a tape measure would be purely decorative.
     if (query.guides) {
@@ -836,10 +903,27 @@ SnapHit infer(const InferQuery& query)
     if (mesh && query.anchor && query.allowDirections) {
         const Ray ray = camera.rayThrough(query.screen);
 
+        // A drawing that starts on the face under the cursor stays in that
+        // face. A direction taken from an edge of another wall leaves the
+        // surface within a fraction of a millimetre, and the point then lands
+        // behind the face the user is drawing on instead of on it.
+        Vec3 cursorNormal(0.0);
+        bool stayOnFace = false;
+        if (cursorFace >= 0) {
+            const std::vector<int> loop = mesh->faceLoop(cursorFace);
+            if (loop.size() >= 3) {
+                cursorNormal = mesh->faceNormal(cursorFace);
+                const Vec3 origin = mesh->vertices()[loop.front()].position;
+                stayOnFace =
+                    std::abs(glm::dot(*query.anchor - origin, cursorNormal)) <= kWeldTolerance;
+            }
+        }
+
         const auto tryDirection = [&](const Vec3& rawDirection, SnapKind kind) {
             const double length = glm::length(rawDirection);
             if (length <= kGeometryEpsilon) return;
             const Vec3 direction = rawDirection / length;
+            if (stayOnFace && std::abs(glm::dot(direction, cursorNormal)) > 1e-7) return;
 
             // Closest point on the direction line through the anchor to the
             // cursor ray. This is the same line/ray solve as axis lock.
@@ -933,8 +1017,11 @@ SnapHit infer(const InferQuery& query)
 
         if (bestFace >= 0) {
             glm::dvec2 screen;
-            if (camera.project(bestHit.point, screen))
-                consider(bestHit, kRankOnFace, glm::distance(screen, query.screen), tolerance);
+            if (camera.project(bestHit.point, screen)) {
+                const double distance = glm::distance(screen, query.screen);
+                visibleFaceUnderCursor = distance <= tolerance;
+                consider(bestHit, kRankOnFace, distance, tolerance);
+            }
         }
     }
 
@@ -955,10 +1042,12 @@ SnapHit infer(const InferQuery& query)
     // all; every visible snap above it has already won. A face counts as
     // visible: what it hides cannot be picked, so a click in the middle of a
     // face must not land on an edge or corner behind the solid, whose
-    // projection can be only a few pixels away. At this point `bestRank` is
-    // only `kRankOnFace` when the face really is under the cursor; a face hit
-    // outside the snap budget never lowered the rank.
-    if (bestRank > kRankOnEdge && bestRank != kRankOnFace && hiddenRank <= kRankOnEdge) {
+    // projection can be only a few pixels away. The face point itself only has
+    // `kRankOnFace`, so the check is the face being under the cursor at all:
+    // a direction or axis guide can outrank the face without making what it
+    // hides clickable. A face hit outside the snap budget never counts.
+    if (!visibleFaceUnderCursor && bestRank > kRankOnEdge && bestRank != kRankOnFace &&
+        hiddenRank <= kRankOnEdge) {
         bestRank = hiddenRank;
         bestDistance = hiddenDistance;
         result = hiddenResult;

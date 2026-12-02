@@ -1028,6 +1028,106 @@ bool Mesh::splitFace(int face, int vertexA, int vertexB)
     return rebuildFromLoops(loops, faceIds, &holes);
 }
 
+bool Mesh::splitFaceByPath(int face, int vertexA, int vertexB,
+                           const std::vector<Vec3>& path)
+{
+    if (path.empty()) return splitFace(face, vertexA, vertexB);
+    if (face < 0 || face >= faceCount()) return false;
+    // The loops below have no place to put an opening yet; refusing is better
+    // than silently dropping the hole or assigning it to the wrong side.
+    if (faceHasHoles(face)) return false;
+
+    std::vector<int> loop = faceLoop(face);
+    const int count = static_cast<int>(loop.size());
+    if (count < 4 || vertexA == vertexB) return false;
+
+    int indexA = -1;
+    int indexB = -1;
+    for (int i = 0; i < count; ++i) {
+        if (loop[i] == vertexA) indexA = i;
+        if (loop[i] == vertexB) indexB = i;
+    }
+    if (indexA < 0 || indexB < 0) return false;
+
+    std::rotate(loop.begin(), loop.begin() + indexA, loop.end());
+    indexB = (indexB - indexA + count) % count;
+    if (indexB == 0) return false;
+
+    const std::size_t vertexMark = vertices_.size();
+    const int nextVertexId = nextVertexId_;
+    const auto discardPathVertices = [this, vertexMark, nextVertexId]() {
+        if (vertices_.size() > vertexMark) {
+            vertices_.resize(vertexMark);
+            nextVertexId_ = nextVertexId;
+            rebuildSpatialHash();
+        }
+    };
+
+    std::vector<int> pathVertices;
+    pathVertices.reserve(path.size());
+    for (const Vec3& point : path) {
+        const int vertex = addVertexWelded(point);
+        if (vertex < 0) {
+            discardPathVertices();
+            return false;
+        }
+        pathVertices.push_back(vertex);
+    }
+
+    const auto fail = [&]() {
+        discardPathVertices();
+        return false;
+    };
+    for (std::size_t i = 0; i < pathVertices.size(); ++i) {
+        const int vertex = pathVertices[i];
+        if (vertex == vertexA || vertex == vertexB) return fail();
+        if (std::find(loop.begin(), loop.end(), vertex) != loop.end()) return fail();
+        for (std::size_t j = 0; j < i; ++j)
+            if (pathVertices[j] == vertex) return fail();
+    }
+
+    // One side walks the boundary from A to B and comes back along the path;
+    // the other walks the path from A to B and returns along the rest of the
+    // boundary. Both keep the original winding, so their normals agree.
+    std::vector<int> first(loop.begin(), loop.begin() + indexB + 1);
+    for (auto it = pathVertices.rbegin(); it != pathVertices.rend(); ++it)
+        first.push_back(*it);
+
+    std::vector<int> second;
+    second.reserve(pathVertices.size() + static_cast<std::size_t>(count - indexB) + 1);
+    second.push_back(vertexA);
+    second.insert(second.end(), pathVertices.begin(), pathVertices.end());
+    second.push_back(vertexB);
+    for (int i = indexB + 1; i < count; ++i) second.push_back(loop[i]);
+
+    if (first.size() < 3 || second.size() < 3) return fail();
+
+    std::vector<std::vector<int>> loops = allLoops();
+    std::vector<std::vector<std::vector<int>>> holes;
+    holes.reserve(loops.size() + 1);
+    for (int other = 0; other < faceCount(); ++other) {
+        std::vector<std::vector<int>> all = faceLoops(other);
+        if (!all.empty()) all.erase(all.begin());
+        holes.push_back(std::move(all));
+    }
+
+    loops[face] = std::move(first);
+    holes[face] = {};
+    loops.push_back(std::move(second));
+    holes.push_back({});
+
+    std::vector<int> faceIds;
+    faceIds.reserve(loops.size());
+    for (const Face& entry : faces_) faceIds.push_back(entry.id);
+    faceIds.push_back(nextFaceId_++);
+
+    if (!rebuildFromLoops(loops, faceIds, &holes)) {
+        --nextFaceId_;
+        return fail();
+    }
+    return true;
+}
+
 int Mesh::splitFaceByInnerLoop(int face, const std::vector<Vec3>& innerLoop)
 {
     if (face < 0 || face >= faceCount()) return -1;
