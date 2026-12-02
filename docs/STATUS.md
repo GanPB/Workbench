@@ -2,9 +2,84 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
-Last updated: 2026-12-01 (session 112: every tool gap from the audit closed)
+Last updated: 2026-12-01 (session 113: a start window with recent projects and previews)
 Current milestone: **M1–M6 — done**, feature-complete against the v1 scope in PROJECT_GUIDE §2
 Next milestone: close the remaining 1.0 gates below, then reusable component instances
+
+## Session 113 — a start window that remembers the work
+
+Added the window shown before the canvas: recent projects as preview cards, with New project and
+Open project..., and a quiet empty state when there is no history. This session had a display
+server, so the window was launched and seen on screen rather than only compiled.
+
+- `src/ui/StartWindow.{h,cpp}` — a dialog listing up to eight recent projects as cards. A card
+  holds a 16:10 preview, the file name, its folder and the date it was last changed; double-click
+  or Enter opens it. `ProjectCardDelegate` draws the rounded surface, the preview and the two text
+  lines itself. Cards stay large: one per row in a narrow window, two normally and three only on a
+  very wide one, never wider than 330 px; the count limits the columns too, so two projects are two
+  cards rather than two cards and an empty column. `fitHeightToCards` sizes the window to its card
+  rows (480–620 px, up to three rows before scrolling), which is what the first fill-the-width pass
+  got wrong: small cards, and a tall empty half under them. Both columns start with a matching
+  section heading, putting New on the same line as the first row of cards; the action side is a
+  plain column rather than a tall bordered panel. A project without a preview gets a drawn cube
+  placeholder on the same card.
+- The same file's `NewProjectDialog` asks for the project's **name** and **folder** (with Browse…)
+  before New project leaves the start window. The name is validated as a file name (separators and
+  characters the platforms disagree about become dashes, `.wb` is added), the folder must exist and
+  the target must not already be there, so a new project never overwrites an existing one. Cancel
+  returns to the start window with nothing written.
+- `src/ui/ProjectLibrary.{h,cpp}` — the memory the start window and the shell share.
+  `recentProjects()` reads QSettings' `recentProjects`, dropping files that no longer exist and
+  duplicates; `noteRecentProject()` moves a path to the front and caps the list at eight.
+  Previews are cached in `QStandardPaths::CacheLocation/previews/<sha1 of path>.png`, so no
+  sidecar file appears beside a user's document. A cached preview is reused while it is at least
+  as new as the project; otherwise the project is loaded and rendered offscreen at 640x400 with
+  the real `Camera`, `MeshRenderer` and background colour, so a project saved by an older version
+  still gets a real picture. Renders that fail leave the placeholder and log the reason.
+- `MainWindow::openProject(path)` is public and is now the one load path: Open..., the start window
+  and a command-line file all use it. It offers to save, loads, records the project in the recent
+  list and reloads the viewport. `MainWindow::createProject(path)` is its counterpart for a name
+  chosen in the start window: it clears the document, writes the empty project at that path, and
+  opens it, so the window has a real file name and a recent card from the first moment. `saveDocument`/`saveDocumentAs` record it as well and then call
+  `capturePreview()`, which stores `Viewport::grabFramebuffer()` as the new preview; a clean close
+  captures once more. A close that discards changes leaves the last saved preview alone, so the
+  card cannot show geometry that is not on disk.
+- `main.cpp` shows the start window when no file is given and skips it when one is. Only an
+  existing file counts: Qt's option values (`-platform xcb`) are not prefixed with a dash and must
+  not be mistaken for a project path.
+
+### Verification
+
+```
+cmake --build build --clean-first  -> succeeds, no compiler warnings
+ctest --output-on-failure          -> 6/6 passed (render_smoke included)
+```
+
+Checked on the session's display server, by screenshot:
+
+- empty history -> the start window's dashed "No recent projects yet" state;
+- the card grid re-flows with the window: one column at a narrow tile, two or three as space
+  allows, the first card flush with the section heading and the New button on the same line;
+- two recents -> the valid cube project rendered offscreen, cached and shown on its card, while
+  the repository's `projects/1.wb` showed the placeholder;
+- a `.wb` on the command line -> the main window opened it directly (Properties reported 6 faces,
+  1000 x 1000 x 1000 mm) with no start window;
+- New project -> the name/folder prompt, then Create with the defaults wrote `Untitled.wb` at the
+  last project's folder (12 bytes, `workbench 5`), opened it with no faces, and put it at the top of
+  the recent list;
+- Ctrl+S in that window, sent with an XTEST helper against the xcb backend, replaced the 2.8 KB
+  offscreen preview with an 80 KB viewport grab, and relaunching showed the new picture.
+
+### Limits
+
+- Previews are rendered synchronously while the start window is built, so eight large recent
+  models delay that window by their render time (tens of milliseconds each here).
+- A live capture is the centre 16:10 crop of the viewport: a very narrow or tall main window loses
+  the sides of its view in the card. The offscreen render frames the whole model.
+- A project removed from disk leaves the recent list, but its preview PNG stays in the cache
+  directory until the cache is cleared.
+- The repository's `projects/1.wb` is a version 3 file the loader refuses ("Line 24: a face could
+  not be rebuilt"), so its card is the placeholder. That is the file's age, not this feature.
 
 ## Session 112 — the tool gaps closed
 

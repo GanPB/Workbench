@@ -49,6 +49,10 @@ set(WORKBENCH_SOURCES
     src/main.cpp
     src/ui/MainWindow.h
     src/ui/MainWindow.cpp
+    src/ui/StartWindow.h
+    src/ui/StartWindow.cpp
+    src/ui/ProjectLibrary.h
+    src/ui/ProjectLibrary.cpp
     src/ui/PropertiesPanel.h
     src/ui/PropertiesPanel.cpp
     src/ui/CollectionsPanel.h
