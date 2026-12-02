@@ -31,14 +31,7 @@ QString coordinate(const wb::Vec3& point, wb::Unit unit)
 
 QString area(double squareMetres, wb::Unit unit)
 {
-    // Square units: one square metre is 1 / unitInMeters^2 of the project's
-    // squared unit, not 1 / unitInMeters. Dividing by the length scale made a
-    // square metre read as 1000 mm² instead of 1,000,000 mm².
-    const double scale = wb::unitInMeters(unit);
-    const double inProjectUnits = squareMetres / (scale * scale);
-    return QString::fromStdString(wb::formatNumber(inProjectUnits, unit)) +
-           QStringLiteral(" ") + QString::fromLatin1(wb::unitSuffix(unit)) +
-           QStringLiteral("²");
+    return QString::fromStdString(wb::formatArea(squareMetres, unit));
 }
 
 double faceArea(const wb::Mesh& mesh, int face)

@@ -33,6 +33,11 @@ std::string formatNumber(double meters, Unit unit);
 /// `meters` expressed in `unit` with its suffix: "20 mm".
 std::string formatLength(double meters, Unit unit);
 
+/// `squareMetres` expressed in the project's square unit with its suffix:
+/// formatArea(3.0, Millimeter) == "3000000 mm²". Square units use the square
+/// of the length scale, not the length scale itself.
+std::string formatArea(double squareMetres, Unit unit);
+
 /// Parses a typed length into metres. A trailing unit overrides the project's
 /// current one (mm, cm, m, in or ", ft or '), so "2m" means two metres even
 /// while the project is in millimetres. Bare numbers are read in `current`.

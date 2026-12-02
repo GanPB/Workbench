@@ -2,9 +2,62 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
-Last updated: 2026-12-01 (session 109: a drawn line is selectable, inspectable and deletable)
+Last updated: 2026-12-01 (session 110: the app seen and used on a real display; one area readout fixed)
 Current milestone: **M1–M6 — done**, feature-complete against the v1 scope in PROJECT_GUIDE §2
-Next milestone: close the 1.0 gates below, then reusable component instances
+Next milestone: close the remaining 1.0 gates below, then reusable component instances
+
+## Session 110 — the app seen and used on a real display
+
+Session 108's first 1.0 gate — nobody had used it on a screen — was out of date. This machine
+runs Hyprland on a 1920x1080 panel with Xwayland on `DISPLAY=:1` and an accelerated AMD Radeon
+OpenGL 4.6 context (`glxinfo -B`: direct rendering, radeonsi). Nothing had to be installed or
+started. `QT_QPA_PLATFORM=xcb ./build/workbench` opens a normal window there, and `grim`/`import`
+can grab it.
+
+Exercised with a real pointer and keyboard, not through tools or probes:
+
+- The canvas draws: shaded solids, black edges, the world grid and the coloured axes, with the
+  grid staying put while the camera orbits and zooms (middle-drag orbit, wheel zoom).
+- The whole draw loop: Rectangle with a typed `2000,1500`, Push/Pull with the live `0 mm` cursor
+  label and a typed `800`, a valid six-face solid, Select, Properties, Delete (6 → 5 faces) and
+  Ctrl+Z back to six.
+- Snap and hover feedback: face highlight under Push/Pull, "Midpoint" and "On Edge" inference
+  chips, the green anchor dot, the blue selection highlight.
+- Chrome and dialogs: File/Settings/Help menus, the unsaved-changes modal, and all three
+  Preferences pages (camera speeds with working spin arrows, display toggles, the key table).
+
+### Fixed: face area read a thousand times too large
+
+The Properties panel showed `3000000000 mm²` for a 2000 x 1500 face, which is 3 m² = 3,000,000 mm².
+`PropertiesPanel::area` divided by the square of the length scale and then handed that value to
+`wb::formatNumber`, which divides by the *length* scale again — two conversions where one belongs.
+New `wb::formatArea(squareMetres, unit)` owns the square conversion and the `²` suffix, and both
+`formatNumber` and `formatArea` share one `formatValue` for rounding and zero-trimming. The panel
+now calls it. Verified in the running window: the same face reads `3000000 mm²`, an inch project
+reads `1550.003 in²` for one square metre, and `units_test` pins both.
+
+### Verification
+
+```
+cmake --build build                          -> succeeds, no compiler warnings
+ctest --output-on-failure                    -> 6/6 passed
+DISPLAY=:1 QT_QPA_PLATFORM=xcb ./workbench   -> window maps, canvas draws, core loop works
+grim -g "<window>" shots                      -> grid, axes, solid, labels, menus, Preferences
+```
+
+### Limits
+
+- The window was tiled at 761x520 by the compositor, so the canvas was cramped and the Properties
+  panel covered part of it. Every check above was still made against the live window; nothing was
+  resized by hand because the Hyprland build's Lua dispatcher rejected the usual `dispatch`
+  arguments.
+- One pass, not a regression suite: arc, offset, fillet, rotate, scale, tape measure, text, groups,
+  components, save/open and X-ray were not driven with the mouse. Their coverage remains the test
+  binaries.
+- The run used Xwayland (`QT_QPA_PLATFORM=xcb`); a native Wayland run also launched and drew, but
+  was not scripted.
+- `docs/STATUS.md`'s earlier note that the area conversion was fixed described the square-scale
+  change without noticing the second division inside `formatNumber`; this session is the correction.
 
 ## Session 109 — a drawn line is an entity the selection can take
 

@@ -37,6 +37,24 @@ int decimalsFor(Unit unit)
     return unit == Unit::Millimeter ? 0 : 3;
 }
 
+/// A value already expressed in the project's unit, formatted the way a length
+/// readout is. Shared by `formatNumber` (lengths) and `formatArea` (square
+/// units), so the two cannot round or trim differently.
+std::string formatValue(double value, Unit unit)
+{
+    if (unit == Unit::Millimeter) value = std::round(value);
+    char buffer[64];
+    std::snprintf(buffer, sizeof(buffer), "%.*f", decimalsFor(unit), value);
+
+    std::string text(buffer);
+    if (text.find('.') != std::string::npos) {
+        while (!text.empty() && text.back() == '0') text.pop_back();
+        if (!text.empty() && text.back() == '.') text.pop_back();
+    }
+    if (text.empty() || text == "-0") text = "0";
+    return text;
+}
+
 /// Splits a typed length into its number and its explicit scale. A bare number
 /// has no scale and is read in `current`.
 bool splitUnit(const std::string& text, Unit current, double* numeric, double* scale,
@@ -115,23 +133,21 @@ const char* unitName(Unit unit)
 
 std::string formatNumber(double meters, Unit unit)
 {
-    double value = meters / unitInMeters(unit);
-    if (unit == Unit::Millimeter) value = std::round(value);
-    char buffer[64];
-    std::snprintf(buffer, sizeof(buffer), "%.*f", decimalsFor(unit), value);
-
-    std::string text(buffer);
-    if (text.find('.') != std::string::npos) {
-        while (!text.empty() && text.back() == '0') text.pop_back();
-        if (!text.empty() && text.back() == '.') text.pop_back();
-    }
-    if (text.empty() || text == "-0") text = "0";
-    return text;
+    return formatValue(meters / unitInMeters(unit), unit);
 }
 
 std::string formatLength(double meters, Unit unit)
 {
     return formatNumber(meters, unit) + " " + unitSuffix(unit);
+}
+
+std::string formatArea(double squareMetres, Unit unit)
+{
+    // One square metre is 1 / scale^2 square project units. Dividing by the
+    // length scale instead read a 3 m2 face as 3,000,000,000 mm2, a thousand
+    // times too large.
+    const double scale = unitInMeters(unit);
+    return formatValue(squareMetres / (scale * scale), unit) + " " + unitSuffix(unit) + "²";
 }
 
 bool parseLength(const std::string& text, Unit current, bool allowNegative, double* meters)

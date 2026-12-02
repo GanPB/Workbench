@@ -129,6 +129,16 @@ int main()
     check(wb::formatLength(-0.005, wb::Unit::Millimeter) == "-5 mm",
           "negative values keep their sign");
 
+    // Areas use the square of the length scale: a 2 m by 1.5 m face is 3 m²,
+    // which is 3,000,000 mm², not 3,000,000,000.
+    check(wb::formatArea(3.0, wb::Unit::Millimeter) == "3000000 mm²",
+          "3 m² reads as \"3000000 mm²\", got \"" + wb::formatArea(3.0, wb::Unit::Millimeter) +
+              "\"");
+    check(wb::formatArea(3.0, wb::Unit::Meter) == "3 m²", "3 m² reads in metres");
+    check(wb::formatArea(1.0, wb::Unit::Inch) == "1550.003 in²",
+          "one square metre reads back in square inches, got \"" +
+              wb::formatArea(1.0, wb::Unit::Inch) + "\"");
+
     // Round trip: whatever we display must parse back to the same length.
     for (double meters : {0.0005, 0.02, 0.1234, 1.5, 12.7}) {
         for (wb::Unit unit : {wb::Unit::Millimeter, wb::Unit::Meter, wb::Unit::Inch}) {
