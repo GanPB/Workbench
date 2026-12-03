@@ -251,6 +251,42 @@ ShapePlane planeAt(const InferQuery& query, const SnapHit& hit)
     return plane;
 }
 
+/// Screen-relative tools keep an unconstrained cursor fallback at the depth
+/// selected by their first point. Actual geometry and inference snaps still win.
+ShapePlane cameraPlaneAt(const InferQuery& query, const Vec3& origin)
+{
+    ShapePlane plane;
+    if (!query.camera) return plane;
+    plane.origin = origin;
+    plane.normal = glm::normalize(query.camera->target() - query.camera->eye());
+    plane.valid = glm::length(plane.normal) > kGeometryEpsilon;
+    return plane;
+}
+
+SnapHit rayPlaneHit(const InferQuery& query, const ShapePlane& plane)
+{
+    SnapHit projected;
+    if (!plane.valid || !query.camera) return projected;
+
+    const Ray ray = query.camera->rayThrough(query.screen);
+    const double denominator = glm::dot(ray.dir, plane.normal);
+    if (std::abs(denominator) <= 1e-9) return projected;
+    const double t = glm::dot(plane.origin - ray.origin, plane.normal) / denominator;
+    if (!(t > 0.0)) return projected;
+
+    projected.valid = true;
+    projected.kind = SnapKind::None;
+    projected.point = ray.origin + ray.dir * t;
+    return projected;
+}
+
+SnapHit planeFallback(const InferQuery& query, const ShapePlane& plane, const SnapHit& hit)
+{
+    if (!plane.valid || !hit.valid || hit.kind != SnapKind::None || !query.camera) return hit;
+    const SnapHit projected = rayPlaneHit(query, plane);
+    return projected.valid ? projected : hit;
+}
+
 /// Inference first, but only hits on the shape's plane are accepted; otherwise
 /// the cursor ray is intersected with that plane. This is what keeps a shape on
 /// the face it started on instead of jumping to the ground or a nearby wall.
@@ -265,18 +301,7 @@ SnapHit planeSnap(const InferQuery& query, const ShapePlane& plane, const Vec3* 
         std::abs(glm::dot(hit.point - plane.origin, plane.normal)) <= 1e-6)
         return hit;
 
-    SnapHit fallback;
-    if (!query.camera) return fallback;
-    const Ray ray = query.camera->rayThrough(query.screen);
-    const double denominator = glm::dot(ray.dir, plane.normal);
-    if (std::abs(denominator) <= 1e-9) return fallback;
-    const double t = glm::dot(plane.origin - ray.origin, plane.normal) / denominator;
-    if (!(t > 0.0)) return fallback;
-
-    fallback.valid = true;
-    fallback.kind = SnapKind::None;
-    fallback.point = ray.origin + ray.dir * t;
-    return fallback;
+    return rayPlaneHit(query, plane);
 }
 
 /// Collects the mesh vertices a selection moves, plus its outline for the
@@ -402,6 +427,7 @@ void LineTool::activate()
     pendingPoint_ = false;
     snap_ = SnapHit{};
     anchorReferences_.clear();
+    placementPlane_ = ShapePlane{};
     lockValid_ = false;
     lockedAxis_ = -1;
     reference_.clear();
@@ -457,6 +483,7 @@ void LineTool::hover(const InferQuery& query)
     local.allowIntersections = hasAnchor_;
     lockedAxis_ = local.lockedAxis;
     snap_ = infer(local);
+    if (hasAnchor_) snap_ = planeFallback(local, placementPlane_, snap_);
 
     if (hasAnchor_ && lockRequested_) {
         if (!lockValid_) captureLockedDirection();
@@ -488,6 +515,7 @@ bool LineTool::click(const InferQuery& query)
 
     if (!hasAnchor_) {
         anchor_ = snap_.point;
+        placementPlane_ = planeAt(query, snap_);
         anchorReferences_ = referencesFor(snap_);
         hasAnchor_ = true;
         pendingPoint_ = true;
@@ -510,6 +538,8 @@ bool LineTool::click(const InferQuery& query)
     anchorReferences_ = referencesFor(snap_);
     const bool changed = document_.addEdge(anchor_, target);
     anchor_ = target;
+    if (query.mesh && query.camera && pickFace(*query.mesh, *query.camera, query.screen) >= 0)
+        placementPlane_ = planeAt(query, snap_);
     hasAnchor_ = true;
     pendingPoint_ = false;
     updateReferences();
@@ -3090,7 +3120,8 @@ void RotateTool::hover(const InferQuery& query)
     InferQuery local = query;
     local.anchor = nullptr;
     local.allowAxis = false;
-    const SnapHit hit = infer(local);
+    SnapHit hit = infer(local);
+    if (hasPivot_) hit = planeFallback(local, cameraPlaneAt(local, pivot_), hit);
     if (!hit.valid) return;
     cursor_ = hit.point;
 
@@ -3300,7 +3331,8 @@ void ScaleTool::hover(const InferQuery& query)
     InferQuery local = query;
     local.anchor = nullptr;
     local.allowAxis = false;
-    const SnapHit hit = infer(local);
+    SnapHit hit = infer(local);
+    if (hasPivot_) hit = planeFallback(local, cameraPlaneAt(local, pivot_), hit);
     if (!hit.valid) return;
     cursor_ = hit.point;
 
@@ -3505,6 +3537,7 @@ void TapeMeasureTool::activate()
     hasStart_ = false;
     measured_ = 0.0;
     snap_ = SnapHit{};
+    placementPlane_ = ShapePlane{};
     preview_.clear();
 }
 
@@ -3513,6 +3546,7 @@ void TapeMeasureTool::hover(const InferQuery& query)
     InferQuery local = query;
     local.anchor = hasStart_ ? &start_ : nullptr;
     snap_ = infer(local);
+    if (hasStart_) snap_ = planeFallback(local, placementPlane_, snap_);
 
     preview_.clear();
     if (hasStart_ && snap_.valid) {
@@ -3528,6 +3562,7 @@ bool TapeMeasureTool::click(const InferQuery& query)
 
     if (!hasStart_) {
         start_ = snap_.point;
+        placementPlane_ = planeAt(query, snap_);
         hasStart_ = true;
         return false;
     }
@@ -3539,6 +3574,7 @@ bool TapeMeasureTool::click(const InferQuery& query)
     const bool changed = document_.addGuide(start_, end);
     measured_ = distance;
     hasStart_ = false;
+    placementPlane_ = ShapePlane{};
     preview_.clear();
     return changed;
 }
@@ -3565,7 +3601,12 @@ void TextTool::activate()
 
 void TextTool::hover(const InferQuery& query)
 {
-    snap_ = infer(query);
+    if (!hasAnchor_) {
+        snap_ = infer(query);
+        return;
+    }
+    const ShapePlane placementPlane = cameraPlaneAt(query, anchor_);
+    snap_ = planeSnap(query, placementPlane, &anchor_);
 }
 
 bool TextTool::click(const InferQuery& query)

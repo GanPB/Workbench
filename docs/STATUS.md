@@ -2,6 +2,29 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
+## Session 157 — anchored cursor fallbacks stay near their starting point
+
+- Text placement now captures a camera-facing plane through the first point and uses the shared
+  `planeSnap` path for the label position. This prevents the second click from falling to a distant
+  ground-plane point when placing a label from a side view.
+- The same ground fallback affected Line and Tape Measure after their first point. They now capture
+  that point's support plane and use it only when ordinary inference falls back to the ground;
+  geometry, axis and other explicit snaps remain available.
+- Rotate and Scale had the same issue after choosing a pivot. Their empty-space cursor fallback now
+  stays in a camera-facing plane through the pivot. Move already used that behavior. Rectangle,
+  Circle and Arc already constrain cursor acquisition to their initial support plane.
+- **Verification:** `cmake --build build` succeeds. Tests were not run.
+
+## Session 156 — checked push/pull between raised faces
+
+- The kernel has a test for raising two outer strips and then pushing the middle strip between
+  them. That middle push is intentionally refused as `NeighbourWouldFold`: its corners meet the
+  neighboring step walls at points, and the current step construction cannot preserve those walls.
+- This confirms the refusal is expected for the raised-neighbor case. A fully coplanar set of faces
+  is a different configuration and should not be inferred to have the same limitation.
+- No code changed. This was checked by reading the existing kernel path and its test; no run was
+  needed.
+
 ## Session 155 — rectangle dimensions and readable save prompt
 
 - The rectangle tool now shows its live width and depth beside the cursor, formatted in the
@@ -18,7 +41,7 @@ Living handoff file. **Update this at the end of every work session.**
   the documented headless GL route could not be used. The Windows exit prompt has not yet been
   checked on the machine where the contrast issue was reported.
 
-Last updated: 2026-12-03 (session 155: rectangle dimensions and readable save prompt)
+Last updated: 2026-12-03 (session 157: anchored cursor fallbacks stay near their starting point)
 Current milestone: **M1–M6 — done**, feature-complete against the v1 scope in PROJECT_GUIDE §2
 The project is version **1.0.0** and has an install and packaging target. The Linux CI run is
 green (confirmed by the user).

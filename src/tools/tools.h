@@ -35,6 +35,16 @@ struct Prompt {
     bool alert = false;
 };
 
+/// In-plane frame for drawing shapes on a face (or the ground): u x v = normal,
+/// so a counter-clockwise rectangle in (u, v) has the face's outward winding.
+struct ShapePlane {
+    Vec3 origin{0.0};
+    Vec3 normal{0.0, 0.0, 1.0};
+    Vec3 u{1.0, 0.0, 0.0};
+    Vec3 v{0.0, 1.0, 0.0};
+    bool valid = false;
+};
+
 /// Shared behaviour of a drawing tool: it owns a small state machine, never
 /// touches Qt or GL, and reports what it would draw so the viewport can render
 /// the preview. That keeps the tools testable without a window.
@@ -106,6 +116,7 @@ private:
     /// renumber the mesh.
     std::vector<Vec3> anchorReferences_;
     Vec3 anchor_{0.0};
+    ShapePlane placementPlane_;
     bool hasAnchor_ = false;
     /// True while the anchor came from a click that has drawn nothing yet, so
     /// abandoning the line leaves a point there.
@@ -118,16 +129,6 @@ private:
     /// Mirrored from the query so typed lengths follow the same axis.
     int lockedAxis_ = -1;
     std::vector<Vec3> preview_;
-};
-
-/// In-plane frame for drawing shapes on a face (or the ground): u x v = normal,
-/// so a counter-clockwise rectangle in (u, v) has the face's outward winding.
-struct ShapePlane {
-    Vec3 origin{0.0};
-    Vec3 normal{0.0, 0.0, 1.0};
-    Vec3 u{1.0, 0.0, 0.0};
-    Vec3 v{0.0, 1.0, 0.0};
-    bool valid = false;
 };
 
 /// Click-click rectangle, on the plane of the face under the first click (the
@@ -751,6 +752,7 @@ private:
     Document& document_;
     SnapHit snap_;
     Vec3 start_{0.0};
+    ShapePlane placementPlane_;
     bool hasStart_ = false;
     double measured_ = 0.0;
     std::vector<Vec3> preview_;
