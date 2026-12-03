@@ -1688,6 +1688,167 @@ void testPushPastAStep()
     check(kept == 1, "the step's own top is untouched at 1.5 m, got " + std::to_string(kept));
 }
 
+/// The floor of a recess is bounded by walls on every side. Raised above them,
+/// it passes all four at once instead of being refused: they dissolve, the
+/// floor lands on their far edges and steps up by the rest.
+void testPushPastTheWallsAroundARecess()
+{
+    wb::Mesh mesh = wb::makeBox(wb::Vec3(0.0), wb::Vec3(4.0, 4.0, 1.0));
+    int top = -1;
+    for (int face = 0; face < mesh.faceCount(); ++face)
+        if (mesh.faceNormal(face).z > 0.99) top = face;
+    check(top >= 0, "the slab has a top face");
+    if (top < 0) return;
+
+    const int fill = mesh.splitFaceByInnerLoop(top, {{1.0, 1.0, 1.0},
+                                                     {2.0, 1.0, 1.0},
+                                                     {2.0, 2.0, 1.0},
+                                                     {1.0, 2.0, 1.0}});
+    check(fill >= 0, "a square is cut into the top as an inner face");
+    if (fill < 0) return;
+
+    const int floor = mesh.extrudeFace(fill, -0.5);
+    check(floor >= 0, "half a metre in carves the recess");
+    if (floor < 0) return;
+    const double carved = volumeOf(wb::triangulate(mesh));
+    check(near(carved, 15.5, 1e-9), "the recess removes half a cubic metre");
+
+    // Up a metre: the floor at 0.5 passes the four half-metre walls and ends at
+    // 1.5, a block standing on the slab's top.
+    wb::PushPullRefusal refusal = wb::PushPullRefusal::None;
+    const int cap = mesh.extrudeFace(floor, 1.0, false, &refusal);
+    check(cap >= 0, "a floor pushed past the walls around it is built, refusal " +
+                        std::to_string(static_cast<int>(refusal)));
+    if (cap < 0) return;
+    check(freeHalfEdges(mesh) == 0, "the passed recess floor stays closed");
+    check(near(volumeOf(wb::triangulate(mesh)), carved + 1.0, 1e-9),
+          "the raised block adds its own cubic metre, got " +
+              std::to_string(volumeOf(wb::triangulate(mesh))));
+    checkValid(mesh, "after pushing a recess floor past its walls");
+    check(near(mesh.faceCenter(cap).z, 1.5, 1e-9), "the cap sits half a metre above the slab");
+    check(mesh.faceNormal(cap).z > 0.99, "the cap still faces up");
+
+    // The recess walls are gone: the block's own four sides stand between 1.0
+    // and 1.5, and the slab's top is one face with the block's base as its hole.
+    int blockSides = 0;
+    for (int face = 0; face < mesh.faceCount(); ++face) {
+        if (std::abs(mesh.faceNormal(face).z) > 0.5) continue;
+        if (near(mesh.faceCenter(face).z, 1.25, 1e-9)) ++blockSides;
+    }
+    check(blockSides == 4, "four sides stand on the slab, got " + std::to_string(blockSides));
+
+    int slabTop = 0;
+    for (int face = 0; face < mesh.faceCount(); ++face)
+        if (mesh.faceNormal(face).z > 0.99 && near(mesh.faceCenter(face).z, 1.0, 1e-9)) ++slabTop;
+    check(slabTop == 1, "the slab's top is one face, got " + std::to_string(slabTop));
+}
+
+/// The floor between two steps is the case the collapse does not build: its
+/// corners are shared with the walls of the steps beside it, which the push
+/// would meet at a corner instead of along an edge. The refusal is what keeps
+/// that recognisable, instead of dragging those walls into trapezoids.
+void testPushPastTwoWallsAtOnce()
+{
+    wb::Mesh mesh = wb::makeBox(wb::Vec3(0.0), wb::Vec3(2.0, 2.0, 1.0));
+    const auto vertexAt = [&mesh](const wb::Vec3& point) {
+        for (int index = 0; index < mesh.vertexCount(); ++index)
+            if (glm::distance(mesh.vertices()[index].position, point) < 1e-9) return index;
+        return -1;
+    };
+    // The edge a point lies on, so a second split finds the half that the first
+    // one shortened.
+    const auto edgeThrough = [&mesh](const wb::Vec3& point) {
+        for (int h = 0; h < mesh.halfEdgeCount(); ++h) {
+            const wb::HalfEdge& edge = mesh.halfEdges()[h];
+            if (edge.next < 0) continue;
+            const wb::Vec3 a = mesh.vertices()[edge.origin].position;
+            const wb::Vec3 b = mesh.vertices()[mesh.halfEdges()[edge.next].origin].position;
+            const wb::Vec3 span = b - a;
+            const double length = glm::length(span);
+            if (length < 1e-9) continue;
+            const double along = glm::dot(point - a, span) / (length * length);
+            if (along <= 1e-9 || along >= 1.0 - 1e-9) continue;
+            if (glm::length(point - (a + span * along)) > 1e-9) continue;
+            return h;
+        }
+        return -1;
+    };
+    // The faces are found by where they are, because every split renumbers them.
+    const auto faceFacing = [&mesh](const wb::Vec3& normal, double x) {
+        for (int face = 0; face < mesh.faceCount(); ++face) {
+            if (glm::dot(mesh.faceNormal(face), normal) < 0.99) continue;
+            if (std::abs(mesh.faceCenter(face).x - x) > 0.5) continue;
+            return face;
+        }
+        return -1;
+    };
+    const wb::Vec3 up(0.0, 0.0, 1.0);
+    const wb::Vec3 front(0.0, -1.0, 0.0);
+    const wb::Vec3 back(0.0, 1.0, 0.0);
+
+    for (const double x : {0.7, 1.3}) {
+        check(mesh.splitEdge(edgeThrough({x, 0.0, 1.0}), {x, 0.0, 1.0}) >= 0,
+              "the front top edge is divided");
+        check(mesh.splitEdge(edgeThrough({x, 2.0, 1.0}), {x, 2.0, 1.0}) >= 0,
+              "the back top edge is divided");
+        check(mesh.splitEdge(edgeThrough({x, 0.0, 0.0}), {x, 0.0, 0.0}) >= 0,
+              "the front bottom edge is divided");
+        check(mesh.splitEdge(edgeThrough({x, 2.0, 0.0}), {x, 2.0, 0.0}) >= 0,
+              "the back bottom edge is divided");
+    }
+
+    // The front and back walls become three columns each, so the push stretches
+    // the middle one instead of folding the whole wall.
+    for (const double x : {0.7, 1.3}) {
+        const int splitFront = faceFacing(front, 1.0);
+        check(splitFront >= 0 && mesh.splitFace(splitFront, vertexAt({x, 0.0, 0.0}),
+                                               vertexAt({x, 0.0, 1.0})),
+              "the front wall is divided at x = " + std::to_string(x));
+        const int splitBack = faceFacing(back, 1.0);
+        check(splitBack >= 0 && mesh.splitFace(splitBack, vertexAt({x, 2.0, 0.0}),
+                                              vertexAt({x, 2.0, 1.0})),
+              "the back wall is divided at x = " + std::to_string(x));
+    }
+
+    for (const double x : {0.7, 1.3}) {
+        const int splitTop = faceFacing(up, 1.0);
+        check(splitTop >= 0 && mesh.splitFace(splitTop, vertexAt({x, 0.0, 1.0}),
+                                             vertexAt({x, 2.0, 1.0})),
+              "the top is divided at x = " + std::to_string(x));
+    }
+    checkValid(mesh, "after dividing the top and its side walls");
+
+    const int left = faceFacing(up, 0.35);
+    const int right = faceFacing(up, 1.65);
+    check(left >= 0 && right >= 0, "the two outer strips are found");
+    if (left < 0 || right < 0) return;
+
+    check(mesh.extrudeFace(left, 0.5) >= 0, "the left strip becomes a step");
+    check(mesh.extrudeFace(right, 0.8) >= 0, "the right strip becomes a taller step");
+
+    // A step rebuilds the mesh, so the middle strip is found again by where it
+    // is rather than by the index it had before the other two were raised.
+    const int middle = faceFacing(up, 1.0);
+    check(middle >= 0, "the middle strip is found between the steps");
+    if (middle < 0) return;
+    const double stepped = volumeOf(wb::triangulate(mesh));
+    check(near(stepped, 4.0 + 0.7 * 2.0 * 0.5 + 0.7 * 2.0 * 0.8, 1e-9),
+          "the two steps add their own volume");
+
+    // Its corners are shared with the walls of the steps either side. Those
+    // walls meet the push at a single corner rather than along a whole edge, so
+    // they would be dragged into a trapezoid: the push is refused and the model
+    // is left exactly as it was.
+    wb::PushPullRefusal refusal = wb::PushPullRefusal::None;
+    check(mesh.extrudeFace(middle, 1.0, false, &refusal) < 0,
+          "a floor whose corners meet the steps' own walls is still refused");
+    check(refusal == wb::PushPullRefusal::NeighbourWouldFold,
+          "the refusal names the wall that would fold");
+    check(near(volumeOf(wb::triangulate(mesh)), stepped, 1e-9),
+          "the refused push leaves the model unchanged");
+    checkValid(mesh, "after a refused push between two steps");
+}
+
 int main()
 {
     testBoxTopology();
@@ -1725,6 +1886,8 @@ int main()
     testShapeOverASolidEdgeIsCutAtTheEdge();
     testRecessIntoASolid();
     testPushPastAStep();
+    testPushPastTheWallsAroundARecess();
+    testPushPastTwoWallsAtOnce();
 
     if (g_failures == 0) {
         std::printf("kernel_test: PASS\n");

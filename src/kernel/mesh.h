@@ -393,11 +393,25 @@ private:
     /// Returns the resulting face index, or -1 when the push does not land on
     /// existing corners, in which case the caller keeps its refusal.
     int extrudeFaceMeet(int face, double distance);
-    /// A push that passes the far edge of a wall it would fold. The wall is cut
-    /// where the cap beside it ends: the face first meets that cap, the merged
-    /// cap is split along the edge the two shared, and the pushed half then
-    /// steps up by the rest of the distance. Returns the raised face, or -1.
+    /// The walls standing on `face`'s boundary that a push of `distance` runs
+    /// through, each with the fraction of the push at which it collapses: a
+    /// quad with two of the face's corners and two still ones, each still
+    /// corner lying on a moving corner's path at that same fraction.
+    std::vector<std::pair<int, double>> throughWalls(int face, double distance) const;
+    /// Dissolves `walls`, lands the face on their far corners and stretches the
+    /// neighbours in between, leaving the face at the height the walls reached.
+    /// Only safe on a scratch mesh: a refusal can come after vertices have moved.
+    bool collapseThroughWalls(int face, double distance, const std::vector<int>& walls);
+    /// A push that passes the far edge of a wall it would fold. One wall takes
+    /// the original construction: the face meets the cap beside it and the merged
+    /// cap is cut along the edge the wall stood on. Several walls folding at once
+    /// is what that cannot take, so they are dissolved together and the rest of
+    /// the push is taken again, through the next wall or as an ordinary step.
+    /// Returns the raised face, or -1.
     int extrudeFacePast(int face, double distance);
+    /// The one-wall half of the above, kept apart because its cap splice is the
+    /// only place that shape is built.
+    int extrudeFacePastSingleWall(int face, double distance);
     void rebuildSpatialHash();
     /// Drops vertices no face uses any more, which an erase leaves behind.
     void pruneUnusedVertices();

@@ -3153,7 +3153,7 @@ int Mesh::extrudeFaceMeet(int face, double distance)
     return result;
 }
 
-int Mesh::extrudeFacePast(int face, double distance)
+int Mesh::extrudeFacePastSingleWall(int face, double distance)
 {
     if (face < 0 || face >= faceCount()) return -1;
     if (!(distance > kGeometryEpsilon)) return -1;
@@ -3299,6 +3299,260 @@ int Mesh::extrudeFacePast(int face, double distance)
     }
 
     const int cap = scratch.extrudeFaceStep(half, distance - meetDistance);
+    if (cap < 0) return -1;
+
+    std::string error;
+    if (!scratch.validate(&error)) return -1;
+    for (int otherFace = 0; otherFace < scratch.faceCount(); ++otherFace) {
+        const Vec3 normal = scratch.faces_[otherFace].normal;
+        for (const std::vector<int>& cycle : scratch.faceLoops(otherFace)) {
+            if (cycle.empty()) return -1;
+            const Vec3 origin = scratch.vertices_[cycle.front()].position;
+            for (int vertex : cycle) {
+                if (std::abs(glm::dot(scratch.vertices_[vertex].position - origin, normal)) >
+                    kWeldTolerance)
+                    return -1;
+            }
+        }
+    }
+
+    *this = std::move(scratch);
+    return cap;
+}
+
+std::vector<std::pair<int, double>> Mesh::throughWalls(int face, double distance) const
+{
+    std::vector<std::pair<int, double>> walls;
+    if (face < 0 || face >= faceCount()) return walls;
+    if (!(distance > kGeometryEpsilon)) return walls;
+    if (faceHasHoles(face)) return walls;
+
+    const std::vector<int> loop = faceLoop(face);
+    if (loop.size() < 3) return walls;
+    const Vec3 delta = faces_[face].normal * distance;
+    const double deltaSquared = glm::dot(delta, delta);
+    if (deltaSquared <= kGeometryEpsilon) return walls;
+
+    std::vector<char> moving(static_cast<std::size_t>(vertexCount()), 0);
+    for (int vertex : loop) moving[static_cast<std::size_t>(vertex)] = 1;
+
+    // A wall is a quad with two of the face's corners on its bottom and two
+    // still ones on top; the push runs through it when each still corner sits
+    // on a moving corner's path, both at the same fraction of the distance. A
+    // wall whose corners are passed at different fractions needs a split this
+    // construction does not build, so it simply does not count.
+    for (std::size_t i = 0; i < loop.size(); ++i) {
+        const int a = loop[i];
+        const int b = loop[(i + 1) % loop.size()];
+        const auto slot = edgeSlots_.find(std::minmax(a, b));
+        if (slot == edgeSlots_.end()) continue;
+        const int halfEdge = slot->second[a < b ? 0 : 1];
+        if (halfEdge < 0 || halfEdges_[halfEdge].twin < 0) continue;
+        const int neighbour = halfEdges_[halfEdges_[halfEdge].twin].face;
+        if (neighbour < 0 || neighbour == face) continue;
+        if (std::any_of(walls.begin(), walls.end(),
+                        [neighbour](const std::pair<int, double>& wall) {
+                            return wall.first == neighbour;
+                        }))
+            continue;
+
+        const std::vector<int> cycle = faceLoop(neighbour);
+        if (cycle.size() != 4) continue;
+        std::vector<int> movingCorners;
+        std::vector<int> stillCorners;
+        for (int vertex : cycle) {
+            if (moving[static_cast<std::size_t>(vertex)])
+                movingCorners.push_back(vertex);
+            else
+                stillCorners.push_back(vertex);
+        }
+        if (movingCorners.size() != 2 || stillCorners.size() != 2) continue;
+
+        double wallFraction = -1.0;
+        bool usable = true;
+        for (int still : stillCorners) {
+            const Vec3 stillPosition = vertices_[still].position;
+            int match = -1;
+            double matchFraction = 0.0;
+            for (int corner : movingCorners) {
+                const Vec3 from = vertices_[corner].position;
+                const double t = glm::dot(stillPosition - from, delta) / deltaSquared;
+                if (t <= 1e-6 || t >= 1.0 - 1e-6) continue;
+                if (glm::length(stillPosition - (from + delta * t)) > kWeldTolerance) continue;
+                if (match >= 0) {
+                    usable = false;  // two corners of one wall meet the same point
+                    break;
+                }
+                match = corner;
+                matchFraction = t;
+            }
+            if (!usable || match < 0) {
+                usable = false;
+                break;
+            }
+            if (wallFraction < 0.0)
+                wallFraction = matchFraction;
+            else if (std::abs(wallFraction - matchFraction) > 1e-9)
+                usable = false;
+        }
+        if (!usable) continue;
+        walls.emplace_back(neighbour, wallFraction);
+    }
+    return walls;
+}
+
+bool Mesh::collapseThroughWalls(int face, double distance, const std::vector<int>& walls)
+{
+    if (face < 0 || face >= faceCount()) return false;
+    if (walls.empty()) return false;
+    const std::vector<int> loop = faceLoop(face);
+    if (loop.size() < 3) return false;
+    const Vec3 delta = faces_[face].normal * distance;
+
+    // Where each corner of the pushed face lands. The walls being dissolved
+    // produce those landings; a corner with none belongs to a neighbour that
+    // follows the push, and travels with it.
+    std::vector<int> remap(static_cast<std::size_t>(vertexCount()), -1);
+    for (int vertex : loop) {
+        const Vec3 destination = vertices_[vertex].position + delta;
+        int weld = -1;
+        for (int candidate = 0; candidate < vertexCount(); ++candidate) {
+            if (std::find(loop.begin(), loop.end(), candidate) != loop.end()) continue;
+            if (glm::distance(vertices_[candidate].position, destination) > kWeldTolerance)
+                continue;
+            if (weld >= 0 && weld != candidate) return false;  // two corners share a point
+            weld = candidate;
+        }
+        if (weld < 0) continue;
+        for (int other : loop)
+            if (other != vertex && remap[static_cast<std::size_t>(other)] == weld) return false;
+        remap[static_cast<std::size_t>(vertex)] = weld;
+    }
+
+    std::vector<int> removed;
+    removed.reserve(walls.size());
+    for (int wall : walls) {
+        if (wall < 0 || wall >= faceCount()) return false;
+        removed.push_back(faces_[wall].id);
+    }
+
+    // A corner may only travel when every face that touches it travels with the
+    // whole edge it sits on. A face that meets the push at one corner alone —
+    // the wall of a step beside it, for example — would be dragged into a
+    // trapezoid by this collapse, which is a split it does not build. Refuse
+    // instead, and let the caller keep its answer.
+    const auto moving = [&loop](int vertex) {
+        return std::find(loop.begin(), loop.end(), vertex) != loop.end();
+    };
+    for (int other = 0; other < faceCount(); ++other) {
+        if (other == face) continue;
+        if (std::find(removed.begin(), removed.end(), faces_[other].id) != removed.end()) continue;
+        for (const std::vector<int>& cycle : faceLoops(other)) {
+            const std::size_t count = cycle.size();
+            for (std::size_t i = 0; i < count; ++i) {
+                if (!moving(cycle[i])) continue;
+                const bool nextMoves = moving(cycle[(i + 1) % count]);
+                const bool previousMoves = moving(cycle[(i + count - 1) % count]);
+                if (!nextMoves && !previousMoves) return false;
+            }
+        }
+    }
+
+    for (int vertex : loop)
+        if (remap[static_cast<std::size_t>(vertex)] < 0)
+            vertices_[vertex].position += delta;
+
+    const auto applyRemap = [&remap](std::vector<int>& cycle) {
+        for (int& vertex : cycle)
+            if (remap[static_cast<std::size_t>(vertex)] >= 0)
+                vertex = remap[static_cast<std::size_t>(vertex)];
+        cycle.erase(std::unique(cycle.begin(), cycle.end()), cycle.end());
+        if (cycle.size() > 1 && cycle.front() == cycle.back()) cycle.pop_back();
+    };
+
+    std::vector<std::vector<int>> loops;
+    std::vector<std::vector<std::vector<int>>> holes;
+    std::vector<int> faceIds;
+    loops.reserve(faces_.size());
+    holes.reserve(faces_.size());
+    faceIds.reserve(faces_.size());
+    for (int other = 0; other < faceCount(); ++other) {
+        if (std::find(removed.begin(), removed.end(), faces_[other].id) != removed.end())
+            continue;
+        std::vector<std::vector<int>> all = faceLoops(other);
+        if (all.empty()) return false;
+        std::vector<int> outer = all.front();
+        std::vector<std::vector<int>> faceHoles(all.begin() + 1, all.end());
+        applyRemap(outer);
+        for (std::vector<int>& hole : faceHoles) applyRemap(hole);
+        faceHoles.erase(std::remove_if(faceHoles.begin(), faceHoles.end(),
+                                       [](const std::vector<int>& hole) {
+                                           return hole.size() < 3;
+                                       }),
+                        faceHoles.end());
+        if (outer.size() < 3) return false;
+        loops.push_back(std::move(outer));
+        holes.push_back(std::move(faceHoles));
+        faceIds.push_back(faces_[other].id);
+    }
+
+    return rebuildFromLoops(loops, faceIds, &holes);
+}
+
+int Mesh::extrudeFacePast(int face, double distance)
+{
+    // The walls the push runs through, each with the fraction of the distance
+    // at which it collapses. Nothing to pass means this is not that case.
+    const std::vector<std::pair<int, double>> walls = throughWalls(face, distance);
+    if (walls.empty()) return -1;
+
+    // One wall on its own is the shape every single step has always been built
+    // from, and its construction also settles geometry the collapse below must
+    // refuse: a step's own wall meets the push at a corner, not along an edge.
+    // Several walls folding together is the case that construction cannot take.
+    if (walls.size() == 1) return extrudeFacePastSingleWall(face, distance);
+
+    // The nearest wall is reached first, and no wall beyond it can fold before
+    // it. Walls that reach the same height fold together, which is the case of
+    // a floor between two walls of one height.
+    double fraction = walls.front().second;
+    for (const std::pair<int, double>& wall : walls)
+        fraction = std::min(fraction, wall.second);
+    const double meetDistance = fraction * distance;
+    if (!(meetDistance > kGeometryEpsilon)) return -1;
+
+    const int pushedId = faces_[face].id;
+
+    // Work on a copy: a refusal halfway through must leave the model untouched.
+    Mesh scratch = *this;
+    const int pushed = scratch.faceIndexById(pushedId);
+    if (pushed < 0) return -1;
+
+    std::vector<int> folding;
+    for (const std::pair<int, double>& wall : walls) {
+        if (std::abs(wall.second - fraction) > 1e-9) continue;
+        const int folded = scratch.faceIndexById(faces_[wall.first].id);
+        if (folded < 0) return -1;
+        folding.push_back(folded);
+    }
+    if (folding.empty()) return -1;
+    if (!scratch.collapseThroughWalls(pushed, meetDistance, folding)) return -1;
+
+    // The face keeps its identity, so a selection or a typed correction follows
+    // it through the rebuild.
+    const int landed = scratch.faceIndexById(pushedId);
+    if (landed < 0) return -1;
+
+    // The rest of the push: through the next wall when one still stands in the
+    // way, and as an ordinary step on the surface the face has now reached when
+    // none does.
+    const double remaining = distance - meetDistance;
+    if (!(remaining > kGeometryEpsilon)) return -1;
+    int cap = -1;
+    if (!scratch.throughWalls(landed, remaining).empty())
+        cap = scratch.extrudeFacePast(landed, remaining);
+    else
+        cap = scratch.extrudeFaceStep(landed, remaining);
     if (cap < 0) return -1;
 
     std::string error;
