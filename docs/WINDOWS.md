@@ -5,9 +5,10 @@ was read from the code on this Linux machine (GCC 16.2.1, CMake 4.5.1, Qt 6.12.1
 prediction with a reason, not a result. The first Windows build will confirm or refute it; write down
 what it says.
 
-State: not started. No Windows build and no Windows CI job. The release surface and the Windows
-installer are **configured** (session 129) but have never been produced: `main` runs on Linux; the
-program has never been built anywhere else.
+State: configured, not yet run. There is a `windows-latest` CI job (session 129) that builds with
+MSVC and runs the six headless tests, the two `M_PI` sites are fixed, the path fault below is
+fixed, and the installer is configured — but none of it has been executed on Windows. `main` runs
+on Linux; the program has never been built anywhere else.
 
 ## Why it is close
 
@@ -49,7 +50,7 @@ kernel stays Qt-free and GPU-free. The change builds and passes on Linux; MSVC h
 Why it went unnoticed: glibc defines `M_PI` from `<cmath>` under its default feature macros, so GCC
 and Clang build it happily. It is not standard C++ in any mode.
 
-### 2. A document under a non-ASCII path fails to open (certain at the CRT level)
+### 2. A document under a non-ASCII path fails to open (fixed in session 129, not yet run on Windows)
 
 `src/io/document_io.cpp:378` and `:388` open the file through the narrow `std::string` they are
 handed:
@@ -67,13 +68,11 @@ be opened, while the file dialog and the rest of the program handle it fine.
 Symptom: the dialog accepts the path, then the wrapper's own message appears — `Could not open
 <path> for writing.` (`document_io.cpp:381`) — and nothing is saved. Loading fails the same way.
 
-Fix, inside the io layer only so the kernel and the model keep their no-Qt rule: take
-`std::filesystem::path` in the two file wrappers (building it from the UTF-8 `std::string` with
-`std::filesystem::u8path`, or taking `std::u8string`), and leave `saveDocument`/`loadDocument` on
-`std::ostream`/`std::istream` untouched. Callers can then pass `path.toStdU8String()`. A test that
-saves and loads a file whose name has an accent in the current directory would pin it on every
-platform — `tests/io_test.cpp` uses `std::stringstream` throughout, so it covers the text format but
-not the file paths.
+Fixed inside the io layer, so the kernel and the model keep their no-Qt rule: the two wrappers keep
+taking a UTF-8 `std::string` and build the `std::filesystem::path` from `char8_t`, which is UTF-8 on
+every platform. `saveDocument`/`loadDocument` are untouched. New `io_test::accentedPathRoundTrips`
+saves and loads `workbench-café.wb` in the temp directory, so the fault is pinned on every platform;
+on Linux it would have passed either way, on Windows it is the regression test.
 
 ### 3. OpenGL 3.3 needs a real driver, and 4x MSAA is only a request
 
@@ -175,7 +174,7 @@ executable on Linux is not supported by that command (CMakeLists.txt passes
 
 So the next session works from facts, not a guess:
 
-- the first error the build stops on, if it is not `M_PI`;
+- the first error the build stops on (the `M_PI` and path faults are fixed);
 - which of the seven tests ran, and their output;
 - from a real GPU machine, the `render_smoke: GL … | …` line, or that it fails with `could not
   create a GL context`;
@@ -188,8 +187,9 @@ So the next session works from facts, not a guess:
 ## Order to work in
 
 1. `M_PI` -> fixed in session 129, not yet compiled on Windows.
-2. `document_io` on UTF-8 paths -> saving and loading work under any user name.
-3. Optional: a `windows-latest` CI job that configures, builds and runs `ctest -E render_smoke`.
+2. `document_io` on UTF-8 paths -> fixed in session 129.
+3. A `windows-latest` CI job that configures, builds and runs `ctest -E render_smoke` -> added in
+   session 129; its first run is what proves items 1 and 2 on MSVC.
 4. Optional: a hidden-window render check, with Mesa's `opengl32.dll` on the runner.
 5. Packaging: configured and ready to run (session 129); `cpack` on Windows builds the NSIS
    installer once `makensis` is installed. This step is unproved until it runs on Windows.

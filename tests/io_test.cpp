@@ -3,6 +3,7 @@
 
 #include <cmath>
 #include <cstdio>
+#include <filesystem>
 #include <sstream>
 #include <string>
 
@@ -284,6 +285,40 @@ void olderFilesStillLoad()
 
 }  // namespace
 
+/// A document under a non-ASCII name has to save and load. The wrappers take
+/// UTF-8, so on Windows this is the difference between a working path and the
+/// ANSI code page failing to open it.
+void accentedPathRoundTrips()
+{
+    // Explicit UTF-8 bytes ("café") so the test does not depend on the source
+    // encoding or on the platform's narrow encoding.
+    const std::string name = "workbench-caf\xc3\xa9.wb";
+    const std::filesystem::path directory = std::filesystem::temp_directory_path();
+    const std::filesystem::path filePath = directory / name;
+    std::error_code ignored;
+    std::filesystem::remove(filePath, ignored);
+
+    const std::u8string wide = filePath.u8string();
+    const std::string utf8(wide.begin(), wide.end());
+
+    const wb::Document saved = makeDocument();
+    std::string error;
+    check(wb::saveDocumentFile(saved, utf8, &error),
+          "a document under an accented name saves: " + error);
+    check(std::filesystem::exists(filePath), "the accented file is on disk");
+
+    wb::Document loaded;
+    error.clear();
+    check(wb::loadDocumentFile(loaded, utf8, &error),
+          "a document under an accented name loads: " + error);
+    check(loaded.mesh().faceCount() == saved.mesh().faceCount(),
+          "the accented file keeps its faces");
+    check(loaded.texts().size() == saved.texts().size(),
+          "the accented file keeps its labels");
+
+    std::filesystem::remove(filePath, ignored);
+}
+
 int main()
 {
     roundTrip();
@@ -292,6 +327,7 @@ int main()
     componentsRoundTrip();
     volumeStandingOnAFaceRoundTrips();
     olderFilesStillLoad();
+    accentedPathRoundTrips();
 
     if (g_failures == 0) {
         std::printf("io_test: all checks passed\n");

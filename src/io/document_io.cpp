@@ -1,5 +1,7 @@
 #include "document_io.h"
 
+#include <filesystem>
+
 #include <algorithm>
 #include <cmath>
 #include <fstream>
@@ -13,6 +15,16 @@ namespace wb {
 namespace {
 
 constexpr int kFormatVersion = 5;
+
+/// The path handed in is UTF-8, which is what QString::toStdString() produces.
+/// Building the filesystem path from char8_t keeps that meaning on Windows too,
+/// where a narrow std::string would otherwise be read in the ANSI code page and
+/// a document under an accented name could not be opened.
+std::filesystem::path fromUtf8(const std::string& text)
+{
+    return std::filesystem::path(
+        std::u8string(reinterpret_cast<const char8_t*>(text.data()), text.size()));
+}
 
 std::string cleanText(const std::string& text)
 {
@@ -377,7 +389,7 @@ bool loadDocument(Document& document, std::istream& in, std::string* error)
 
 bool saveDocumentFile(const Document& document, const std::string& path, std::string* error)
 {
-    std::ofstream out(path, std::ios::binary | std::ios::trunc);
+    std::ofstream out(fromUtf8(path), std::ios::binary | std::ios::trunc);
     if (!out) {
         if (error) *error = "Could not open " + path + " for writing.";
         return false;
@@ -387,7 +399,7 @@ bool saveDocumentFile(const Document& document, const std::string& path, std::st
 
 bool loadDocumentFile(Document& document, const std::string& path, std::string* error)
 {
-    std::ifstream in(path, std::ios::binary);
+    std::ifstream in(fromUtf8(path), std::ios::binary);
     if (!in) {
         if (error) *error = "Could not open " + path + " for reading.";
         return false;

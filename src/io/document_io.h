@@ -17,7 +17,9 @@ bool saveDocument(const Document& document, std::ostream& out, std::string* erro
 /// Returns false and fills `error` on bad input.
 bool loadDocument(Document& document, std::istream& in, std::string* error = nullptr);
 
-/// File-path convenience wrappers around the two functions above.
+/// File-path convenience wrappers around the two functions above. `path` is
+/// UTF-8, which is what QString::toStdString() produces; on Windows it is
+/// converted to a wide path so a document under an accented name opens.
 bool saveDocumentFile(const Document& document, const std::string& path,
                       std::string* error = nullptr);
 bool loadDocumentFile(Document& document, const std::string& path,

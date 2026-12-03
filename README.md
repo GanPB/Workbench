@@ -56,6 +56,39 @@ cmake --build build
 ./build/workbench
 ```
 
+## Windows
+
+Workbench also builds on Windows with MSVC. Requirements:
+
+- Windows 10 or 11, 64-bit
+- Visual Studio 2022 with the Desktop C++ workload
+- CMake 3.21 or newer
+- Qt 6.4 or newer for MSVC 2022 (`win64_msvc2022_64`)
+- GLM headers
+- A GPU driver with OpenGL 3.3 (a VM or RDP session may fall back to GDI's OpenGL 1.1)
+
+From a normal command prompt — the Visual Studio generator finds the compiler by itself:
+
+```bat
+cmake -S . -B build -G "Visual Studio 17 2022" -A x64 ^
+  -DCMAKE_PREFIX_PATH=C:\Qt\6.8.0\msvc2022_64 -DGLM_INCLUDE_DIR=C:\path\to\glm
+cmake --build build --config Release
+build\Release\workbench.exe
+```
+
+The headless tests run on Windows too; `render_smoke` is the one check that stays on Linux, because
+it needs an OpenGL 3.3 context Qt's offscreen plugin cannot create there:
+
+```bat
+ctest --test-dir build -C Release --output-on-failure -E render_smoke
+```
+
+To build the installer, install [NSIS](https://nsis.sourceforge.io) (`choco install nsis`) and run
+`cpack` in the build directory: it produces `Workbench-1.0.0-win64.exe` and a `.zip`, with Qt's
+DLLs and platform plugin staged beside the program. The Windows CI job on GitHub Actions builds
+and tests every push. Details, known limits and what a first run should report are in
+[docs/WINDOWS.md](docs/WINDOWS.md).
+
 ## Install and package
 
 ```bash

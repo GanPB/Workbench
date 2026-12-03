@@ -53,13 +53,31 @@ Asked for an installer for Windows. Added to `CMakeLists.txt`, inside `if (WIN32
 Documented in `docs/WINDOWS.md` (a new *Building the installer* section with the Release build and
 `cpack` recipe, and how to smoke-test the staged tree) and in the README's install section.
 
+### The two Windows follow-ups
+
+- **UTF-8 document paths.** `saveDocumentFile`/`loadDocumentFile` handed the narrow `std::string`
+  straight to `std::ofstream`, which the Windows CRT reads in the ANSI code page. They now build a
+  `std::filesystem::path` from `char8_t`, which is UTF-8 everywhere, so an accented path works on
+  Windows while the API and both callers (`MainWindow`, `ProjectLibrary`) stay as they were. The
+  io layer still knows no Qt. New `io_test::accentedPathRoundTrips` saves and loads
+  `workbench-café.wb` in the temp directory.
+- **A Windows CI job.** `.github/workflows/ci.yml` gained a `windows-latest` job: install Qt 6.8
+  (msvc2022_64) with `jurplel/install-qt-action`, clone GLM (headers only, not on the runner),
+  configure with the Visual Studio 17 2022 generator (no developer prompt needed), build Debug,
+  and run `ctest -E render_smoke` — the render check still needs a GL context a runner lacks.
+
+The README gained a Windows section with the build commands, the test command and the installer, so
+that Windows is visible without opening the handoff document.
+
 ### Verification
 
 ```
 cmake -S . -B build (Linux)  -> configures, Windows branch not taken
-cmake --build build           -> succeeds
-ctest --output-on-failure    -> 7/7 passed
+cmake --build build           -> succeeds, no warnings
+ctest --output-on-failure    -> 7/7 passed (io_test now includes the accented path)
+./build/io_test               -> all checks passed
 cpack --config build/CPackConfig.cmake -> Workbench-1.0.0-Linux.tar.gz still produced
+ci.yml                        -> parsed as YAML; the windows job has not run
 ```
 
 ### Limits
@@ -75,6 +93,11 @@ cpack --config build/CPackConfig.cmake -> Workbench-1.0.0-Linux.tar.gz still pro
 - A forced `-DWIN32=TRUE` configure on Linux did apply the CPack settings (the generated
   `CPackConfig.cmake` says `NSIS;ZIP`) but stopped in Qt's own Windows manifest helper before the
   deploy call, so the `qt_generate_deploy_app_script` branch is unexercised.
+- The Windows CI job has never run. Its first push is the first MSVC build and the first run of the
+  UTF-8 path test; anything MSVC alone objects to is still unknown, and the Qt version and action
+  inputs are read from their documentation.
+- The UTF-8 path fix is exercised on Linux only, where the old code already worked; whether the
+  `char8_t` path conversion behaves under the MSVC CRT is what the CI job will show.
 
 ## Session 128 — the release surface, recesses, and pushes past a step
 
