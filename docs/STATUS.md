@@ -78,7 +78,7 @@ Living handoff file. **Update this at the end of every work session.**
   the documented headless GL route could not be used. The Windows exit prompt has not yet been
   checked on the machine where the contrast issue was reported.
 
-Last updated: 2026-12-03 (session 163: refine Preferences dialog layout)
+Last updated: 2026-12-03 (session 164: correct anchored-tool regression tests)
 Current milestone: **M1–M6 — done**, feature-complete against the v1 scope in PROJECT_GUIDE §2
 The project is version **1.0.0** and has an install and packaging target. The Linux CI run is
 green (confirmed by the user).
@@ -95,10 +95,11 @@ build should report. The user built and installed the Windows package and it wor
 reading before touching the Windows path. Session 162 addressed a Windows startup layout issue:
 floating panels are laid out again after the main window is shown, when the viewport geometry and
 child visibility are available. Session 163 refined the Preferences dialog with a larger surface,
-navigation rail, and clearer content framing; `cmake --build build` succeeds. Windows startup
-behavior and the visual pass still need confirmation on Windows. `ctest --output-on-failure`
-reports `render_smoke` unable to create a GL context and three existing `tools_test` angle/label
-assertions failing; the latter reproduced when run alone. These failures are outside the UI diff.
+navigation rail, and clearer content framing. Session 164 fixed the Rotate fallback to use its
+axis plane (not a camera-facing plane), and updated the Text leader test for placement on the
+anchor's view plane. The build and `tools_test` pass; seven of eight CTest checks pass here. The
+remaining `render_smoke` needs a GL context, unavailable in this environment. Windows startup
+behavior and the visual pass still need confirmation on Windows.
 
 1. **A blend where two fillets meet.** The largest remaining modelling gap: a rounded corner shares
 a face instead of being a rounded patch. Read in session 153: `filletEdge` builds its strip from

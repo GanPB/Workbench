@@ -263,6 +263,18 @@ ShapePlane cameraPlaneAt(const InferQuery& query, const Vec3& origin)
     return plane;
 }
 
+/// Rotation follows the plane perpendicular to its chosen axis. A camera
+/// facing plane would make the same cursor position produce different angles
+/// as the view orbits.
+ShapePlane axisPlaneAt(const Vec3& origin, const Vec3& axis)
+{
+    ShapePlane plane;
+    plane.origin = origin;
+    plane.normal = glm::normalize(axis);
+    plane.valid = glm::length(plane.normal) > kGeometryEpsilon;
+    return plane;
+}
+
 SnapHit rayPlaneHit(const InferQuery& query, const ShapePlane& plane)
 {
     SnapHit projected;
@@ -3121,7 +3133,7 @@ void RotateTool::hover(const InferQuery& query)
     local.anchor = nullptr;
     local.allowAxis = false;
     SnapHit hit = infer(local);
-    if (hasPivot_) hit = planeFallback(local, cameraPlaneAt(local, pivot_), hit);
+    if (hasPivot_) hit = planeFallback(local, axisPlaneAt(pivot_, axis_), hit);
     if (!hit.valid) return;
     cursor_ = hit.point;
 

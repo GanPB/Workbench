@@ -5087,15 +5087,20 @@ void textTakesAPointAndALine()
           "the point to label is placed");
     check(tool.hasAnchor() && !tool.hasLine(), "the tool holds the point");
 
-    check(!tool.click(queryAt(camera, document, wb::Vec3(3.0, 2.0, 0.0))),
+    const wb::InferQuery lineQuery = queryAt(camera, document, wb::Vec3(3.0, 2.0, 0.0));
+    const wb::Vec3 viewNormal = glm::normalize(camera.target() - camera.eye());
+    const Ray lineRay = camera.rayThrough(lineQuery.screen);
+    const double lineT = glm::dot(wb::Vec3(1.0, 1.0, 0.0) - lineRay.origin, viewNormal) /
+                         glm::dot(lineRay.dir, viewNormal);
+    const wb::Vec3 expectedLabelPoint = lineRay.origin + lineRay.dir * lineT;
+    check(!tool.click(lineQuery),
           "the second click places the line's end");
     check(tool.hasLine(), "the second click draws a line");
     check(tool.setText("Door"), "the typed label is placed");
 
     check(document.texts().size() == 1, "one label is in the document");
-    check(near(document.texts()[0].position.x, 3.0, 1e-9) &&
-              near(document.texts()[0].position.y, 2.0, 1e-9),
-          "the label sits at the end of the line");
+    check(glm::distance(document.texts()[0].position, expectedLabelPoint) < 1e-9,
+          "the label sits at the end of the line on the anchor's view plane");
     check(document.texts()[0].hasLeader, "the line is kept as the label's leader");
     check(near(document.texts()[0].anchor.x, 1.0, 1e-9) &&
               near(document.texts()[0].anchor.y, 1.0, 1e-9),
