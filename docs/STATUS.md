@@ -2,6 +2,14 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
+## Session 170 — prepare version 1.0.1
+
+- Bumped the CMake project version to `1.0.1` so the next release tag can match the version check.
+- Updated current package and tag examples in the README and Windows guide; clarified the CI
+  comment to avoid a stale version-specific example.
+- **Verification:** `cmake --build build` succeeds. Tests were not run; the version and documentation
+  changes do not alter application behavior.
+
 ## Session 169 — launch Windows without a console window
 
 - Set the `workbench` target's `WIN32_EXECUTABLE` property so Windows builds use the GUI subsystem
@@ -115,9 +123,9 @@ Living handoff file. **Update this at the end of every work session.**
   the documented headless GL route could not be used. The Windows exit prompt has not yet been
   checked on the machine where the contrast issue was reported.
 
-Last updated: 2026-12-03 (session 169: launch Windows without a console window)
+Last updated: 2026-12-03 (session 170: prepare version 1.0.1)
 Current milestone: **M1–M6 — done**, feature-complete against the v1 scope in PROJECT_GUIDE §2
-The project is version **1.0.0** and has an install and packaging target. The Linux CI run is
+The project is version **1.0.1** and has an install and packaging target. The Linux CI run is
 green (confirmed by the user).
 
 ## Candidate next steps

@@ -179,9 +179,9 @@ cpack
 CPack stages `cmake --install`, whose install script calls `windeployqt` (through
 `qt_generate_deploy_app_script`, CMakeLists.txt), then NSIS wraps the result:
 
-- `Workbench-1.0.0-win64.exe` — installer with a Start-menu entry, an Add/Remove Programs entry and
+- `Workbench-1.0.1-win64.exe` — installer with a Start-menu entry, an Add/Remove Programs entry and
   an uninstaller; installs to `C:\Program Files\Workbench`;
-- `Workbench-1.0.0-win64.zip` — the same staged tree, for a machine that will not run an installer.
+- `Workbench-1.0.1-win64.zip` — the same staged tree, for a machine that will not run an installer.
 
 Without a Windows machine of your own the installer comes from CI. The `installer` job in
 `.github/workflows/ci.yml` runs the same `cpack` on `windows-2022` on every push to `main` (and on
@@ -195,15 +195,14 @@ with `v`, and the `release` job then takes its artifact and attaches both files 
 named after the tag:
 
 ```bat
-git tag v1.0.0
-git push origin v1.0.0
+git tag v1.0.1
+git push origin v1.0.1
 ```
 
-The tag and the file name are kept in step by hand: `Workbench-1.0.0-win64.exe` carries the CPack
-version from `CMakeLists.txt`, so a `v1.1.0` tag with an unchanged project version would publish a
-file still called `1.0.0`.
+The tag and the file name are kept in step by hand: the tag must match the CPack version from
+`CMakeLists.txt`, or the release job refuses to publish.
 
-A test of the staged tree without installing it: find the `Workbench-1.0.0-win64` folder under
+A test of the staged tree without installing it: find the `Workbench-1.0.1-win64` folder under
 `build-release\_CPack_Packages\...\NSIS\` and run its `bin\workbench.exe` with no Qt on `PATH`. If
 it starts, the deployment is complete; if it complains about a missing `Qt6Core.dll` or the
 `windows` platform plugin, `windeployqt` did not copy it.

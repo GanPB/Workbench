@@ -107,7 +107,7 @@ With Ninja there is one configuration, so drop `-C Release` and add `-DCMAKE_BUI
 configure if you want another one.
 
 To build the installer yourself, install [NSIS](https://nsis.sourceforge.io) (`choco install nsis`)
-and run `cpack` in the build directory: it produces `Workbench-1.0.0-win64.exe` and a `.zip`, with
+and run `cpack` in the build directory: it produces `Workbench-1.0.1-win64.exe` and a `.zip`, with
 Qt's DLLs and platform plugin staged beside the program. Or download the one CI builds: the
 `installer` job uploads the pair as the `workbench-windows` artifact on every push to `main`, and
 pushing a `v*` tag publishes both files on the [Releases](../../releases) page. The Windows CI job on GitHub Actions builds
@@ -118,7 +118,7 @@ and tests every push. Details, known limits and what a first run should report a
 
 ```bash
 cmake --install build                      # to /usr/local (set CMAKE_INSTALL_PREFIX to change)
-cpack --config build/CPackConfig.cmake     # Workbench-1.0.0-Linux.tar.gz in build/
+cpack --config build/CPackConfig.cmake     # Workbench-1.0.1-Linux.tar.gz in build/
 ```
 
 The program needs no data files beside it: the install puts the binary in `bin/` and the licence,
@@ -127,7 +127,7 @@ readme and docs in `share/doc/Workbench/`. The default package is a relocatable 
 
 On Windows the same `install()` runs Qt's deployment step, so Qt's DLLs and the platform plugin are
 staged beside the program. `cpack` then builds an NSIS installer and a ZIP
-(`Workbench-1.0.0-win64.exe` / `.zip`); NSIS must be installed (`choco install nsis`). See
+(`Workbench-1.0.1-win64.exe` / `.zip`); NSIS must be installed (`choco install nsis`). See
 [docs/WINDOWS.md](docs/WINDOWS.md#building-the-installer).
 
 ## Test
