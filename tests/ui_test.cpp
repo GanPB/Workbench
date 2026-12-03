@@ -3,6 +3,7 @@
 #include <QCoreApplication>
 #include <QKeyEvent>
 #include <QLineEdit>
+#include <QMetaObject>
 #include <QMouseEvent>
 #include <QSettings>
 #include <QStatusBar>
@@ -180,6 +181,19 @@ int main(int argc, char** argv)
               "Enter rewrites the label in place");
         check(editor->isHidden(), "and the field closes");
     }
+
+    // Auto-save writes a modified document to its own file, with no dialog. The
+    // timer is private and would take minutes, so the slot it fires is called the
+    // way the timer would.
+    check(viewport->document().texts().size() == 1, "the canvas has the label to save");
+    check(QMetaObject::invokeMethod(&window, "autoSave"), "the auto-save runs");
+    wb::Document reloaded;
+    std::string reloadError;
+    check(wb::loadDocumentFile(reloaded, path.toStdString(), &reloadError),
+          "the auto-saved file can be read back");
+    check(reloaded.texts().size() == 1 &&
+              !reloaded.texts().empty() && reloaded.texts().front().text == std::string("Sign"),
+          "the auto-save wrote the label that was on the canvas");
 
     if (failures == 0) std::printf("ui_test: all checks passed\n");
     return failures == 0 ? 0 : 1;

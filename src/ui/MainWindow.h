@@ -10,6 +10,7 @@
 #include <cstdint>
 
 #include "ui/AppStyle.h"
+#include "ui/PreferencesDialog.h"
 
 class Viewport;
 class QAction;
@@ -21,6 +22,7 @@ class QGridLayout;
 class QLabel;
 class QLineEdit;
 class QShowEvent;
+class QTimer;
 class QToolButton;
 class PropertiesPanel;
 class CollectionsPanel;
@@ -75,6 +77,9 @@ private slots:
     /// like the ordinary grey prompt.
     void showStatusMessage(const QString& text, int milliseconds, bool alert = false);
     void editPreferences();
+    /// Writes a modified document to its own file on the auto-save timer. Silent
+    /// on failure: a background save must not put a dialog over the canvas.
+    void autoSave();
     void about();
 
 private:
@@ -102,6 +107,8 @@ private:
     /// bar paints from the application stylesheet, the tool palette from its own
     /// paintEvent, so both are restyled from the one number.
     void applyChromeTranslucency();
+    /// Starts, restarts or stops the auto-save timer to match the preference.
+    void applyAutoSaveInterval();
     /// Applies tool keys to the palette actions and keeps their tooltips in
     /// step. `shortcuts` is (tool name, key sequence) in palette order.
     void applyToolShortcuts(const QVector<QPair<QString, QString>>& shortcuts);
@@ -185,4 +192,10 @@ private:
     /// through, as a percentage: 0 draws both solid. Read from the settings at
     /// start, changed in Preferences, and applied to both at once.
     int chromeTranslucency_ = kDefaultChromeTranslucency;
+
+    /// Writes the open document to its own file every `autoSaveMinutes_`
+    /// minutes; nullptr until the constructor has built it.
+    QTimer* autoSaveTimer_ = nullptr;
+    /// Minutes between auto-saves, 0 for none. Read at start, set in Preferences.
+    int autoSaveMinutes_ = kDefaultAutoSaveMinutes;
 };

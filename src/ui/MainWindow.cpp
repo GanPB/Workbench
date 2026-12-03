@@ -309,6 +309,10 @@ MainWindow::MainWindow(QWidget* parent)
     createSidePanels();
     layoutSidePanels();
 
+    autoSaveTimer_ = new QTimer(this);
+    connect(autoSaveTimer_, &QTimer::timeout, this, &MainWindow::autoSave);
+    applyAutoSaveInterval();
+
     refreshStatus();
 
     connect(viewport_, &Viewport::viewChanged, this, &MainWindow::refreshStatus);
@@ -570,6 +574,37 @@ void MainWindow::createMenus()
     helpMenu->addAction(aboutAct_);
 }
 
+void MainWindow::applyAutoSaveInterval()
+{
+    // Called while the window is still being built, before the timer exists; the
+    // constructor applies the loaded value once it does.
+    if (!autoSaveTimer_) return;
+    autoSaveTimer_->stop();
+    if (autoSaveMinutes_ <= 0) return;
+    autoSaveTimer_->start(autoSaveMinutes_ * 60 * 1000);
+}
+
+void MainWindow::autoSave()
+{
+    // An untitled document has no file to save to, and Save As is a question only
+    // the user can answer, so both are left to the next manual save.
+    if (currentPath_.isEmpty() || viewport_ == nullptr) return;
+    if (!isModified()) return;
+
+    // Straight to the file rather than through saveDocument: that one asks for a
+    // path and puts a dialog up when the write fails, and a background save must
+    // not take the canvas away. A failure here leaves the document marked
+    // modified, so the next tick tries again and a manual save still reports it.
+    std::string error;
+    if (!wb::saveDocumentFile(viewport_->document(), currentPath_.toStdString(), &error)) return;
+
+    savedRevision_ = viewport_->document().revision();
+    updateWindowTitle();
+    noteRecentProject(currentPath_);
+    capturePreview();
+    showStatusMessage(tr("Auto-saved %1").arg(QFileInfo(currentPath_).fileName()), 2000);
+}
+
 void MainWindow::applyChromeTranslucency()
 {
     // One number, two surfaces. The command bar's background is in the
@@ -623,6 +658,18 @@ void MainWindow::loadPreferences()
                    0, 100);
     applyChromeTranslucency();
 
+    // One of the intervals the dialog offers, or the shipped one: a settings file
+    // carrying a number the control no longer lists still starts on something it
+    // can show.
+    const int storedInterval = settings
+                                   .value(QStringLiteral("document/autoSaveMinutes"),
+                                          kDefaultAutoSaveMinutes)
+                                   .toInt();
+    autoSaveMinutes_ = kDefaultAutoSaveMinutes;
+    for (const int minutes : kAutoSaveMinutes)
+        if (minutes == storedInterval) autoSaveMinutes_ = minutes;
+    applyAutoSaveInterval();
+
     // Tool keys: one setting per tool, by name. A tool with no saved key keeps
     // its built-in one, so an old settings file still gets a working palette.
     toolShortcuts_.clear();
@@ -649,6 +696,7 @@ void MainWindow::savePreferences() const
     settings.setValue(QStringLiteral("display/cursorDot"), cursorDotAct_->isChecked());
     settings.setValue(QStringLiteral("display/mutedSelection"), viewport_->mutedSelection());
     settings.setValue(QStringLiteral("display/chromeTranslucency"), chromeTranslucency_);
+    settings.setValue(QStringLiteral("document/autoSaveMinutes"), autoSaveMinutes_);
     settings.setValue(QStringLiteral("ui/language"), language_);
 
     for (const ToolEntry& entry : kTools) {
@@ -719,6 +767,7 @@ void MainWindow::editPreferences()
     current.cursorDot = cursorDotAct_->isChecked();
     current.mutedSelection = viewport_->mutedSelection();
     current.chromeTranslucency = chromeTranslucency_;
+    current.autoSaveMinutes = autoSaveMinutes_;
     current.language = language_;
     current.shortcuts = currentToolShortcuts();
     current.defaultShortcuts = defaultToolShortcuts();
@@ -739,6 +788,8 @@ void MainWindow::editPreferences()
     viewport_->setMutedSelection(chosen.mutedSelection);
     chromeTranslucency_ = chosen.chromeTranslucency;
     applyChromeTranslucency();
+    autoSaveMinutes_ = chosen.autoSaveMinutes;
+    applyAutoSaveInterval();
     applyToolShortcuts(chosen.shortcuts);
 
     const bool languageChanged = chosen.language != language_;

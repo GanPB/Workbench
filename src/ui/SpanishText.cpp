@@ -218,6 +218,7 @@ const Entry kSpanish[] = {
      "Documentos de Workbench (*.wb);;Todos los archivos (*)", nullptr},
     {"Could not save the document.\n\n%1", "No se pudo guardar el documento.\n\n%1", nullptr},
     {"Saved %1", "Guardado %1", nullptr},
+    {"Auto-saved %1", "Guardado automático de %1", nullptr},
     {"Save Workbench Document", "Guardar documento de Workbench", nullptr},
     {"untitled.wb", "sin-titulo.wb", nullptr},
     {"This model has unsaved changes.", "Este modelo tiene cambios sin guardar.", nullptr},
@@ -299,6 +300,13 @@ const Entry kSpanish[] = {
     {"Key bindings", "Atajos", nullptr},
     {"Restore Defaults", "Restaurar valores", nullptr},
     {"Language", "Idioma", nullptr},
+    {"Saving", "Guardado", nullptr},
+    {"Auto-save every:", "Guardado automático cada:", nullptr},
+    {"How often a document with unsaved changes is written to its own file.\n"
+     "An untitled document is never written automatically.",
+     "Cada cuánto se escribe en su propio archivo un documento con cambios sin guardar.\n"
+     "Un documento sin título nunca se escribe automáticamente.",
+     nullptr},
     {"Interface language:", "Idioma de la interfaz:", nullptr},
     {"The interface language changes the next time Workbench starts.",
      "El idioma de la interfaz cambia la próxima vez que se inicie Workbench.", nullptr},

@@ -2,7 +2,7 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
-Last updated: 2026-12-03 (session 149: the bar translucency is a preference)
+Last updated: 2026-12-03 (session 150: a push past several walls, and auto-save)
 Current milestone: **M1–M6 — done**, feature-complete against the v1 scope in PROJECT_GUIDE §2
 The project is version **1.0.0** and has an install and packaging target. The Linux CI run is
 green (confirmed by the user).
@@ -24,14 +24,84 @@ a face instead of being a rounded patch.
 move, the meet-a-step push and now the push past a step and the scale handles are pinned only by
 tests. Worth a pass over the move's feel, Ctrl under the grid, and the past-a-step result in a real
 frame.
-3. **A push past two neighbours at once.** Session 128 built the one-wall case. Raising the floor
-between two walls above both is still refused; it needs two walls cut at once.
+3. **A push where a step's own wall meets the floor's corner.** Session 150 dissolves any number of
+walls that fold at the same height, so a recess floor rises above the walls around it. The floor
+between two raised *steps* is still refused: each of its corners is shared with the step's
+perpendicular wall, which the push meets at a corner rather than along an edge, and cutting that
+wall before the push is a second split the collapse does not build.
 4. **A recess in a shape the ray guard misjudges.** The depth guard casts from the face centre, so a
 strongly non-convex solid can refuse a recess that would fit (or, in principle, accept one that
 would not). A per-corner check would be stricter.
 5. **Small move polish.** The status bar could show the height above (or depth below) the grid while
 a move is running, and a drag over the selection's own face lands within a few centimetres of a
 distant aim instead of exactly on it (session 117 limits).
+
+## Session 150 — a push past several walls, and auto-save
+
+Two pieces of work: the next modelling gap on the list, and a request that came in while it ran.
+
+### A push past more than one wall
+
+Session 128 could pass one wall: meet its far edge, split the merged cap and step the pushed half.
+It required exactly one wall to be in the way, so a floor with walls on several sides — a recess
+floor, for instance — was refused. The construction is now split in two:
+
+- **`throughWalls`** collects *every* wall standing on the pushed face's boundary that the push runs
+  through, each with the fraction of the distance at which it collapses. One that folds is still a
+  quad with two of the face's corners and two still ones, each still corner lying on a moving
+  corner's path at the same fraction.
+- **Several walls at one height are dissolved together** by `collapseThroughWalls`: the walls are
+  dropped, each moving corner welds onto the corner it lands on, the corners with no landing travel
+  with the push, and the whole model is rebuilt from the remapped loops. Everything that is not the
+  pushed face, a dissolved wall or a face travelling along a whole edge is a configuration the
+  collapse does not build, so it refuses rather than dragging a wall into a trapezoid — that guard
+  is what keeps the adjoining-step case an honest refusal.
+- **The rest of the push** is then taken again: through the next wall when one still stands in the
+  way (so two walls of different heights are passed one after the other), and as an ordinary step on
+  the surface the face has reached when none does.
+- **One wall keeps the old path.** `extrudeFacePastSingleWall` is session 128's construction, called
+  when exactly one wall is in the way. Its cap splice also settles geometry the new collapse must
+  refuse (a step's own wall shares a corner with the strip beside it), so replacing it wholesale was
+  a regression the tests caught.
+
+### Auto-save
+
+A timer in the shell writes a modified document to its own file. `document/autoSaveMinutes` holds the
+interval, read at start and changed on the **General** page under a new **Saving** group: a
+`Auto-save every:` list of 1, 3, 5 and 10 minutes, five by default (the user asked for a list rather
+than the free number the first cut had). A stored interval the list no longer offers, or an older 0
+from that first cut, starts on the default. Accepting Preferences restarts the timer at once. The save is deliberately not `saveDocument`: that asks for a path and puts a dialog up when a
+write fails, and a background save must not take the canvas away. It writes straight to the file,
+moves the saved revision, and reports `Auto-saved <name>` in the status bar. A document with no path
+is left alone — there is nothing to write it to — and an unmodified one costs nothing.
+
+### Verification
+
+- Build clean, `ctest` 8/8.
+- `kernel_test::testPushPastTheWallsAroundARecess` carves a 1 x 1 recess half a metre into a 4 x 4 x 1
+  slab and pushes the floor up a metre: it rises to 1.5 past the four half-metre walls, the slab is
+  closed and valid, the volume grows by exactly 1.0 m3, four sides stand on the slab and its top is
+  one face again.
+- `kernel_test::testPushPastTwoWallsAtOnce` builds two steps either side of a strip and requires the
+  push to be refused with `NeighbourWouldFold` and the volume unchanged — the guard's case.
+- `testPushPastAStep` (session 128's) still passes unchanged, which is what showed the single-wall
+  path had to stay.
+- `ui_test` invokes the auto-save slot on a modified document and reads the file back: it carries the
+  label that was on the canvas.
+
+### Limits
+
+- The floor between two raised steps is still refused (see the list above): its corners meet the
+  steps' perpendicular walls at a point, and the collapse refuses rather than build a split there.
+- Two walls passed at *different* heights go through the nearest, then the next, then a step. When
+  the walls are at the same height they fold together; when their fractions differ by less than 1e-9
+  they are treated as one group.
+- Auto-save writes the open document, not a separate recovery copy, so it cannot offer an older
+  version than the last one written. Undo history is not in the file, so a crash still costs the
+  history since the last save even when the geometry survives.
+- The auto-save timer is not covered by a test itself: `ui_test` calls the slot the timer fires. A
+  test of the interval would have to wait or fake the clock.
+- Nothing was seen on a display this session.
 
 ## Session 149 — the bar translucency is a preference
 

@@ -14,6 +14,12 @@ class QDoubleSpinBox;
 class QKeySequenceEdit;
 class QSpinBox;
 
+/// The intervals the auto-save control offers, in minutes, and the one it starts
+/// on. There is no "off": a document that is never saved automatically is a
+/// choice made by closing the window, not a setting.
+inline constexpr int kAutoSaveMinutes[] = {1, 3, 5, 10};
+inline constexpr int kDefaultAutoSaveMinutes = 5;
+
 /// Options that change how the program feels rather than what the document
 /// contains: camera speeds, the display toggles, and the key each tool answers
 /// to. These are the only place the display toggles are changed; the shell owns
@@ -42,6 +48,9 @@ public:
         /// How much of the window shows through the command bar and the tool
         /// palette, as a percentage: 0 draws them solid.
         int chromeTranslucency = kDefaultChromeTranslucency;
+        /// Minutes between automatic saves of a modified document, one of
+        /// `kAutoSaveMinutes`.
+        int autoSaveMinutes = kDefaultAutoSaveMinutes;
         /// The interface language's stored key ("en", "es"). It only takes
         /// effect the next time the app starts, because the shell's text is fixed
         /// when its widgets are built.
@@ -70,6 +79,7 @@ private:
     QCheckBox* cursorDot_ = nullptr;
     QComboBox* cues_ = nullptr;
     QSpinBox* chromeTranslucency_ = nullptr;
+    QComboBox* autoSave_ = nullptr;
     QComboBox* language_ = nullptr;
     QVector<QPair<QString, QKeySequenceEdit*>> shortcutEdits_;
     /// The built-in key per tool, kept so Restore Defaults can put them back.

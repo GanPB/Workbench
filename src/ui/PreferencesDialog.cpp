@@ -71,6 +71,23 @@ PreferencesDialog::PreferencesDialog(const Settings& current, QWidget* parent)
     languageNote->setWordWrap(true);
     generalLayout->addWidget(languageBox);
     generalLayout->addWidget(languageNote);
+
+    // Saving is about the document rather than the view, so it belongs here
+    // beside the language rather than on the Display page.
+    auto* savingBox = new QGroupBox(tr("Saving"), generalTab);
+    auto* savingForm = new QFormLayout(savingBox);
+    autoSave_ = new QComboBox(savingBox);
+    for (const int minutes : kAutoSaveMinutes)
+        autoSave_->addItem(tr("%1 min").arg(minutes), minutes);
+    const int chosenInterval = autoSave_->findData(current.autoSaveMinutes);
+    autoSave_->setCurrentIndex(chosenInterval >= 0 ? chosenInterval
+                                                   : autoSave_->findData(kDefaultAutoSaveMinutes));
+    autoSave_->setObjectName(QStringLiteral("autoSaveMinutes"));
+    autoSave_->setToolTip(tr("How often a document with unsaved changes is written to its own "
+                            "file.\nAn untitled document is never written automatically."));
+    savingForm->addRow(tr("Auto-save every:"), autoSave_);
+    generalLayout->addWidget(savingBox);
+
     generalLayout->addStretch(1);
 
     // --- Camera -------------------------------------------------------------
@@ -286,6 +303,7 @@ void PreferencesDialog::restoreDefaults()
     cursorDot_->setChecked(false);
     if (cues_) cues_->setCurrentIndex(0);
     if (chromeTranslucency_) chromeTranslucency_->setValue(kDefaultChromeTranslucency);
+    if (autoSave_) autoSave_->setCurrentIndex(autoSave_->findData(kDefaultAutoSaveMinutes));
     if (language_)
         language_->setCurrentIndex(
             language_->findData(wb::languageKey(wb::Language::English)));
@@ -313,6 +331,9 @@ PreferencesDialog::Settings PreferencesDialog::settings() const
     chosen.mutedSelection = cues_ && cues_->currentIndex() == 1;
     chosen.chromeTranslucency = chromeTranslucency_ ? chromeTranslucency_->value()
                                                     : kDefaultChromeTranslucency;
+    chosen.autoSaveMinutes = autoSave_ && autoSave_->currentData().isValid()
+                                 ? autoSave_->currentData().toInt()
+                                 : kDefaultAutoSaveMinutes;
     chosen.language = language_ ? language_->currentData().toString() : QStringLiteral("en");
     for (const auto& entry : shortcutEdits_) {
         chosen.shortcuts.append(
