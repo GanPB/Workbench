@@ -101,15 +101,15 @@ PreferencesDialog::PreferencesDialog(const Settings& current, QWidget* parent)
 
     // The two face cues are a pair from the project palette. Only which colour
     // carries the fill changes, so the two states always differ in hue and in
-    // treatment; the second pair puts the darkest colour on the selection.
+    // treatment; the second pair puts the muted colour on the selection.
     auto* cuesRow = new QHBoxLayout;
     cuesRow->addWidget(new QLabel(tr("Face highlight:"), displayBox));
     cues_ = new QComboBox(displayBox);
-    cues_->addItem(tr("Gold selection, dark hover"));
-    cues_->addItem(tr("Dark selection, gold hover"));
-    cues_->setCurrentIndex(current.darkSelection ? 1 : 0);
+    cues_->addItem(tr("Cyan selection, teal hover"));
+    cues_->addItem(tr("Teal selection, cyan hover"));
+    cues_->setCurrentIndex(current.mutedSelection ? 1 : 0);
     cues_->setObjectName(QStringLiteral("cuePalette"));
-    cues_->setToolTip(tr("Which palette colour fills a selected face. The dark fill is the "
+    cues_->setToolTip(tr("Which palette colour fills a selected face. The muted teal is the "
                        "strongest contrast\nagainst the model, but the edges drawn over a "
                        "selected face read less clearly under it."));
     cuesRow->addWidget(cues_, 1);
@@ -260,7 +260,7 @@ PreferencesDialog::Settings PreferencesDialog::settings() const
     chosen.xray = xray_->isChecked();
     chosen.referenceLines = referenceLines_->isChecked();
     chosen.cursorDot = cursorDot_->isChecked();
-    chosen.darkSelection = cues_ && cues_->currentIndex() == 1;
+    chosen.mutedSelection = cues_ && cues_->currentIndex() == 1;
     for (const auto& entry : shortcutEdits_) {
         chosen.shortcuts.append(
             {entry.first, entry.second->keySequence().toString(QKeySequence::PortableText)});

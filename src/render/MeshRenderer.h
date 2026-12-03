@@ -11,16 +11,16 @@
 class QOpenGLFunctions_3_3_Core;
 
 /// Which of the project palette's two cue colours fills a selected face. Both
-/// pairs use `#D7B65B` and `#413C58`; they differ in which one carries the
-/// fill, so someone who cannot separate the gold from the model's grey has an
-/// alternative that puts the strongest contrast on the selection instead.
+/// pairs use `#0EB1D2` and `#527A7A`; they differ in which one carries the
+/// fill, so someone who cannot separate the bright cyan from the model's grey
+/// has an alternative that puts the strongest contrast on the selection.
 enum class CuePalette {
-    /// Gold selection, dark hover. The default: the fill is warm and the black
-    /// edges drawn over a selected face stay readable.
-    Gold,
-    /// Dark selection, gold hover. The strongest contrast against the model,
-    /// at the cost of the edges drawn over a selected face.
-    Ink,
+    /// Cyan selection, muted teal hover. The default: the fill is vivid and the
+    /// black edges drawn over a selected face stay readable.
+    Bright,
+    /// Muted teal selection, cyan hover. The strongest contrast against the
+    /// model, at the cost of the edges drawn over a selected face.
+    Muted,
 };
 
 /// Draws a triangulated mesh as flat-shaded faces plus its edges.
@@ -91,5 +91,5 @@ private:
 
     bool xray_ = false;
     float pixelScale_ = 1.0f;
-    CuePalette cuePalette_ = CuePalette::Gold;
+    CuePalette cuePalette_ = CuePalette::Bright;
 };

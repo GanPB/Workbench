@@ -33,10 +33,10 @@ public:
         bool xray = false;
         bool referenceLines = false;
         bool cursorDot = false;
-        /// Whether a selected face takes the palette's dark fill instead of its
-        /// gold. The default keeps the gold, which leaves the edges on a
+        /// Whether a selected face takes the palette's muted teal fill instead
+        /// of its cyan. The default keeps the cyan, which leaves the edges on a
         /// selected face readable.
-        bool darkSelection = false;
+        bool mutedSelection = false;
         /// Tool name and key sequence in palette order. `shortcuts` is what the
         /// dialog shows and returns; `defaultShortcuts` is what Restore Defaults
         /// puts back. Both are built by the shell, which owns the tool list.

@@ -996,29 +996,29 @@ int main(int argc, char** argv)
         } else {
             const QRgb topPixel = frame.pixel(topX, topY);
             const QRgb sidePixel = frame.pixel(sideX, sideY);
-            // The selection fill is the palette's gold, so the selected top face
-            // is warm where the walls that are not selected keep the neutral
-            // grey of the model.
-            const int topWarmth = qRed(topPixel) - qBlue(topPixel);
-            const int sideWarmth = qRed(sidePixel) - qBlue(sidePixel);
+            // The selection fill is the palette's cyan, so the selected top is
+            // strongly blue where the walls that are not selected keep the
+            // neutral grey of the model.
+            const int topBias = qBlue(topPixel) - qRed(topPixel);
+            const int sideBias = qBlue(sidePixel) - qRed(sidePixel);
 
-            std::printf("render_smoke: selected face warmth %d, unselected %d\n",
-                        topWarmth, sideWarmth);
+            std::printf("render_smoke: selected face blue bias %d, unselected %d\n",
+                        topBias, sideBias);
 
-            if (topWarmth < 40 || topWarmth < sideWarmth + 20) {
+            if (topBias < 40 || topBias < sideBias + 20) {
                 std::printf("render_smoke: the selected face is not highlighted\n");
                 ok = false;
             }
 
-            // The alternative pair swaps the palette's two colours: a dark
+            // The alternative pair swaps the palette's two colours: a muted
             // selected face, which is as much contrast as the palette can make
-            // against the model, and a gold stipple.
-            meshRenderer.setCuePalette(CuePalette::Ink);
+            // against the model, and a cyan stipple.
+            meshRenderer.setCuePalette(CuePalette::Muted);
             meshRenderer.setMesh(&gl, wb::triangulate(extruded.mesh()), {topFace});
             renderFrame(gl, grid, extrudeCamera, &meshRenderer);
             const QImage inkFrame = fbo.toImage().convertToFormat(QImage::Format_RGB32);
             inkFrame.save(QStringLiteral("render_selection_ink.png"));
-            meshRenderer.setCuePalette(CuePalette::Gold);
+            meshRenderer.setCuePalette(CuePalette::Bright);
 
             const int darkSelection = luminance(inkFrame.pixel(topX, topY));
             const int darkWall = luminance(inkFrame.pixel(sideX, sideY));
@@ -1049,7 +1049,7 @@ int main(int argc, char** argv)
             for (int y = std::max(0, topY - 8); y <= std::min(kHeight - 1, topY + 8); ++y) {
                 for (int x = std::max(0, topX - 8); x <= std::min(kWidth - 1, topX + 8); ++x) {
                     ++sampled;
-                    if (luminance(hoverFrame.pixel(x, y)) <= brightest - 60) ++dots;
+                    if (luminance(hoverFrame.pixel(x, y)) <= brightest - 40) ++dots;
                 }
             }
             std::printf("render_smoke: hovered face ink dots %d of %d px\n", dots, sampled);
@@ -1078,7 +1078,7 @@ int main(int argc, char** argv)
             for (int y = std::max(0, topY - 8); y <= std::min(kHeight - 1, topY + 8); ++y) {
                 for (int x = std::max(0, topX - 8); x <= std::min(kWidth - 1, topX + 8); ++x) {
                     const QRgb pixel = hidpiFrame.pixel(x, y);
-                    if (luminance(pixel) <= hidpiBrightest - 60) ++hidpiDots;
+                    if (luminance(pixel) <= hidpiBrightest - 40) ++hidpiDots;
                     if (pixel != hoverFrame.pixel(x, y)) ++changed;
                 }
             }

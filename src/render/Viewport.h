@@ -83,13 +83,13 @@ public:
     bool xray() const { return xray_; }
     void setXray(bool on);
 
-    /// Which palette colours fill the two face cues. `dark` fills a selected
-    /// face with the palette's dark slate instead of its gold: the strongest
+    /// Which palette colours fill the two face cues. `muted` fills a selected
+    /// face with the palette's muted teal instead of its cyan: the strongest
     /// contrast against the model, at the cost of the edges drawn over it.
-    bool darkSelection() const { return meshRenderer_.cuePalette() == CuePalette::Ink; }
-    void setDarkSelection(bool dark)
+    bool mutedSelection() const { return meshRenderer_.cuePalette() == CuePalette::Muted; }
+    void setMutedSelection(bool muted)
     {
-        meshRenderer_.setCuePalette(dark ? CuePalette::Ink : CuePalette::Gold);
+        meshRenderer_.setCuePalette(muted ? CuePalette::Muted : CuePalette::Bright);
     }
 
     /// Dotted alignment lines while the line tool draws. Off by default: they

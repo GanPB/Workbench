@@ -2,11 +2,11 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
-Last updated: 2026-12-02 (session 123: the two face cues are a setting, with an inverted pair)
+Last updated: 2026-12-02 (session 124: the face cues take the brighter cyan and teal)
 Current milestone: **M1–M6 — done**, feature-complete against the v1 scope in PROJECT_GUIDE §2
 Next milestone: close the remaining 1.0 gates below, then reusable component instances
 
-## Candidate next steps (for the session after 123)
+## Candidate next steps (for the session after 124)
 
 Cheapest useful things first; nothing here is a commitment, and none of it needs a design session.
 
@@ -31,6 +31,50 @@ Cheapest useful things first; nothing here is a commitment, and none of it needs
 7. **Small move polish.** The status bar could show the height above (or depth below) the grid while
    a move is running, and a drag over the selection's own face lands within a few centimetres of a
    distant aim instead of exactly on it (session 117 limits).
+
+## Session 124 — the cues take the brighter palette
+
+Asked to replace the gold and dark slate with `0EB1D2`, `34E4EA` and `527A7A` for clearer cues.
+Two of the three carry the pair; the third cannot carry a state:
+
+- **Selected faces: `#0EB1D2` cyan, a solid fill.** The clearest selection the palettes have given
+  so far: strong chroma against the grey model, and the black edges over it still read.
+- **Hovered faces: `#527A7A` muted teal, a stipple at a 10% wash.** It is darker than the shaded
+  grey at every angle, so the dots show, though they are softer than the near-black slate was.
+- `#34E4EA` is unused: its luminance is the pale model's, so at dot size it disappears into the
+  face and at fill size it reads as another grey.
+
+Preferences → Display now offers "Cyan selection, teal hover" and "Teal selection, cyan hover";
+the enum is `CuePalette::Bright`/`Muted` and the stored key is `display/mutedSelection`. The old
+`display/darkSelection` key is simply not read again, so an existing settings file falls back to
+the default pair rather than keeping a stale choice.
+
+`render_smoke` measures the selection by blue bias again (187 against 6 for an unselected wall)
+and the muted pair by darkness (104 against 178). Its stipple threshold dropped from 60 luminance
+levels to 40 because the muted teal is not as far from the face as the slate was — 48 inked pixels
+of 289 sampled, still a stipple rather than a fill.
+
+### Verification
+
+```
+cmake --build build        -> succeeds, no compiler warnings
+ctest --output-on-failure  -> 6/6 passed
+./build/render_smoke       -> PASS
+   "selected face blue bias 187, unselected 6"
+   "dark selection 104, unselected 178"
+   "hovered face ink dots 48 of 289 px"
+   "hi-dpi stipple 45 dots, 117 px changed"
+```
+
+`render_pushpull.png`, `render_selection_ink.png` and `render_hover.png` were all looked at: the
+cyan fill is the most legible selection so far, the muted fill keeps its edges, and the hover reads
+as a fine teal dot field.
+
+### Limits
+
+- The hover stipple is softer than it was with the near-black slate: the palette's darkest colour
+  is a mid-grey teal, so there is less luminance between the dots and the face.
+- The Preferences combo is still only compiled and reviewed, not seen in a running dialog.
 
 ## Session 123 — the cue pair is a setting
 
