@@ -17,6 +17,8 @@ Draw → Split → Push/Pull → Assemble
   fillet, erase, measure, and text labels.
 - Face, edge, and vertex selection with a Properties panel, context menus, groups, components,
   undo/redo, X-ray, and save/load through the `.wb` format.
+- A command bar under the menu bar for save, save as, undo, redo and zoom extents, and a refused
+  action that says why in red in the status bar instead of the usual grey.
 - Typed dimensions in `mm`, `cm`, `m`, `in`, `ft`, and fractional inches. Geometry is stored in
   metres; the default project unit is millimetres.
 
@@ -67,7 +69,8 @@ Workbench also builds on Windows with MSVC. Requirements:
 - GLM headers
 - A GPU driver with OpenGL 3.3 (a VM or RDP session may fall back to GDI's OpenGL 1.1)
 
-From a normal command prompt — the Visual Studio generator finds the compiler by itself:
+From a normal command prompt, the Visual Studio generator asks Windows where Visual Studio is and
+builds with it:
 
 ```bat
 cmake -S . -B build -G "Visual Studio 17 2022" -A x64 ^
@@ -76,12 +79,26 @@ cmake --build build --config Release
 build\Release\workbench.exe
 ```
 
+If CMake cannot find Visual Studio — the search is its own, and a hosted CI image has already
+refused it — use Ninja from an **x64 Native Tools Command Prompt for VS 2022**, which is what the CI
+job does:
+
+```bat
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug ^
+  -DCMAKE_PREFIX_PATH=C:\Qt\6.8.0\msvc2022_64 -DGLM_INCLUDE_DIR=C:\path\to\glm
+cmake --build build
+build\workbench.exe
+```
+
 The headless tests run on Windows too; `render_smoke` is the one check that stays on Linux, because
 it needs an OpenGL 3.3 context Qt's offscreen plugin cannot create there:
 
 ```bat
 ctest --test-dir build -C Release --output-on-failure -E render_smoke
 ```
+
+With Ninja there is one configuration, so drop `-C Release` and add `-DCMAKE_BUILD_TYPE=` to the
+configure if you want another one.
 
 To build the installer, install [NSIS](https://nsis.sourceforge.io) (`choco install nsis`) and run
 `cpack` in the build directory: it produces `Workbench-1.0.0-win64.exe` and a `.zip`, with Qt's
@@ -125,4 +142,5 @@ server: `xvfb-run -a ctest --test-dir build --output-on-failure`.
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+MIT — see [LICENSE](LICENSE). The command bar's icons are from [Lucide](https://lucide.dev), which is
+ISC-licensed; their notice is at the top of `src/ui/LucideIcons.cpp`.
