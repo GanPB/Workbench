@@ -2,11 +2,11 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
-Last updated: 2026-12-02 (session 117: a move is free in all three axes, and Ctrl is only the way under the grid)
+Last updated: 2026-12-02 (session 121: selected faces are the palette's gold, hovered faces its dark slate stipple)
 Current milestone: **M1–M6 — done**, feature-complete against the v1 scope in PROJECT_GUIDE §2
 Next milestone: close the remaining 1.0 gates below, then reusable component instances
 
-## Candidate next steps (for the session after 117)
+## Candidate next steps (for the session after 121)
 
 Cheapest useful things first; nothing here is a commitment, and none of it needs a design session.
 
@@ -14,8 +14,9 @@ Cheapest useful things first; nothing here is a commitment, and none of it needs
    machine in session 116 (`DISPLAY=:1`, `xdotool`), but the free move and the meet-a-step push
    changed afterwards and are pinned only by tests. Worth a pass over: the move's feel, Ctrl going
    under the grid, and the step push in a real frame.
-2. **Release surface.** No LICENSE, no `install()`/CPack target, version still 0.1.0, and CI has
-   never run on this branch because `main` is ahead of `origin/main`. Paperwork, not modelling.
+2. **Release surface.** No LICENSE, no `install()`/CPack target, version still 0.1.0. `main` is
+   now level with `origin/main`, so CI can run on this branch for the first time. Paperwork, not
+   modelling.
 3. **A push that sweeps a wall past a neighbouring face.** The first item under `Next up`: a wall
    that lands flat on a step now meets it, but a push *past* the step has no split, so it is still
    refused.
@@ -27,12 +28,205 @@ Cheapest useful things first; nothing here is a commitment, and none of it needs
    this is mostly the gizmo.
 6. **A blend where two fillets meet.** The second item under `Next up`, and the largest of these: a
    rounded corner shares a face instead of being a rounded patch.
-7. **X-ray and inference.** Inference never reads the X-ray toggle (session 116 limits): the hidden
-   tier and the face rule behave the same in both display modes. With X-ray on, a pointer should be
-   able to reach the geometry it now shows.
-8. **Small move polish.** The status bar could show the height above (or depth below) the grid while
+7. **Small move polish.** The status bar could show the height above (or depth below) the grid while
    a move is running, and a drag over the selection's own face lands within a few centimetres of a
    distant aim instead of exactly on it (session 117 limits).
+
+## Session 121 — the palette's colours for both cues
+
+Asked for the two face cues to come from a given palette (`413C58`, `A3C4BC`, `AFCDA2`, `CBDC7F`,
+`D7B65B`). Two of them carry a state; the other three are pastels that read as neither.
+
+- **Selected faces: `#D7B65B` gold, a solid fill.** It is the only palette colour with enough
+  chroma to separate from the model's grey across a whole face, and unlike the dark slate it
+  leaves the black edges drawn over it readable (a dark fill swallows them).
+- **Hovered faces: `#413C58` dark slate, a stipple at a 10% wash.** Dark ink reads as "a click
+  would take this" at dot size, and the face keeps its shading and edges between the dots.
+
+The pair differs in hue *and* in treatment (fill against stipple), so the two states tell apart
+at a glance instead of by memory. `A3C4BC`, `AFCDA2` and `CBDC7F` are unused: at dot size and
+at fill size they are too close in luminance to the shaded grey to read as a state.
+
+The overlay's edge, vertex, point and drawn-line cues are unchanged (hover teal, selected blue).
+Those are one-pixel lines on a near-white background, where gold disappears and the dark slate
+would make a selected edge look hovered; a later pass could unify them once a dark selection ink
+is chosen for lines.
+
+`render_smoke` now measures the cues by what they are, not by the old colours: the selected face
+must be warm (`red - blue` 118, against -6 on the unselected wall) and the hovered face must be a
+stipple (inked and plain pixels across 60+ luminance levels — 48 dark of 289 sampled), at scale 1
+and again at scale 2.
+
+### Verification
+
+```
+cmake --build build        -> succeeds, no compiler warnings
+ctest --output-on-failure  -> 6/6 passed
+./build/render_smoke       -> PASS
+   "selected face warmth 118, unselected -6"
+   "hovered face ink dots 48 of 289 px"
+   "hi-dpi stipple 45 dots, 117 px changed"
+```
+
+`render_pushpull.png` and `render_hover.png` were both looked at: the gold face keeps its black
+edges, and the stippled one keeps its form and its edges between dots.
+
+### Limits
+
+- The colours were chosen from those offscreen frames; nothing has been seen on a display with
+  these exact values (the live window still cannot have a pointer put on it — session 120 limits).
+- A face with a flat colour of its own is overwritten by both cues, as before: neither respects
+  a face's own colour.
+
+## Session 120 — the hover cue tuned, HiDPI, and a real window
+
+### Reported: a push on one face leaves another face selected
+
+Asked whether a cube's top face staying selected after the near wall is pushed is expected. It
+is: the selection is document state, not tool state, so a tool edits geometry and leaves the
+selection alone, and `Document::extrudeFace` remaps it through stable face ids, so the edit cannot
+leave it on whatever face the rebuilt mesh puts at that index. SketchUp keeps the selection through
+a push/pull the same way.
+
+Pinned by `tools_test::aPushLeavesTheSelectionOnItsOwnFace`: the top face is clicked with the
+select tool, the near wall is picked and pushed 1 m out with `PushPullTool`, and the top is still
+the only selected face — same stable id, normal still up, centre still at z = 1. If a later change
+makes a push *clear* the selection, that is a policy change and this is the test to change with it.
+
+### The dots follow the device pixel ratio
+
+`MeshRenderer::setPixelScale` carries the widget's `devicePixelRatioF()` into the solid shader as
+`uDotScale`. The stipple grid is 8 *logical* pixels, so the pitch and the dot radius are scaled by
+the ratio and divided back out in cell space, and the dots keep their apparent size on a HiDPI
+surface instead of halving. `Viewport::paintGL` sets it each frame. `render_smoke` renders the same
+hovered face at scale 1 and scale 2 and requires a stipple in both plus a changed frame: 59 dots and
+117 changed pixels in a 17 x 17 window.
+
+### The cue compared against amber, and against a lighter wash
+
+The same rendered frame was produced three ways by temporary shader edits (all reverted): teal under
+a 20% wash, amber under the same wash, and teal under a 10% wash. Amber reads as a warning state
+and duplicates the amber already used for point markers, so teal stayed — it is the colour edges and
+vertices already use for hover. The 20% wash flattened the face into a cyan plate and hid its
+shading, so the wash is now 10% and the dots carry the cue; the face keeps its form under them.
+
+### Seen on the real display
+
+The machine has a display server again, so the app was launched on it:
+`DISPLAY=:1 QT_QPA_PLATFORM=xcb ./build/workbench /tmp/cube.wb` on the 1366 x 768 Hyprland output.
+The window mapped at 679 x 380, the project loaded (status bar: `6 face(s)`, Perspective,
+`distance 6185 mm`; Properties: model bounds `2000 x 2000 x 1000 mm`), and the canvas drew the
+adaptive grid, the coloured axes, the shaded solid and the floating tool palette.
+
+The project was written by hand (`/tmp/cube.wb`, format 5: eight `vertex` lines and six `face`
+loops) because the repository's `projects/1.wb` is a version 3 file the loader refuses.
+
+### Limits
+
+- The pointer could not be put on the cube, so the hover stipple and the selection blue were not
+  seen live. This Hyprland build dispatches through Lua — `hl.dsp.cursor.move({x=…, y=…})` answers
+  `ok` — but the warp never reached the app: `hyprctl cursorpos` never reported the requested
+  point, focus stayed on the terminal, and every screenshot was byte-identical. No X11 injection
+  tool is installed (no `xdotool`, `xte`, `ydotool`, `libXtst`, `python-xlib`), so nothing else on
+  this machine can move the pointer into an Xwayland window. The offscreen renders in
+  `render_smoke` are what pin the two cues this session.
+- The dot grid was checked at scale 1 and 2 through the uniform; the live window here is scale 1.
+- `grim -g` on this compositor does not take layout coordinates (a region at the window's `at`
+  grabbed another window), so screenshots were cropped from a full grab with `ffmpeg`.
+
+### Verification
+
+```
+cmake --build build --clean-first  -> succeeds, no compiler warnings
+ctest --output-on-failure          -> 6/6 passed
+./build/render_smoke               -> PASS
+   "highlighted face blue bias 121, unhighlighted 6"
+   "hovered face teal dots 48 of 289 px"
+   "hi-dpi stipple 59 dots, 117 px changed"
+```
+
+## Session 119 — hover and selection are different cues
+
+Reported: hovering a face and selecting it looked the same, because both filled it pale blue, so the
+only thing separating "a click would take this" from "this is held" was whether a click had already
+happened. Edges and vertices already had the distinction (teal hover, blue selection); faces did
+not.
+
+`MeshRenderer::setMesh` now takes the two lists apart, `selectedFaces` and `hoveredFaces`, and marks
+every face's vertices 0, 1 or 2; a face in both is drawn as selected. The solid shader renders a
+mark of 2 as the old solid blue fill and a mark of 1 as a **dotted teal** fill: the face keeps its
+own shading under a light 20% teal wash, and the dots are placed with `gl_FragCoord` on an 8 px grid
+so they hold their size and spacing at every zoom instead of swimming with the surface. Teal is what
+edges and vertices already use for hover, so the hover state now reads as one thing across all three
+entity kinds, and the selection blue stays distinct.
+
+Every tool that tinted the face under the cursor (select, move, rotate, scale, push/pull's highlight
+and target face, offset, eraser) feeds the hover list, so they all show the same cue. `Viewport`
+keeps `highlightedFaces_` (the selection) and `hoveredFaces_` (the active tool's hover) apart and
+re-uploads when either list changes. The renderer's other callers — the start window's offscreen
+preview renders — pass two empty lists.
+
+### Verification
+
+```
+cmake --build build        -> succeeds, no compiler warnings
+ctest --output-on-failure  -> 6/6 passed
+./build/render_smoke       -> PASS
+   "highlighted face blue bias 121, unhighlighted 6"
+   "hovered face teal dots 48 of 289 px"
+```
+
+`render_smoke` grew a hover pass next to the selection one: the same extruded box with the top face
+hovered, then a 17 x 17 pixel window over it counts pixels that are teal (green well above red,
+blue close to green). It requires some but not all of them, which is what a stipple is — a solid
+fill would fail. `render_pushpull.png` and `render_hover.png` were both looked at: the selected face
+is solid blue, the hovered face a teal dot field, and the rest of the solid is unchanged.
+
+### Limits
+
+- The dot grid is in framebuffer pixels, so a HiDPI screen draws it finer relative to the widget
+  than a 1x screen does; it is not scaled by the device pixel ratio.
+- The dots are screen space, so they do not travel with the face while the camera orbits — the
+  pattern stays put on the screen. That is the usual stipple behaviour, but it is a choice.
+- Not driven in a live window this session: the frames above come from the offscreen render check,
+  so the cue is verified as pixels, not through a real pointer on a real surface.
+
+## Session 118 — the drawing tools snap through X-ray
+
+Session 116 left one half of X-ray undone: picking already read the toggle (`InferQuery::seeThrough`
+from session 65, used by selection, move and the eraser), but `infer` ignored it, so with X-ray on
+the drawing tools still treated every face as opaque. The wireframe was drawn through the glass and
+could not be aimed at.
+
+`infer` now closes the hidden tier when `seeThrough` is set: no candidate is classified as covered,
+so corners, midpoints and edges behind a face compete in the visible tier on the same rank and pixel
+distance as the rest. The final "everything visible has won" block cannot fire, because nothing was
+recorded as hidden. With X-ray off the rule is unchanged, and the viewport already sets the flag on
+every hover, click and drag query, so no tool or UI code changed.
+
+The trade is X-ray's own: an edge drawn through a face now wins a snap the face point used to take,
+which is what seeing through means. Ordinary face drawing is unaffected while no hidden edge passes
+within the snap budget of the cursor.
+
+### Verification
+
+```
+cmake --build build --clean-first  -> succeeds, no compiler warnings
+ctest --output-on-failure          -> 6/6 passed
+./build/tools_test                 -> all checks passed
+```
+
+New `tools_test::xraySnapsThroughTheGlass` on a 2 x 2 x 1 box: the back bottom edge midpoint and the
+back bottom corner are hidden behind the box, the same cursor snaps `OnFace` without X-ray, and with
+`seeThrough` it snaps `Midpoint` and `Endpoint` at the exact world points. A `LineTool` started from
+that corner on the X-ray query takes the anchor there.
+
+### Limits
+
+- Not driven in a live window: no display server was used this session, so the wireframe and the
+  snap chips were not seen together. The behaviour is pinned by `tools_test`.
+- Inference still does not know whether a *hidden* edge is drawn at the moment it snaps; the rule is
+  the toggle alone, which is the state the mode is in whenever the wireframe is on screen.
 
 ## Session 117 — the move is free by default
 

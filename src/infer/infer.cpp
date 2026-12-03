@@ -468,8 +468,13 @@ SnapHit infer(const InferQuery& query)
     // hidden candidate even when some other snap outranked the face point.
     bool visibleFaceUnderCursor = false;
 
+    // With X-ray on nothing is hidden: the wireframe drawn through the glass
+    // is what the user is aiming at, so every candidate competes in the
+    // visible tier and a corner behind a face can be snapped to. With it off a
+    // face covers what lies behind it.
     const auto hiddenUnder = [&](const SnapHit& hit) {
-        return query.mesh != nullptr && hiddenBehindFaces(*query.mesh, camera, hit.point);
+        return !query.seeThrough && query.mesh != nullptr &&
+               hiddenBehindFaces(*query.mesh, camera, hit.point);
     };
 
     const auto considerHidden = [&](const SnapHit& hit, int rank, double distance,
@@ -1045,7 +1050,8 @@ SnapHit infer(const InferQuery& query)
     // projection can be only a few pixels away. The face point itself only has
     // `kRankOnFace`, so the check is the face being under the cursor at all:
     // a direction or axis guide can outrank the face without making what it
-    // hides clickable. A face hit outside the snap budget never counts.
+    // hides clickable. A face hit outside the snap budget never counts. In
+    // x-ray nothing was recorded as hidden, so this block cannot fire.
     if (!visibleFaceUnderCursor && bestRank > kRankOnEdge && bestRank != kRankOnFace &&
         hiddenRank <= kRankOnEdge) {
         bestRank = hiddenRank;

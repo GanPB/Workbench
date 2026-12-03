@@ -199,10 +199,10 @@ private:
     bool toolHasPendingAction() const;
     /// Re-uploads the document to the GPU. Requires a current context.
     void rebuildModel();
-    /// Re-uploads only when the set of highlighted faces changed.
+    /// Re-uploads only when the selected or hovered faces changed.
     void updateHighlight();
-    /// Faces to tint: the selection plus whatever the active tool hovers.
-    std::vector<int> highlightFaces() const;
+    /// Faces the active tool would act on, drawn as hover rather than selection.
+    std::vector<int> hoverFaces() const;
     /// World point under the cursor on the plane through the camera target.
     /// Used to draw the selection box at the right place on screen.
     wb::Vec3 viewPlanePoint(const QPointF& position) const;
@@ -255,7 +255,10 @@ private:
     wb::Unit unit_ = wb::Unit::Millimeter;
     ToolKind tool_ = ToolKind::None;
     wb::SnapHit hoverSnap_;
+    /// Faces drawn as held, and faces drawn as hovered. Kept apart because the
+    /// two states have to read differently on screen.
     std::vector<int> highlightedFaces_;
+    std::vector<int> hoveredFaces_;
     QTimer snapLabelTimer_;
     bool snapLabelVisible_ = false;
 

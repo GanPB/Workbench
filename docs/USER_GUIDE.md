@@ -226,6 +226,10 @@ that is itself part of an opening's boundary is still refused.
 ## Selection and Move
 
 - Click a face, edge, or vertex to replace the selection.
+- The two states look different. A selected face is filled with the palette's gold; a face the
+  cursor is over — what a click would select, push, offset or erase — keeps its own shading and is
+  stippled with dark ink instead, so what is already held never looks like what is merely under
+  the pointer.
 - Only what you can see is pickable: a face in front of an edge or a corner hides it, so clicking a
   solid's front face cannot take an edge of its back. Turn X-ray on to pick through surfaces.
 - Shift-click adds or removes an entity.

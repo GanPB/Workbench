@@ -147,7 +147,7 @@ QImage renderPreview(const QString& projectPath)
                     camera.focus(center,
                                  std::max(0.62 * glm::length(maximum - minimum), 1e-3));
 
-                    renderer.setMesh(&gl, mesh, {}, center);
+                    renderer.setMesh(&gl, mesh, {}, {}, center);
 
                     gl.glViewport(0, 0, kPreviewWidth, kPreviewHeight);
                     gl.glClearColor(0.925f, 0.945f, 0.960f, 1.0f);

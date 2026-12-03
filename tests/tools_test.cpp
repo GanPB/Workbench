@@ -1808,6 +1808,52 @@ void hiddenGeometryIsNotPicked()
           "x-ray picks the corner the face hides");
 }
 
+/// X-ray draws the faces as glass and shows the wireframe through them, so the
+/// drawing tools have to snap to what that reveals. Picking already honoured
+/// `seeThrough`; inference was the last place still treating a face as opaque.
+void xraySnapsThroughTheGlass()
+{
+    wb::Document document;
+    const Camera camera = testCamera();
+    document.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(2.0, 0.0, 0.0),
+                      wb::Vec3(2.0, 2.0, 0.0), wb::Vec3(0.0, 2.0, 0.0)});
+    document.extrudeFace(0, 1.0);
+    check(document.mesh().faceCount() == 6, "the box is built");
+
+    const wb::Vec3 hiddenEdgeMid =
+        0.5 * (wb::Vec3(0.0, 2.0, 0.0) + wb::Vec3(2.0, 2.0, 0.0));
+    const wb::Vec3 hiddenCorner(0.0, 2.0, 0.0);
+
+    // Solid: the face in front of the cursor is the snap, not the edge it hides.
+    const wb::SnapHit solid = wb::infer(queryAt(camera, document, hiddenEdgeMid));
+    check(solid.valid && solid.kind == wb::SnapKind::OnFace,
+          "a solid box snaps to the face in front of the hidden edge");
+
+    // X-ray: the same cursor reaches the edge the glass shows.
+    wb::InferQuery through = queryAt(camera, document, hiddenEdgeMid);
+    through.seeThrough = true;
+    const wb::SnapHit edge = wb::infer(through);
+    check(edge.valid && edge.kind == wb::SnapKind::Midpoint,
+          "x-ray snaps to the midpoint behind the glass");
+    check(glm::distance(edge.point, hiddenEdgeMid) < 1e-6,
+          "the x-ray snap is the hidden edge's own midpoint");
+
+    wb::InferQuery throughCorner = queryAt(camera, document, hiddenCorner);
+    throughCorner.seeThrough = true;
+    const wb::SnapHit corner = wb::infer(throughCorner);
+    check(corner.valid && corner.kind == wb::SnapKind::Endpoint,
+          "x-ray snaps to the hidden corner");
+    check(glm::distance(corner.point, hiddenCorner) < 1e-6,
+          "the x-ray snap is the corner itself");
+
+    // The drawing tools take the viewport's query, so a line can start there.
+    wb::LineTool line(document);
+    line.activate();
+    check(!line.click(throughCorner), "the first click only places the anchor");
+    check(line.hasAnchor() && glm::distance(line.anchor(), hiddenCorner) < 1e-6,
+          "a line starts on the corner the glass reveals");
+}
+
 /// A cursor in the middle of a visible face used to snap to an edge or corner
 /// behind it: the hidden tier outranked the face, so a circle started on the
 /// far corner of the box instead of where the click was.
@@ -5026,6 +5072,51 @@ void sideFaceLinesCloseTheRectangle()
     checkValid(document, "after closing a side-face rectangle from loose lines");
 }
 
+/// Reported: select a cube's top face, then push/pull a side face — the top is
+/// still selected afterwards. That is the intended behaviour: the selection is
+/// document state, not tool state, so another tool's edit leaves it alone. The
+/// part that has to be checked is that it is still the *same face*, since the
+/// push rebuilds the mesh and every index around it may have moved.
+void aPushLeavesTheSelectionOnItsOwnFace()
+{
+    wb::Document document;
+    const Camera camera = testCamera();
+    document.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(2.0, 0.0, 0.0),
+                      wb::Vec3(2.0, 2.0, 0.0), wb::Vec3(0.0, 2.0, 0.0)});
+    document.extrudeFace(0, 1.0);
+    check(document.mesh().faceCount() == 6, "the cube is built");
+
+    wb::SelectTool select(document);
+    select.activate();
+    check(select.click(queryAt(camera, document, wb::Vec3(1.0, 1.0, 1.0)), false),
+          "the top face is selected");
+    check(select.selection().size() == 1, "one face is selected, got " +
+                                              std::to_string(select.selection().size()));
+    if (select.selection().size() != 1) return;
+
+    const int selected = select.selection().front();
+    const int topId = document.mesh().faceId(selected);
+    check(document.mesh().faceNormal(selected).z > 0.99, "the selected face is the top one");
+
+    // Push the near wall out by a metre, the way the report did with a side face.
+    wb::PushPullTool push(document);
+    push.activate();
+    const wb::InferQuery wall = queryAt(camera, document, wb::Vec3(1.0, 0.0, 0.5));
+    check(!push.click(wall), "the first click only arms the wall");
+    check(push.applyDistance(1.0), "the wall pushes out");
+    checkValid(document, "after pushing a wall with the top face selected");
+
+    check(select.selection().size() == 1, "the top is still the selected face");
+    if (select.selection().size() != 1) return;
+
+    const int still = select.selection().front();
+    check(document.mesh().faceId(still) == topId,
+          "the selection kept its stable id through the push");
+    check(document.mesh().faceNormal(still).z > 0.99 &&
+              near(document.mesh().faceCenter(still).z, 1.0, 1e-6),
+          "and still resolves to the top of the cube");
+}
+
 
 int main()
 {
@@ -5074,6 +5165,7 @@ int main()
     theFaceUnderTheCursorBeatsHiddenGeometry();
     shapeOverASolidEdgeKeepsTheSolidClosed();
     hiddenGeometryIsNotPicked();
+    xraySnapsThroughTheGlass();
     toolsAbandonAHalfFinishedAction();
     pushPullOnHalfADividedTop();
     pushPullMeetsTheStep();
@@ -5121,6 +5213,7 @@ int main()
     aCameraMoveDoesNotChangeALiveDrag();
     drawnLinesTransformWithTheSelection();
     typedArcBulge();
+    aPushLeavesTheSelectionOnItsOwnFace();
 
     if (g_failures == 0) {
         std::printf("tools_test: all checks passed\n");

@@ -18,12 +18,15 @@ class QOpenGLFunctions_3_3_Core;
 class MeshRenderer {
 public:
     bool initialize(QOpenGLFunctions_3_3_Core* gl);
-    /// Faces listed here are tinted as the selection/hover cue. Positions are
+    /// `selectedFaces` are filled with the selection blue and `hoveredFaces`
+    /// with a dotted teal, so "this is held" and "a click would take this"
+    /// read differently; a face in both is drawn as selected. Positions are
     /// packed relative to `reference`, which must be the point the view matrix
     /// was built around (`Camera::viewMatrixRelative`), so the float buffers
     /// keep their precision far from the world origin.
     void setMesh(QOpenGLFunctions_3_3_Core* gl, const wb::RenderMesh& mesh,
-                 const std::vector<int>& highlightedFaces = {},
+                 const std::vector<int>& selectedFaces = {},
+                 const std::vector<int>& hoveredFaces = {},
                  const glm::dvec3& reference = glm::dvec3(0.0));
     void draw(QOpenGLFunctions_3_3_Core* gl, const glm::mat4& viewProjection);
 
@@ -31,6 +34,12 @@ public:
     /// whole wireframe of the model is visible.
     void setXray(bool on) { xray_ = on; }
     bool xray() const { return xray_; }
+
+    /// Device pixels per logical pixel of the surface. The hover stipple is
+    /// drawn in screen space, so its grid is divided by this to keep the dots
+    /// the same apparent size on a HiDPI display.
+    void setPixelScale(float scale) { pixelScale_ = scale > 0.0f ? scale : 1.0f; }
+    float pixelScale() const { return pixelScale_; }
 
     /// Screen-space decoration: tool previews and snap markers. Drawn without
     /// depth testing so the rubber band never hides behind the model.
@@ -65,4 +74,5 @@ private:
     int overlayFillVertexCount_ = 0;
 
     bool xray_ = false;
+    float pixelScale_ = 1.0f;
 };

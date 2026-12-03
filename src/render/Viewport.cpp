@@ -374,6 +374,9 @@ void Viewport::paintGL()
     // packed around it and the view matrix is built around it, so the GPU's f32
     // maths never sees a coordinate far from the model.
     const glm::mat4 viewProjection = camera_.viewProjectionRelative(renderReference_);
+    // The hover stipple is a screen-space pattern, so it needs the ratio between
+    // the surface's pixels and the widget's logical pixels.
+    meshRenderer_.setPixelScale(static_cast<float>(devicePixelRatioF()));
     grid_.draw(this, viewProjection, gridFocus, gridHeight, renderReference_);
     meshRenderer_.draw(this, viewProjection);
     meshRenderer_.drawOverlay(this, viewProjection);
@@ -610,7 +613,7 @@ void Viewport::rebuildModel()
         renderReference_ = camera_.target();
     }
 
-    meshRenderer_.setMesh(this, render, highlightedFaces_, renderReference_);
+    meshRenderer_.setMesh(this, render, highlightedFaces_, hoveredFaces_, renderReference_);
     if (borrowed) doneCurrent();
 
     emit documentChanged();
@@ -650,6 +653,7 @@ void Viewport::reloadDocument()
     document_.setActiveComponent(-1);
     selectTool_.setFaceScope({});
     highlightedFaces_.clear();
+    hoveredFaces_.clear();
     rebuildModel();
     zoomExtents();
     updateOverlay();
@@ -722,10 +726,11 @@ void Viewport::resetToolActions()
     filletTool_.activate();
 }
 
-std::vector<int> Viewport::highlightFaces() const
+std::vector<int> Viewport::hoverFaces() const
 {
-    // The selection stays tinted whichever tool is running.
-    std::vector<int> faces = selectTool_.selection();
+    // Only the hovered face goes here: the selection is its own list, tinted
+    // blue, and stays that way whichever tool is running.
+    std::vector<int> faces;
     const auto add = [&faces](int face) {
         if (face >= 0 && std::find(faces.begin(), faces.end(), face) == faces.end())
             faces.push_back(face);
@@ -753,9 +758,14 @@ std::vector<int> Viewport::highlightFaces() const
 
 void Viewport::updateHighlight()
 {
-    const std::vector<int> faces = highlightFaces();
-    if (faces == highlightedFaces_) return;
-    highlightedFaces_ = faces;
+    // The selection is the blue fill; whatever the active tool hovers is
+    // stippled over it. Both lists feed one upload, so a change in either is
+    // what triggers the redraw.
+    const std::vector<int> selected = selectTool_.selection();
+    const std::vector<int> hovered = hoverFaces();
+    if (selected == highlightedFaces_ && hovered == hoveredFaces_) return;
+    highlightedFaces_ = selected;
+    hoveredFaces_ = hovered;
     if (ready_) rebuildModel();
 }
 
@@ -781,6 +791,7 @@ void Viewport::setTool(ToolKind tool)
         scaleTool_.setSelection(selectTool_.selection(), selectTool_.edgeSelection(),
                                 selectTool_.vertexSelection(), selectTool_.segmentSelection());
     highlightedFaces_.clear();
+    hoveredFaces_.clear();
     applyToolCursor();
     rebuildModel();
     updateOverlay();
@@ -990,6 +1001,7 @@ bool Viewport::undo()
     // The undo snapshot restored the selection along with the mesh it referred
     // to, so the indices are valid again; keep it instead of clearing.
     highlightedFaces_.clear();
+    hoveredFaces_.clear();
 
     rebuildModel();
     updateOverlay();
@@ -1003,6 +1015,7 @@ bool Viewport::deleteSelection()
     if (!document_.deleteSelection()) return false;
 
     highlightedFaces_.clear();
+    hoveredFaces_.clear();
     rebuildModel();
     updateOverlay();
     emitToolStatus();
@@ -1016,6 +1029,7 @@ bool Viewport::redo()
 
     resetToolActions();
     highlightedFaces_.clear();
+    hoveredFaces_.clear();
 
     rebuildModel();
     updateOverlay();

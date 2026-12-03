@@ -80,8 +80,9 @@ struct InferQuery {
     /// the line crosses that edge, at the height the line is held at, instead of
     /// at the cursor's nearest point along the edge.
     bool allowIntersections = false;
-    /// X-ray drawing: the user is looking through the surfaces on purpose, so
-    /// picks may take geometry a face would otherwise hide.
+    /// X-ray: the user is looking through the surfaces on purpose, so both
+    /// picks and snaps may take geometry a face would otherwise hide. Without
+    /// it a face covers everything behind it.
     bool seeThrough = false;
 };
 

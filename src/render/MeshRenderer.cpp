@@ -13,16 +13,16 @@ namespace {
 const char* kSolidVertexShader = R"(#version 330 core
 layout(location = 0) in vec3 aPos;
 layout(location = 1) in vec3 aNormal;
-layout(location = 2) in float aHighlight;
+layout(location = 2) in float aMark;
 layout(location = 3) in vec4 aColor;
 uniform mat4 uViewProj;
 out vec3 vNormal;
-out float vHighlight;
+out float vMark;
 out vec4 vColor;
 void main()
 {
     vNormal = aNormal;
-    vHighlight = aHighlight;
+    vMark = aMark;
     vColor = aColor;
     gl_Position = uViewProj * vec4(aPos, 1.0);
 }
@@ -32,13 +32,14 @@ void main()
 // is how SketchUp behaves before geometry is closed.
 const char* kSolidFragmentShader = R"(#version 330 core
 in vec3 vNormal;
-in float vHighlight;
+in float vMark;
 in vec4 vColor;
 out vec4 FragColor;
 
 uniform vec3 uBaseColor;
 uniform vec3 uKeyDirection;
 uniform float uAlpha;
+uniform float uDotScale;
 
 void main()
 {
@@ -49,10 +50,26 @@ void main()
     float fill = max(dot(normal, normalize(vec3(-0.55, 0.65, 0.25))), 0.0);
     float shade = 0.60 + 0.30 * key + 0.10 * fill;
 
-    // A flat face colour replaces the default grey; the highlight tint still
-    // wins so selection stays legible on any colour.
+    // A flat face colour replaces the default grey.
     vec3 base = vColor.a > 0.5 ? vColor.rgb : uBaseColor;
-    vec3 color = mix(base * shade, vec3(0.42, 0.60, 0.92) * (0.65 + 0.35 * shade), clamp(vHighlight, 0.0, 1.0));
+    vec3 color = base * shade;
+
+    // Selection is a solid fill in the palette's gold (#D7B65B), which is warm
+    // enough to stay clear of the model's own grey without hiding the black
+    // edges drawn over it. Hover is a stipple in the palette's dark slate
+    // (#413C58): "a click would take this" has to read as ink on the face
+    // rather than as the fill that means "this is held". The dots are placed
+    // in screen space, so they keep the same size and spacing at every zoom.
+    if (vMark > 1.5) {
+        color = vec3(0.843, 0.714, 0.357) * (0.65 + 0.35 * shade);
+    } else if (vMark > 0.5) {
+        float pitch = max(uDotScale, 1.0);
+        vec2 cell = (mod(gl_FragCoord.xy, 8.0 * pitch) - 4.0 * pitch) / pitch;
+        float dots = 1.0 - smoothstep(1.1, 2.1, length(cell));
+        vec3 ink = vec3(0.255, 0.235, 0.345) * (0.70 + 0.30 * shade);
+        color = mix(color, ink, 0.10 + 0.90 * dots);
+    }
+
     FragColor = vec4(color, uAlpha);
 }
 )";
@@ -179,19 +196,34 @@ bool MeshRenderer::initialize(QOpenGLFunctions_3_3_Core* gl)
 }
 
 void MeshRenderer::setMesh(QOpenGLFunctions_3_3_Core* gl, const wb::RenderMesh& mesh,
-                           const std::vector<int>& highlightedFaces,
+                           const std::vector<int>& selectedFaces,
+                           const std::vector<int>& hoveredFaces,
                            const glm::dvec3& reference)
 {
-    // Interleave position, normal and highlight for the solid pass.
+    // Each face is marked once, then looked up per vertex: 0 plain, 1 hovered,
+    // 2 selected. Selection wins over hover, so a face being held keeps its
+    // blue fill while the cursor passes over it.
+    int faceSlots = 0;
+    for (int face : mesh.triangleFaces) faceSlots = std::max(faceSlots, face + 1);
+    std::vector<unsigned char> marks(static_cast<std::size_t>(faceSlots), 0);
+    for (int face : hoveredFaces)
+        if (face >= 0 && face < faceSlots) marks[face] = 1;
+    for (int face : selectedFaces)
+        if (face >= 0 && face < faceSlots) marks[face] = 2;
+
+    // Interleave position, normal and mark for the solid pass.
     std::vector<float> interleaved;
     interleaved.reserve(mesh.trianglePositions.size() * 11 / 3);
     const int vertices = static_cast<int>(mesh.trianglePositions.size() / 3);
     for (int i = 0; i < vertices; ++i) {
         const int triangle = i / 3;
-        const bool highlighted =
-            triangle < static_cast<int>(mesh.triangleFaces.size()) &&
-            std::find(highlightedFaces.begin(), highlightedFaces.end(),
-                      mesh.triangleFaces[triangle]) != highlightedFaces.end();
+        const int face = triangle < static_cast<int>(mesh.triangleFaces.size())
+                             ? mesh.triangleFaces[triangle]
+                             : -1;
+        const float marked =
+            face >= 0 && face < faceSlots
+                ? static_cast<float>(marks[static_cast<std::size_t>(face)])
+                : 0.0f;
 
         interleaved.push_back(static_cast<float>(mesh.trianglePositions[i * 3 + 0] - reference.x));
         interleaved.push_back(static_cast<float>(mesh.trianglePositions[i * 3 + 1] - reference.y));
@@ -199,7 +231,7 @@ void MeshRenderer::setMesh(QOpenGLFunctions_3_3_Core* gl, const wb::RenderMesh& 
         interleaved.push_back(mesh.triangleNormals[i * 3 + 0]);
         interleaved.push_back(mesh.triangleNormals[i * 3 + 1]);
         interleaved.push_back(mesh.triangleNormals[i * 3 + 2]);
-        interleaved.push_back(highlighted ? 1.0f : 0.0f);
+        interleaved.push_back(marked);
         const bool hasColor = (i * 4 + 3) < static_cast<int>(mesh.triangleColors.size());
         if (hasColor) {
             interleaved.push_back(mesh.triangleColors[i * 4 + 0]);
@@ -269,6 +301,7 @@ void MeshRenderer::draw(QOpenGLFunctions_3_3_Core* gl, const glm::mat4& viewProj
         solidProgram_.setUniformValue("uBaseColor", QVector3D(0.91f, 0.92f, 0.94f));
         solidProgram_.setUniformValue("uKeyDirection", QVector3D(0.35f, -0.55f, 0.76f));
         solidProgram_.setUniformValue("uAlpha", xray_ ? 0.25f : 1.0f);
+        solidProgram_.setUniformValue("uDotScale", pixelScale_);
 
         gl->glBindVertexArray(solidVao_);
         gl->glDrawArrays(GL_TRIANGLES, 0, solidVertexCount_);

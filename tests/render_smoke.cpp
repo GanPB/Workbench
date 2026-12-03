@@ -460,7 +460,7 @@ int main(int argc, char** argv)
         if (!preciseRenderer.initialize(&gl))
             return fail("model shaders failed to build for the precision case");
 
-        preciseRenderer.setMesh(&gl, wb::triangulate(wb::makeBox(nearMin, nearMax)), {},
+        preciseRenderer.setMesh(&gl, wb::triangulate(wb::makeBox(nearMin, nearMax)), {}, {},
                                 nearCentre);
         renderFrame(gl, grid, nearCamera, &preciseRenderer, nearCentre, false);
         const QImage nearFrame = fbo.toImage().convertToFormat(QImage::Format_RGB32);
@@ -469,7 +469,7 @@ int main(int argc, char** argv)
 
         preciseRenderer.setMesh(&gl, wb::triangulate(wb::makeBox(nearMin + shift,
                                                                  nearMax + shift)),
-                                {}, farCentre);
+                                {}, {}, farCentre);
         renderFrame(gl, grid, farCamera, &preciseRenderer, farCentre, false);
         const QImage farFrame = fbo.toImage().convertToFormat(QImage::Format_RGB32);
         farFrame.save(QStringLiteral("render_precision_far.png"));
@@ -996,14 +996,77 @@ int main(int argc, char** argv)
         } else {
             const QRgb topPixel = frame.pixel(topX, topY);
             const QRgb sidePixel = frame.pixel(sideX, sideY);
-            const int topBias = qBlue(topPixel) - qRed(topPixel);
-            const int sideBias = qBlue(sidePixel) - qRed(sidePixel);
+            // The selection fill is the palette's gold, so the selected top face
+            // is warm where the walls that are not selected keep the neutral
+            // grey of the model.
+            const int topWarmth = qRed(topPixel) - qBlue(topPixel);
+            const int sideWarmth = qRed(sidePixel) - qBlue(sidePixel);
 
-            std::printf("render_smoke: highlighted face blue bias %d, unhighlighted %d\n",
-                        topBias, sideBias);
+            std::printf("render_smoke: selected face warmth %d, unselected %d\n",
+                        topWarmth, sideWarmth);
 
-            if (topBias < 30 || topBias < sideBias + 15) {
+            if (topWarmth < 40 || topWarmth < sideWarmth + 20) {
                 std::printf("render_smoke: the selected face is not highlighted\n");
+                ok = false;
+            }
+
+            // Hover must not look like the selection: a stipple of dark ink on
+            // the face's own shading, not a solid fill. The dots are a
+            // screen-space pattern, so a small window over the face has both
+            // inked and plain pixels.
+            meshRenderer.setMesh(&gl, wb::triangulate(extruded.mesh()), {}, {topFace});
+            renderFrame(gl, grid, extrudeCamera, &meshRenderer);
+            const QImage hoverFrame = fbo.toImage().convertToFormat(QImage::Format_RGB32);
+            hoverFrame.save(QStringLiteral("render_hover.png"));
+
+            int brightest = 0;
+            for (int y = std::max(0, topY - 8); y <= std::min(kHeight - 1, topY + 8); ++y) {
+                for (int x = std::max(0, topX - 8); x <= std::min(kWidth - 1, topX + 8); ++x)
+                    brightest = std::max(brightest, luminance(hoverFrame.pixel(x, y)));
+            }
+
+            int dots = 0;
+            int sampled = 0;
+            for (int y = std::max(0, topY - 8); y <= std::min(kHeight - 1, topY + 8); ++y) {
+                for (int x = std::max(0, topX - 8); x <= std::min(kWidth - 1, topX + 8); ++x) {
+                    ++sampled;
+                    if (luminance(hoverFrame.pixel(x, y)) <= brightest - 60) ++dots;
+                }
+            }
+            std::printf("render_smoke: hovered face ink dots %d of %d px\n", dots, sampled);
+            if (dots == 0 || dots >= sampled) {
+                std::printf("render_smoke: the hovered face is not a dark stipple\n");
+                ok = false;
+            }
+
+            // The dot grid is screen-space, so it is divided by the device pixel
+            // ratio. Doubling that scale has to change the frame while keeping
+            // the stipple: that is what a HiDPI surface asks it to do.
+            meshRenderer.setPixelScale(2.0f);
+            renderFrame(gl, grid, extrudeCamera, &meshRenderer);
+            const QImage hidpiFrame = fbo.toImage().convertToFormat(QImage::Format_RGB32);
+            hidpiFrame.save(QStringLiteral("render_hover_hidpi.png"));
+            meshRenderer.setPixelScale(1.0f);
+
+            int hidpiBrightest = 0;
+            for (int y = std::max(0, topY - 8); y <= std::min(kHeight - 1, topY + 8); ++y) {
+                for (int x = std::max(0, topX - 8); x <= std::min(kWidth - 1, topX + 8); ++x)
+                    hidpiBrightest = std::max(hidpiBrightest, luminance(hidpiFrame.pixel(x, y)));
+            }
+
+            int hidpiDots = 0;
+            int changed = 0;
+            for (int y = std::max(0, topY - 8); y <= std::min(kHeight - 1, topY + 8); ++y) {
+                for (int x = std::max(0, topX - 8); x <= std::min(kWidth - 1, topX + 8); ++x) {
+                    const QRgb pixel = hidpiFrame.pixel(x, y);
+                    if (luminance(pixel) <= hidpiBrightest - 60) ++hidpiDots;
+                    if (pixel != hoverFrame.pixel(x, y)) ++changed;
+                }
+            }
+            std::printf("render_smoke: hi-dpi stipple %d dots, %d px changed\n", hidpiDots,
+                        changed);
+            if (hidpiDots == 0 || changed == 0) {
+                std::printf("render_smoke: the dot grid did not follow the pixel scale\n");
                 ok = false;
             }
         }
