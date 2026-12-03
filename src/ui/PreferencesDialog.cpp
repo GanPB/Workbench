@@ -1,5 +1,7 @@
 #include "PreferencesDialog.h"
 
+#include "ui/Language.h"
+
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDialogButtonBox>
@@ -45,6 +47,30 @@ PreferencesDialog::PreferencesDialog(const Settings& current, QWidget* parent)
     setWindowTitle(tr("Preferences"));
     setModal(true);
     defaultShortcuts_ = current.defaultShortcuts;
+
+    // --- General -------------------------------------------------------------
+    auto* generalTab = new QWidget(this);
+    auto* generalLayout = new QVBoxLayout(generalTab);
+    auto* languageBox = new QGroupBox(tr("Language"), generalTab);
+    auto* languageForm = new QFormLayout(languageBox);
+    language_ = new QComboBox(languageBox);
+    // Every language is listed by its own name: someone who cannot read the
+    // current interface still has to be able to find theirs in the list.
+    for (const wb::Language language : wb::availableLanguages())
+        language_->addItem(wb::languageName(language), wb::languageKey(language));
+    language_->setObjectName(QStringLiteral("language"));
+    const int chosenLanguage =
+        language_->findData(current.language.isEmpty() ? QStringLiteral("en") : current.language);
+    if (chosenLanguage >= 0) language_->setCurrentIndex(chosenLanguage);
+    language_->setToolTip(tr("The interface language changes the next time Workbench starts."));
+    languageForm->addRow(tr("Interface language:"), language_);
+    auto* languageNote = new QLabel(tr("The interface language changes the next time "
+                                       "Workbench starts."),
+                                   generalTab);
+    languageNote->setWordWrap(true);
+    generalLayout->addWidget(languageBox);
+    generalLayout->addWidget(languageNote);
+    generalLayout->addStretch(1);
 
     // --- Camera -------------------------------------------------------------
     auto* cameraTab = new QWidget(this);
@@ -189,12 +215,14 @@ PreferencesDialog::PreferencesDialog(const Settings& current, QWidget* parent)
         "  background: rgba(58, 96, 168, 64);"
         "  color: #1f2430;"
         "}"));
+    pageList->addItem(tr("General"));
     pageList->addItem(tr("Camera"));
     pageList->addItem(tr("Display"));
     pageList->addItem(tr("Key bindings"));
 
     auto* pages = new QStackedWidget(this);
     pages->setObjectName(QStringLiteral("preferencePageStack"));
+    pages->addWidget(generalTab);
     pages->addWidget(cameraTab);
     pages->addWidget(displayTab);
     pages->addWidget(keysTab);
@@ -239,6 +267,9 @@ void PreferencesDialog::restoreDefaults()
     referenceLines_->setChecked(false);
     cursorDot_->setChecked(false);
     if (cues_) cues_->setCurrentIndex(0);
+    if (language_)
+        language_->setCurrentIndex(
+            language_->findData(wb::languageKey(wb::Language::English)));
 
     // The shell passes the built-in keys, so the dialog does not carry a second
     // copy of the tool list that could drift from the palette.
@@ -261,6 +292,7 @@ PreferencesDialog::Settings PreferencesDialog::settings() const
     chosen.referenceLines = referenceLines_->isChecked();
     chosen.cursorDot = cursorDot_->isChecked();
     chosen.mutedSelection = cues_ && cues_->currentIndex() == 1;
+    chosen.language = language_ ? language_->currentData().toString() : QStringLiteral("en");
     for (const auto& entry : shortcutEdits_) {
         chosen.shortcuts.append(
             {entry.first, entry.second->keySequence().toString(QKeySequence::PortableText)});

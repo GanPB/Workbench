@@ -629,22 +629,23 @@ std::vector<Vec3> LineTool::referencesFor(const SnapHit& hit) const
     return lines;
 }
 
-std::string LineTool::prompt(Unit unit) const
+Prompt LineTool::prompt(Unit unit) const
 {
-    if (!hasAnchor_) return "Line: click the start point";
+    if (!hasAnchor_) return {"Line: click the start point"};
 
-    std::string text =
-        "Line: click the end point, or type a length (click here again to leave a point)";
+    Prompt prompt{"Line: click the end point, or type a length (click here again to leave a "
+                  "point)"};
     if (snap_.valid) {
         const double length = glm::distance(anchor_, snap_.point);
         if (length <= kWeldTolerance)
-            text = "Line: click again to leave a point here, or move to draw";
-        else if (length > kGeometryEpsilon)
-            text = "Line: " + formatLength(length, unit) +
-                   " - click the end point, or type a length";
+            prompt.text = "Line: click again to leave a point here, or move to draw";
+        else if (length > kGeometryEpsilon) {
+            prompt.text = "Line: %1 - click the end point, or type a length";
+            prompt.first = formatLength(length, unit);
+        }
     }
-    if (directionLocked()) text += " (direction locked, release Shift to change it)";
-    return text;
+    if (directionLocked()) prompt.suffix = "(direction locked, release Shift to change it)";
+    return prompt;
 }
 
 // ---------------------------------------------------------------------------
@@ -838,15 +839,15 @@ void RectangleTool::updatePreview()
     }
 }
 
-std::string RectangleTool::prompt(Unit unit) const
+Prompt RectangleTool::prompt(Unit unit) const
 {
     if (!hasCorner_)
-        return hasLast_ ? "Rectangle: type a new width,depth to resize the last one"
-                        : "Rectangle: click the first corner";
-    if (!snap_.valid) return "Rectangle: click the opposite corner, or type width,depth";
+        return hasLast_ ? Prompt{"Rectangle: type a new width,depth to resize the last one"}
+                        : Prompt{"Rectangle: click the first corner"};
+    if (!snap_.valid) return {"Rectangle: click the opposite corner, or type width,depth"};
 
-    return "Rectangle: " + formatLength(width(), unit) + " x " + formatLength(depth(), unit) +
-           " - click the opposite corner, or type width,depth";
+    return {"Rectangle: %1 x %2 - click the opposite corner, or type width,depth", nullptr,
+            formatLength(width(), unit), formatLength(depth(), unit)};
 }
 
 // ---------------------------------------------------------------------------
@@ -1161,18 +1162,17 @@ bool SelectTool::boxSelect(const InferQuery& query, const glm::dvec2& other, boo
     return true;
 }
 
-std::string SelectTool::prompt() const
+Prompt SelectTool::prompt() const
 {
     const Selection& current = document_.selection();
     const std::size_t count = current.faces.size() + current.edges.size() +
                               current.vertices.size() + current.points.size() +
                               current.segments.size();
     if (count == 0)
-        return "Select: click a face, edge, vertex, point, or drawn line, or drag a box";
+        return {"Select: click a face, edge, vertex, point, or drawn line, or drag a box"};
 
-    return "Select: " + std::to_string(count) +
-           (count == 1 ? " entity selected" : " entities selected") +
-           " - Shift-click to add or remove";
+    return {"Select: %n entity selected - Shift-click to add or remove", nullptr, {},
+            {}, static_cast<int>(count)};
 }
 
 // ---------------------------------------------------------------------------
@@ -1520,25 +1520,40 @@ bool MoveTool::previewDistance(double distance)
     return true;
 }
 
-std::string MoveTool::prompt(Unit unit) const
+Prompt MoveTool::prompt(Unit unit) const
 {
     const std::size_t count = faces_.size() + edges_.size() + vertexIndices_.size() +
                               pointIndices_.size() + segmentIndices_.size();
     if (count == 0 && !hasBase_)
-        return "Move: click a face, edge, vertex, point, or drawn line";
-    if (!hasBase_) return copyMode_ ? "Copy: click a base point" : "Move: click a base point";
+        return {"Move: click a face, edge, vertex, point, or drawn line"};
+    if (!hasBase_)
+        return copyMode_ ? Prompt{"Copy: click a base point"} : Prompt{"Move: click a base point"};
 
+    // The verb is part of the sentence: a language cannot glue "Move" onto a
+    // translated amount, so each state has one entry per verb.
     const std::string amount = formatLength(distance(), unit);
-    const std::string verb = copyMode_ ? "Copy: " : "Move: ";
     if (allowBelowGround_)
-        return verb + amount +
-               " freely, below the ground included - click the target point, or type a "
-               "distance";
+        return copyMode_
+                   ? Prompt{"Copy %1 freely, below the ground included - click the target point, or "
+                            "type a distance",
+                            nullptr, amount}
+                   : Prompt{"Move %1 freely, below the ground included - click the target point, or "
+                            "type a distance",
+                            nullptr, amount};
     if (snap_.point.z < base_.z - kWeldTolerance)
-        return verb + amount +
-               " down - click to drop it, type a distance, or hold Ctrl to go below the ground";
-    return verb + amount +
-           " - click the target point, type a distance, or hold Ctrl to go below the ground";
+        return copyMode_
+                   ? Prompt{"Copy %1 down - click to drop it, type a distance, or hold Ctrl to go "
+                            "below the ground",
+                            nullptr, amount}
+                   : Prompt{"Move %1 down - click to drop it, type a distance, or hold Ctrl to go "
+                            "below the ground",
+                            nullptr, amount};
+    return copyMode_ ? Prompt{"Copy %1 - click the target point, type a distance, or hold Ctrl to "
+                              "go below the ground",
+                              nullptr, amount}
+                      : Prompt{"Move %1 - click the target point, type a distance, or hold Ctrl to "
+                              "go below the ground",
+                              nullptr, amount};
 }
 
 // ---------------------------------------------------------------------------
@@ -1716,9 +1731,9 @@ bool EraserTool::click(const InferQuery& query)
     return false;
 }
 
-std::string EraserTool::prompt(Unit) const
+Prompt EraserTool::prompt(Unit) const
 {
-    return "Eraser: click a face, edge, drawn line, point, or label to remove it";
+    return {"Eraser: click a face, edge, drawn line, point, or label to remove it"};
 }
 
 // ---------------------------------------------------------------------------
@@ -1893,15 +1908,16 @@ void CircleTool::updatePreview()
     preview_.push_back(points.front());
 }
 
-std::string CircleTool::prompt(Unit unit) const
+Prompt CircleTool::prompt(Unit unit) const
 {
-    const std::string name(label_);
+    // The circle and the polygon share these sentences; `label_` is the tool name
+    // the sentence opens with, translated on its own.
     if (!hasCentre_ && hasLast_)
-        return name + ": radius " + formatLength(lastRadius_, unit) +
-               " - type a new radius to resize the last one";
-    if (!hasCentre_) return name + ": click the centre";
-    return name + ": radius " + formatLength(radius_, unit) +
-           " - click a point on the edge, or type a radius";
+        return {"%1: radius %2 - type a new radius to resize the last one", label_,
+                formatLength(lastRadius_, unit)};
+    if (!hasCentre_) return {"%1: click the centre", label_};
+    return {"%1: radius %2 - click a point on the edge, or type a radius", label_,
+            formatLength(radius_, unit)};
 }
 
 // ---------------------------------------------------------------------------
@@ -2081,12 +2097,12 @@ bool ArcTool::commit(const Vec3& bulge)
     return changed;
 }
 
-std::string ArcTool::prompt(Unit unit) const
+Prompt ArcTool::prompt(Unit unit) const
 {
     (void)unit;
-    if (!hasStart_) return "Arc: click the start";
-    if (!hasEnd_) return "Arc: click the end";
-    return "Arc: move the bulge and click, or type the bulge distance";
+    if (!hasStart_) return {"Arc: click the start"};
+    if (!hasEnd_) return {"Arc: click the end"};
+    return {"Arc: move the bulge and click, or type the bulge distance"};
 }
 
 // ---------------------------------------------------------------------------
@@ -2402,22 +2418,31 @@ bool PushPullTool::previewDistance(double distance)
     return true;
 }
 
-static std::string pushPullRefusalText(PushPullRefusal refusal);
+static const char* pushPullRefusalText(PushPullRefusal refusal);
 
-std::string PushPullTool::prompt(Unit unit) const
+Prompt PushPullTool::prompt(Unit unit) const
 {
-    if (refusal_ != PushPullRefusal::None) return pushPullRefusalText(refusal_);
+    if (refusal_ != PushPullRefusal::None) return {pushPullRefusalText(refusal_)};
     if (activeFace_ < 0) {
         if (hasLast_)
-            return "Push/Pull " + formatLength(lastDistance_, unit) +
-                   " - type a new distance to adjust the last pull";
-        return "Push/Pull: click a face to move it (Ctrl: stand a new volume on it)";
+            return {"Push/Pull %1 - type a new distance to adjust the last pull", nullptr,
+                    formatLength(lastDistance_, unit)};
+        return {"Push/Pull: click a face to move it (Ctrl: stand a new volume on it)"};
     }
 
-    const std::string action = createNew_ ? "a new volume" : "the face";
-    return "Push/Pull " + formatLength(offset_, unit) + " - " + action +
-           (targetFace_ >= 0 ? ", aligned with a face, or type a distance"
-                             : ", click to finish, or type a distance");
+    // The volume is part of each sentence, not a phrase appended to a template:
+    // a language has to be able to place it where its own grammar wants it.
+    const std::string amount = formatLength(offset_, unit);
+    if (targetFace_ >= 0)
+        return createNew_
+                   ? Prompt{"Push/Pull %1 - a new volume, aligned with a face, or type a distance",
+                            nullptr, amount}
+                   : Prompt{"Push/Pull %1 - the face, aligned with a face, or type a distance",
+                            nullptr, amount};
+    return createNew_ ? Prompt{"Push/Pull %1 - a new volume, click to finish, or type a distance",
+                              nullptr, amount}
+                      : Prompt{"Push/Pull %1 - the face, click to finish, or type a distance",
+                              nullptr, amount};
 }
 
 // ---------------------------------------------------------------------------
@@ -2616,16 +2641,16 @@ bool OffsetTool::previewDistance(double distance)
     return true;
 }
 
-std::string OffsetTool::prompt(Unit unit) const
+Prompt OffsetTool::prompt(Unit unit) const
 {
     if (activeFace_ < 0) {
         if (hasLast_)
-            return "Offset " + formatLength(lastDistance_, unit) +
-                   " - type a new distance to adjust the last offset";
-        return "Offset: click a face to offset";
+            return {"Offset %1 - type a new distance to adjust the last offset", nullptr,
+                    formatLength(lastDistance_, unit)};
+        return {"Offset: click a face to offset"};
     }
-    return "Offset: " + formatLength(distance_, unit) +
-           " - click to finish, or type a distance (negative goes inward)";
+    return {"Offset: %1 - click to finish, or type a distance (negative goes inward)", nullptr,
+            formatLength(distance_, unit)};
 }
 
 // ---------------------------------------------------------------------------
@@ -2633,11 +2658,11 @@ std::string OffsetTool::prompt(Unit unit) const
 // ---------------------------------------------------------------------------
 
 /// Why a push/pull did nothing, in the same plain voice as the fillet reasons.
-static std::string pushPullRefusalText(PushPullRefusal refusal)
+static const char* pushPullRefusalText(PushPullRefusal refusal)
 {
     switch (refusal) {
         case PushPullRefusal::None:
-            return {};
+            return "";
         case PushPullRefusal::NeighbourWouldFold:
             return "Push/Pull: refused - the faces beside it would fold over at that distance";
         case PushPullRefusal::SweepsIntoNeighbour:
@@ -2658,11 +2683,11 @@ static std::string pushPullRefusalText(PushPullRefusal refusal)
 
 /// Plain sentences for the status line. A refusal is not an error the user can
 /// see otherwise: the toolbar says what the tool is for, not what it just did.
-static std::string filletRefusalText(FilletRefusal refusal)
+static const char* filletRefusalText(FilletRefusal refusal)
 {
     switch (refusal) {
         case FilletRefusal::None:
-            return {};
+            return "";
         case FilletRefusal::BorderEdge:
             return "Fillet: refused — an open edge has no second face to round into";
         case FilletRefusal::CoplanarFaces:
@@ -2896,11 +2921,12 @@ bool FilletTool::previewRadius(double radius)
     return true;
 }
 
-std::string FilletTool::prompt(Unit unit) const
+Prompt FilletTool::prompt(Unit unit) const
 {
-    if (refusal_ != FilletRefusal::None) return filletRefusalText(refusal_);
-    if (activeEdge_ < 0) return "Fillet: click an edge to round";
-    return "Fillet: " + formatLength(radius_, unit) + " — click to commit, or type radius";
+    if (refusal_ != FilletRefusal::None) return {filletRefusalText(refusal_)};
+    if (activeEdge_ < 0) return {"Fillet: click an edge to round"};
+    return {"Fillet: %1 — click to commit, or type radius", nullptr,
+            formatLength(radius_, unit)};
 }
 
 // ---------------------------------------------------------------------------
@@ -3101,14 +3127,14 @@ bool RotateTool::previewAngle(double radians)
     return true;
 }
 
-std::string RotateTool::prompt(Unit) const
+Prompt RotateTool::prompt(Unit) const
 {
     const std::size_t count =
         faces_.size() + edges_.size() + vertexIndices_.size() + segmentIndices_.size();
-    if (count == 0 && !hasPivot_) return "Rotate: select something, then click the pivot";
-    if (!hasPivot_) return "Rotate: click the pivot (an edge or face sets the axis)";
-    return "Rotate: " + degreesText(angle_) +
-           " - click a point to set the angle, or type degrees";
+    if (count == 0 && !hasPivot_) return {"Rotate: select something, then click the pivot"};
+    if (!hasPivot_) return {"Rotate: click the pivot (an edge or face sets the axis)"};
+    return {"Rotate: %1 - click a point to set the angle, or type degrees", nullptr,
+            degreesText(angle_)};
 }
 
 // ---------------------------------------------------------------------------
@@ -3337,16 +3363,17 @@ bool ScaleTool::commitHandle()
     return applyFactors(factors_);
 }
 
-std::string ScaleTool::prompt(Unit) const
+Prompt ScaleTool::prompt(Unit) const
 {
     const std::size_t count =
         faces_.size() + edges_.size() + vertexIndices_.size() + segmentIndices_.size();
-    if (count == 0 && !hasPivot_) return "Scale: select something, then click the pivot";
-    if (!hasPivot_) return "Scale: click the pivot point";
+    if (count == 0 && !hasPivot_) return {"Scale: select something, then click the pivot"};
+    if (!hasPivot_) return {"Scale: click the pivot point"};
     if (!hasReference_)
-        return "Scale: click a reference point to set the original size, or type a factor";
-    return "Scale: " + formatNumber(factors_.x, Unit::Meter) +
-           "x - click a point to set the size, or type a factor (x,y,z for per-axis)";
+        return {"Scale: click a reference point to set the original size, or type a factor"};
+    return {"Scale: %1x - click a point to set the size, or type a factor (x,y,z for "
+            "per-axis)",
+            nullptr, formatNumber(factors_.x, Unit::Meter)};
 }
 
 // ---------------------------------------------------------------------------
@@ -3396,13 +3423,14 @@ bool TapeMeasureTool::click(const InferQuery& query)
     return changed;
 }
 
-std::string TapeMeasureTool::prompt(Unit unit) const
+Prompt TapeMeasureTool::prompt(Unit unit) const
 {
     if (!hasStart_ && measured_ > kGeometryEpsilon)
-        return "Tape Measure: " + formatLength(measured_, unit) + " - click the next start point";
-    if (!hasStart_) return "Tape Measure: click the start point";
-    return "Tape Measure: " + formatLength(distance(), unit) +
-           " - click the end point to leave a guide";
+        return {"Tape Measure: %1 - click the next start point", nullptr,
+                formatLength(measured_, unit)};
+    if (!hasStart_) return {"Tape Measure: click the start point"};
+    return {"Tape Measure: %1 - click the end point to leave a guide", nullptr,
+            formatLength(distance(), unit)};
 }
 
 // ---------------------------------------------------------------------------
@@ -3439,10 +3467,10 @@ bool TextTool::setText(const std::string& text)
     return changed;
 }
 
-std::string TextTool::prompt() const
+Prompt TextTool::prompt() const
 {
-    if (!hasAnchor_) return "Text: click the point to label";
-    return "Text: type the label and press Enter";
+    if (!hasAnchor_) return {"Text: click the point to label"};
+    return {"Text: type the label and press Enter"};
 }
 
 }  // namespace wb

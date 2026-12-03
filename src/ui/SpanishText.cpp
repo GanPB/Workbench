@@ -1,0 +1,626 @@
+#include "ui/Language.h"
+
+#include <QHash>
+
+namespace wb {
+namespace {
+
+struct Entry {
+    const char* source;
+    const char* text;
+    /// The form for a count other than one, for sources that contain `%n`.
+    const char* plural;
+};
+
+// The Spanish interface. Entries are keyed by the English string exactly as it
+// is written in the code, placeholders and all; a missing entry leaves the
+// English in place, so the table can land in pieces without breaking anything.
+// Strings that read the same in both languages (the product name, shortcut
+// text, pure symbols) are left out on purpose.
+const Entry kSpanish[] = {
+    // --- Viewport: status, prompts and context menus ------------------------
+    {"OpenGL 3.3 core is not available on this system.",
+     "OpenGL 3.3 core no está disponible en este sistema.", nullptr},
+    {"The viewport shaders failed to compile.",
+     "Los shaders de la vista no se pudieron compilar.", nullptr},
+    {"Editing component “%1”", "Editando el componente “%1”", nullptr},
+    {"Esc returns to the whole model", "Esc vuelve al modelo completo", nullptr},
+    {"Middle-drag to orbit  ·  Shift+middle-drag to pan  ·  Wheel to zoom",
+     "Botón central para orbitar  ·  Mayús + botón central para desplazar  ·  Rueda para "
+     "hacer zoom",
+     nullptr},
+    {"  ·  %1", "  ·  %1", nullptr},
+    {" (inferred)", " (inferido)", nullptr},
+    {"  ·  %1 axis locked, press the arrow again to release",
+     "  ·  eje %1 bloqueado; pulsa la flecha otra vez para soltarlo", nullptr},
+    {"  ·  selection is %1 below the ground", "  ·  la selección está %1 por debajo del suelo",
+     nullptr},
+    {"red (X)", "rojo (X)", nullptr},
+    {"green (Y)", "verde (Y)", nullptr},
+    {"blue (Z)", "azul (Z)", nullptr},
+    {"No drawing tool is active.", "No hay ninguna herramienta de dibujo activa.", nullptr},
+    {"Click the point to label first.", "Haz clic primero en el punto que quieres etiquetar.",
+     nullptr},
+    {"Type a label first.", "Escribe primero una etiqueta.", nullptr},
+    {"Tape Measure takes two clicks; there is nothing to type.",
+     "La cinta métrica usa dos clics; no hay nada que escribir.", nullptr},
+    {"Type the bulge distance.", "Escribe la distancia de curvatura.", nullptr},
+    {"Click the arc's start and end first.", "Haz clic primero en el inicio y el final del arco.",
+     nullptr},
+    {"That bulge was not usable.", "Esa curvatura no era válida.", nullptr},
+    {"Type an angle in degrees.", "Escribe un ángulo en grados.", nullptr},
+    {"Click the pivot point first.", "Haz clic primero en el punto de pivote.", nullptr},
+    {"That angle was not usable.", "Ese ángulo no era válido.", nullptr},
+    {"Type a factor, or x,y,z for per-axis scaling.",
+     "Escribe un factor, o x,y,z para escalar por ejes.", nullptr},
+    {"That factor was not usable.", "Ese factor no era válido.", nullptr},
+    {"Type a number first.", "Escribe primero un número.", nullptr},
+    {"\"%1\" is not a usable length in %2.", "«%1» no es una longitud válida en %2.", nullptr},
+    {"The line tool takes a single length.", "La herramienta de línea acepta una sola longitud.",
+     nullptr},
+    {"Click a start point first.", "Haz clic primero en un punto de inicio.", nullptr},
+    {"Type width,depth — for example 20,30 in %1, or one length for a square",
+     "Escribe ancho,profundidad — por ejemplo 20,30 en %1, o una sola longitud para un cuadrado",
+     nullptr},
+    {"Click the first corner first.", "Haz clic primero en la primera esquina.", nullptr},
+    {"Type a single radius.", "Escribe un solo radio.", nullptr},
+    {"Click the centre first.", "Haz clic primero en el centro.", nullptr},
+    {"Move takes a single distance.", "Mover acepta una sola distancia.", nullptr},
+    {"Click a base point first.", "Haz clic primero en un punto base.", nullptr},
+    {"Offset takes a single distance - negative goes inward.",
+     "Desfase acepta una sola distancia: negativa va hacia dentro.", nullptr},
+    {"Click a face first.", "Haz clic primero en una cara.", nullptr},
+    {"Fillet takes a single radius.", "El redondeo acepta un solo radio.", nullptr},
+    {"Click an edge first.", "Haz clic primero en una arista.", nullptr},
+    {"This tool takes no typed input.", "Esta herramienta no acepta datos escritos.", nullptr},
+    {"Push/Pull takes a single distance — negative pushes in.",
+     "Empujar/Tirar acepta una sola distancia: negativa empuja hacia dentro.", nullptr},
+    {"Those dimensions were not usable.", "Esas medidas no eran válidas.", nullptr},
+    {"Finish Component Edit", "Terminar edición del componente", nullptr},
+    {"Edit Label…", "Editar etiqueta…", nullptr},
+    {"Edit Label", "Editar etiqueta", nullptr},
+    {"Label:", "Etiqueta:", nullptr},
+    {"Delete Label", "Eliminar etiqueta", nullptr},
+    {"%1 faces selected", "%1 caras seleccionadas", nullptr},
+    {"Face selected", "Cara seleccionada", nullptr},
+    {"%1 edges selected", "%1 aristas seleccionadas", nullptr},
+    {"Edge selected", "Arista seleccionada", nullptr},
+    {"%1 points selected", "%1 puntos seleccionados", nullptr},
+    {"Point selected", "Punto seleccionado", nullptr},
+    {"%1 drawn lines selected", "%1 líneas dibujadas seleccionadas", nullptr},
+    {"Drawn line selected", "Línea dibujada seleccionada", nullptr},
+    {"%1 vertices selected", "%1 vértices seleccionados", nullptr},
+    {"Vertex selected", "Vértice seleccionado", nullptr},
+    {"Copy", "Copiar", nullptr},
+    {"Delete", "Eliminar", nullptr},
+    {"Move", "Mover", nullptr},
+    {"Push/Pull", "Empujar/Tirar", nullptr},
+    {"Colour…", "Color…", nullptr},
+    {"Face Colour", "Color de cara", nullptr},
+    {"Clear Colour", "Quitar color", nullptr},
+    {"Clear Selection", "Quitar selección", nullptr},
+    {"Edit Component “%1”", "Editar componente “%1”", nullptr},
+    {"Make Group", "Crear grupo", nullptr},
+    {"Make Component…", "Crear componente…", nullptr},
+    {"Zoom Extents", "Encuadrar todo", nullptr},
+    {"Reset View", "Restablecer vista", nullptr},
+    {"Groups & Components…", "Grupos y componentes…", nullptr},
+
+    // --- Groups and components panel ---------------------------------------
+    {"Groups & Components", "Grupos y componentes", nullptr},
+    {"Minimize groups and components", "Minimizar grupos y componentes", nullptr},
+    {"Select", "Seleccionar", nullptr},
+    {"Rename…", "Cambiar nombre…", nullptr},
+    {"Remove", "Quitar", nullptr},
+    {"Rename Component", "Cambiar nombre del componente", nullptr},
+    {"Rename Group", "Cambiar nombre del grupo", nullptr},
+    {"Name:", "Nombre:", nullptr},
+    {"Group · %1 — %n face(s)", "Grupo · %1 — %n cara", "Grupo · %1 — %n caras"},
+    {"Component · %1 — %n face(s)", "Componente · %1 — %n cara", "Componente · %1 — %n caras"},
+
+    // --- The shell: menus, actions and messages ----------------------------
+    {"The 3D viewport could not start.\n\n%1\n\nUpdate your graphics driver, or run on a machine "
+     "with OpenGL 3.3 support.",
+     "La vista 3D no pudo iniciarse.\n\n%1\n\nActualiza el controlador de gráficos o ejecuta "
+     "en un equipo con OpenGL 3.3.",
+     nullptr},
+    {"&New", "&Nuevo", nullptr},
+    {"Start an empty document.", "Empezar un documento vacío.", nullptr},
+    {"&Open…", "&Abrir…", nullptr},
+    {"Open a Workbench document.", "Abrir un documento de Workbench.", nullptr},
+    {"&Save", "&Guardar", nullptr},
+    {"Save the document.", "Guardar el documento.", nullptr},
+    {"E&xit", "&Salir", nullptr},
+    {"&Perspective", "&Perspectiva", nullptr},
+    {"Pa&rallel", "Pa&ralela", nullptr},
+    {"Zoom E&xtents", "Encuadrar &todo", nullptr},
+    {"&Reset View", "&Restablecer vista", nullptr},
+    {"&Properties", "Pro&piedades", nullptr},
+    {"Show the selected object's properties.",
+     "Mostrar las propiedades del objeto seleccionado.", nullptr},
+    {"G&roups & Components", "G&rupos y componentes", nullptr},
+    {"Show the document's groups and components.",
+     "Mostrar los grupos y componentes del documento.", nullptr},
+    {"&About Workbench", "&Acerca de Workbench", nullptr},
+    {"&File", "&Archivo", nullptr},
+    {"Save &As…", "Guardar &como…", nullptr},
+    {"&Edit", "&Editar", nullptr},
+    {"&Undo", "Des&hacer", nullptr},
+    {"&Redo", "&Rehacer", nullptr},
+    {"Make &Group", "A&grupar", nullptr},
+    {"&Delete", "&Eliminar", nullptr},
+    {"Select something to delete first.", "Selecciona antes algo que eliminar.", nullptr},
+    {"Deleted the selection.", "Selección eliminada.", nullptr},
+    {"&Ungroup", "Desagru&par", nullptr},
+    {"Nothing to ungroup.", "No hay nada que desagrupar.", nullptr},
+    {"Ungrouped.", "Desagrupado.", nullptr},
+    {"&View", "&Ver", nullptr},
+    {"&Settings", "A&justes", nullptr},
+    {"&X-Ray", "&Rayos X", nullptr},
+    {"Draw faces as glass so every edge and corner of the model is visible.",
+     "Dibujar las caras como cristal para que se vean todas las aristas y esquinas del modelo.",
+     nullptr},
+    {"X-ray on", "Rayos X activados", nullptr},
+    {"X-ray off", "Rayos X desactivados", nullptr},
+    {"&Reference Lines", "Líneas de &referencia", nullptr},
+    {"Show dotted alignment lines while the line tool draws a segment.",
+     "Mostrar líneas de alineación punteadas mientras la herramienta de línea dibuja un "
+     "segmento.",
+     nullptr},
+    {"Reference lines on", "Líneas de referencia activadas", nullptr},
+    {"Reference lines off", "Líneas de referencia desactivadas", nullptr},
+    {"Cursor &Dot", "Punto del &cursor", nullptr},
+    {"Put a small dot at the drawing cursor's hotspot for precise aiming.",
+     "Poner un punto pequeño en el punto activo del cursor de dibujo para apuntar con precisión.",
+     nullptr},
+    {"Cursor dot on", "Punto del cursor activado", nullptr},
+    {"Cursor dot off", "Punto del cursor desactivado", nullptr},
+    {"&Preferences...", "&Preferencias...", nullptr},
+    {"Camera speed and display options, saved for the next session.",
+     "Velocidad de cámara y opciones de visualización, guardadas para la próxima sesión.",
+     nullptr},
+    {"&Help", "A&yuda", nullptr},
+    {"Preferences saved.", "Preferencias guardadas.", nullptr},
+    {"%1 — planned for %2", "%1 — previsto para %2", nullptr},
+    {"Units:", "Unidades:", nullptr},
+    {"Millimeters", "Milímetros", nullptr},
+    {"Meters", "Metros", nullptr},
+    {"Inches", "Pulgadas", nullptr},
+    {"Unit for typed lengths and readouts. Geometry is unchanged.",
+     "Unidad para las longitudes escritas y las lecturas. La geometría no cambia.", nullptr},
+    {"Measurements:", "Medidas:", nullptr},
+    {"type 20,20", "escribe 20,20", nullptr},
+    {"Exact dimensions in millimeters, for example 20,20. You can type while drawing — no need "
+     "to click here.",
+     "Medidas exactas en milímetros, por ejemplo 20,20. Puedes escribir mientras dibujas: no "
+     "hace falta hacer clic aquí.",
+     nullptr},
+    {"Properties", "Propiedades", nullptr},
+    {"Select faces to group first.", "Selecciona antes caras para agrupar.", nullptr},
+    {"Could not group that selection.", "No se pudo agrupar esa selección.", nullptr},
+    {"Grouped %n face(s).", "Se agrupó %n cara.", "Se agruparon %n caras."},
+    {"Select faces to make a component first.",
+     "Selecciona antes caras para crear un componente.", nullptr},
+    {"Make Component", "Crear componente", nullptr},
+    {"Component", "Componente", nullptr},
+    {"Could not make a component from that selection.",
+     "No se pudo crear un componente con esa selección.", nullptr},
+    {"Component created.", "Componente creado.", nullptr},
+    {"Could not open that document.\n\n%1", "No se pudo abrir ese documento.\n\n%1", nullptr},
+    {"Could not create that project.\n\n%1", "No se pudo crear ese proyecto.\n\n%1", nullptr},
+    {"Open Workbench Document", "Abrir documento de Workbench", nullptr},
+    {"Workbench documents (*.wb);;All files (*)",
+     "Documentos de Workbench (*.wb);;Todos los archivos (*)", nullptr},
+    {"Could not save the document.\n\n%1", "No se pudo guardar el documento.\n\n%1", nullptr},
+    {"Saved %1", "Guardado %1", nullptr},
+    {"Save Workbench Document", "Guardar documento de Workbench", nullptr},
+    {"untitled.wb", "sin-titulo.wb", nullptr},
+    {"This model has unsaved changes.", "Este modelo tiene cambios sin guardar.", nullptr},
+    {"Untitled", "Sin título", nullptr},
+    {"Exact dimensions in %1. Enter applies them to the active tool.",
+     "Medidas exactas en %1. Intro las aplica a la herramienta activa.", nullptr},
+    {"Editing %1", "Editando %1", nullptr},
+    {"Parallel", "Paralela", nullptr},
+    {"Perspective", "Perspectiva", nullptr},
+    {"%1  ·  distance %2  ·  %n face(s)", "%1  ·  distancia %2  ·  %n cara",
+     "%1  ·  distancia %2  ·  %n caras"},
+    {"About Workbench", "Acerca de Workbench", nullptr},
+    {"<b>Workbench %1</b><br><br>A focused 3D sketching tool: draw, push/pull, measure.<br><br>"
+     "Line and Rectangle draw with live inference; drawing an edge across a face cuts it in two.",
+     "<b>Workbench %1</b><br><br>Una herramienta de bocetos 3D centrada en lo esencial: dibuja, "
+     "empuja y tira, mide.<br><br>Línea y Rectángulo dibujan con inferencia en vivo; dibujar una "
+     "arista sobre una cara la divide en dos.",
+     nullptr},
+
+    // --- Preferences -------------------------------------------------------
+    {"Preferences", "Preferencias", nullptr},
+    {"Speed", "Velocidad", nullptr},
+    {" deg/px", " °/px", nullptr},
+    {"How far the view turns for each pixel the middle mouse button is dragged.\nLower is calmer.",
+     "Cuánto gira la vista por cada píxel que se arrastra con el botón central.\nMás bajo, más "
+     "tranquilo.",
+     nullptr},
+    {"Orbit (middle-drag)", "Órbita (arrastrar con el botón central)", nullptr},
+    {"How far the view slides for each pixel of a Shift + middle-drag, relative to\nthe drag "
+     "distance.",
+     "Cuánto se desplaza la vista por cada píxel de Mayús + botón central, respecto a la\n"
+     "distancia arrastrada.",
+     nullptr},
+    {"Pan (Shift + middle-drag)", "Desplazar (Mayús + botón central)", nullptr},
+    {"How far one wheel notch zooms. Shift + wheel is a quarter notch\nand follows this setting "
+     "too.",
+     "Cuánto acerca un paso de rueda. Mayús + rueda es un cuarto de paso y también\nsigue este "
+     "ajuste.",
+     nullptr},
+    {"Zoom (wheel)", "Zoom (rueda)", nullptr},
+    {"Middle-drag orbits, Shift + middle-drag pans and the wheel zooms. These speeds scale each "
+     "gesture; they do not change which gesture does what.",
+     "Arrastrar con el botón central orbita, con Mayús desplaza y la rueda hace zoom. Estas "
+     "velocidades escalan cada gesto; no cambian qué hace cada gesto.",
+     nullptr},
+    {"Scene", "Escena", nullptr},
+    {"X-ray: draw faces as glass (Ctrl+Shift+X)",
+     "Rayos X: dibujar las caras como cristal (Ctrl+Shift+X)", nullptr},
+    {"Reference lines while drawing", "Líneas de referencia al dibujar", nullptr},
+    {"Cursor dot at the drawing hotspot", "Punto del cursor en el punto activo", nullptr},
+    {"Face highlight:", "Resalte de caras:", nullptr},
+    {"Cyan selection, teal hover", "Cian al seleccionar, verde azulado al pasar", nullptr},
+    {"Teal selection, cyan hover", "Verde azulado al seleccionar, cian al pasar", nullptr},
+    {"Which palette colour fills a selected face. The muted teal is the strongest contrast\n"
+     "against the model, but the edges drawn over a selected face read less clearly under it.",
+     "Qué color de la paleta rellena una cara seleccionada. El verde azulado apagado es el mayor\n"
+     "contraste contra el modelo, pero las aristas sobre una cara seleccionada se leen peor.",
+     nullptr},
+    {"These are saved with the camera speeds and key bindings when you press OK.",
+     "Se guardan con las velocidades de cámara y los atajos al pulsar Aceptar.", nullptr},
+    {"Tool", "Herramienta", nullptr},
+    {"Key", "Tecla", nullptr},
+    {"Tool keys work in the viewport. Clear a key to leave that tool to the palette alone; two "
+     "tools on the same key will make one of them unreachable.",
+     "Las teclas de herramienta funcionan en la vista. Borra una tecla para dejar esa "
+     "herramienta solo en la paleta; dos herramientas con la misma tecla harán que una no sea "
+     "alcanzable.",
+     nullptr},
+    {"Camera", "Cámara", nullptr},
+    {"Display", "Visualización", nullptr},
+    {"Key bindings", "Atajos", nullptr},
+    {"Restore Defaults", "Restaurar valores", nullptr},
+    {"Language", "Idioma", nullptr},
+    {"Interface language:", "Idioma de la interfaz:", nullptr},
+    {"The interface language changes the next time Workbench starts.",
+     "El idioma de la interfaz cambia la próxima vez que se inicie Workbench.", nullptr},
+
+    // --- Properties panel ---------------------------------------------------
+    {"Group “%1”", "Grupo “%1”", nullptr},
+    {"Component “%1”", "Componente “%1”", nullptr},
+    {"Minimize properties", "Minimizar propiedades", nullptr},
+    {"SELECTION", "SELECCIÓN", nullptr},
+    {"Nothing selected", "Nada seleccionado", nullptr},
+    {"MODEL", "MODELO", nullptr},
+    {"Faces", "Caras", nullptr},
+    {"Edges", "Aristas", nullptr},
+    {"Vertices", "Vértices", nullptr},
+    {"Drawn lines", "Líneas dibujadas", nullptr},
+    {"Guides", "Guías", nullptr},
+    {"Points", "Puntos", nullptr},
+    {"Labels", "Etiquetas", nullptr},
+    {"Groups", "Grupos", nullptr},
+    {"Components", "Componentes", nullptr},
+    {"Size", "Tamaño", nullptr},
+    {"Unit", "Unidad", nullptr},
+    {"Editing", "Edición", nullptr},
+    {"Not editing a component", "Sin editar ningún componente", nullptr},
+    {"Editing this component", "Editando este componente", nullptr},
+    {"Click a face, edge, vertex, point or drawn line to see what it measures.",
+     "Haz clic en una cara, arista, vértice, punto o línea dibujada para ver qué mide.", nullptr},
+    {"face", "cara", nullptr},
+    {"faces", "caras", nullptr},
+    {"edge", "arista", nullptr},
+    {"edges", "aristas", nullptr},
+    {"vertex", "vértice", nullptr},
+    {"vertices", "vértices", nullptr},
+    {"point", "punto", nullptr},
+    {"points", "puntos", nullptr},
+    {"drawn line", "línea dibujada", nullptr},
+    {"drawn lines", "líneas dibujadas", nullptr},
+    {"Total area: <b>%1</b>", "Área total: <b>%1</b>", nullptr},
+    {"Total length: <b>%1</b>", "Longitud total: <b>%1</b>", nullptr},
+    {"Extent: <b>%1</b>", "Extensión: <b>%1</b>", nullptr},
+    {"Below the ground: <b>%1</b>", "Bajo el suelo: <b>%1</b>", nullptr},
+    {"Length: %1", "Longitud: %1", nullptr},
+    {"Start: %1", "Inicio: %1", nullptr},
+    {"End: %1", "Fin: %1", nullptr},
+    {"Faces on this edge: %1", "Caras en esta arista: %1", nullptr},
+    {"Area: <b>%1</b>", "Área: <b>%1</b>", nullptr},
+    {"Perimeter: %1", "Perímetro: %1", nullptr},
+    {"Sides: %1", "Lados: %1", nullptr},
+    {"Openings: %1", "Huecos: %1", nullptr},
+    {"Normal: (%1, %2, %3)", "Normal: (%1, %2, %3)", nullptr},
+    {"In: <b>%1</b>", "Dentro de: <b>%1</b>", nullptr},
+    {"Position: %1", "Posición: %1", nullptr},
+    {"Faces at this point: %1", "Caras en este punto: %1", nullptr},
+
+    // --- Start window -------------------------------------------------------
+    {"New project", "Proyecto nuevo", nullptr},
+    {"Browse…", "Examinar…", nullptr},
+    {"Name", "Nombre", nullptr},
+    {"Folder", "Carpeta", nullptr},
+    {"The project is saved as a .wb file in this folder.",
+     "El proyecto se guarda como archivo .wb en esta carpeta.", nullptr},
+    {"Create project", "Crear proyecto", nullptr},
+    {"Cancel", "Cancelar", nullptr},
+    {"Choose a folder", "Elegir una carpeta", nullptr},
+    {"Give the project a name.", "Ponle un nombre al proyecto.", nullptr},
+    {"That folder does not exist. Pick an existing folder.",
+     "Esa carpeta no existe. Elige una carpeta existente.", nullptr},
+    {"A project called %1 already exists in that folder.",
+     "Ya existe un proyecto llamado %1 en esa carpeta.", nullptr},
+    {"Sketch in 3D: draw a shape, then push it into a solid.",
+     "Boceta en 3D: dibuja una forma y empújala hasta convertirla en un sólido.", nullptr},
+    {"RECENT PROJECTS", "PROYECTOS RECIENTES", nullptr},
+    {"Recent projects", "Proyectos recientes", nullptr},
+    {"No recent projects yet.\nStart a new project, or open one from your files.",
+     "Aún no hay proyectos recientes.\nCrea un proyecto nuevo o abre uno de tus archivos.",
+     nullptr},
+    {"Open project…", "Abrir proyecto…", nullptr},
+    {"A project holds everything you draw. Double-click a recent project to open it.",
+     "Un proyecto contiene todo lo que dibujas. Haz doble clic en un proyecto reciente para "
+     "abrirlo.",
+     nullptr},
+    {"START A PROJECT", "CREAR UN PROYECTO", nullptr},
+
+    // --- Tool names, also the palette's labels ---------------------------------
+    {"Select", "Seleccionar", nullptr},
+    {"Eraser", "Borrador", nullptr},
+    {"Line", "Línea", nullptr},
+    {"Rectangle", "Rectángulo", nullptr},
+    {"Circle", "Círculo", nullptr},
+    {"Arc", "Arco", nullptr},
+    {"Polygon", "Polígono", nullptr},
+    {"Move", "Mover", nullptr},
+    {"Rotate", "Girar", nullptr},
+    {"Scale", "Escalar", nullptr},
+    {"Tape Measure", "Cinta métrica", nullptr},
+    {"Offset", "Desfase", nullptr},
+    {"Fillet", "Redondeo", nullptr},
+    {"Text", "Texto", nullptr},
+
+    // --- Inference: the snap kinds ---------------------------------------------
+    {"Endpoint", "Punto final", nullptr},
+    {"Point", "Punto", nullptr},
+    {"Midpoint", "Punto medio", nullptr},
+    {"On Edge", "En arista", nullptr},
+    {"Intersection", "Intersección", nullptr},
+    {"Perpendicular", "Perpendicular", nullptr},
+    {"On Axis", "En eje", nullptr},
+    {"On Face", "En cara", nullptr},
+    {"On Guide", "En guía", nullptr},
+    {"Ground Plane", "Plano de suelo", nullptr},
+
+    // --- Drawing tools' status lines -------------------------------------------
+    {"Line: click the start point", "Línea: haz clic en el punto de inicio", nullptr},
+    {"Line: click the end point, or type a length (click here again to leave a point)",
+     "Línea: haz clic en el punto final o escribe una longitud (haz clic otra vez aquí para "
+     "dejar un punto)",
+     nullptr},
+    {"Line: click again to leave a point here, or move to draw",
+     "Línea: haz clic otra vez aquí para dejar un punto, o mueve para dibujar", nullptr},
+    {"Line: %1 - click the end point, or type a length",
+     "Línea: %1 - haz clic en el punto final o escribe una longitud", nullptr},
+    {"(direction locked, release Shift to change it)",
+     "(dirección bloqueada; suelta Mayús para cambiarla)", nullptr},
+    {"Rectangle: type a new width,depth to resize the last one",
+     "Rectángulo: escribe un nuevo ancho,profundidad para cambiar el tamaño del último",
+     nullptr},
+    {"Rectangle: click the first corner", "Rectángulo: haz clic en la primera esquina", nullptr},
+    {"Rectangle: click the opposite corner, or type width,depth",
+     "Rectángulo: haz clic en la esquina opuesta o escribe ancho,profundidad", nullptr},
+    {"Rectangle: %1 x %2 - click the opposite corner, or type width,depth",
+     "Rectángulo: %1 x %2 - haz clic en la esquina opuesta o escribe ancho,profundidad",
+     nullptr},
+    {"Select: click a face, edge, vertex, point, or drawn line, or drag a box",
+     "Seleccionar: haz clic en una cara, arista, vértice, punto o línea dibujada, o arrastra "
+     "un recuadro",
+     nullptr},
+    {"Select: %n entity selected - Shift-click to add or remove",
+     "Seleccionar: %n entidad seleccionada - Mayús+clic para añadir o quitar",
+     "Seleccionar: %n entidades seleccionadas - Mayús+clic para añadir o quitar"},
+    {"Move: click a face, edge, vertex, point, or drawn line",
+     "Mover: haz clic en una cara, arista, vértice, punto o línea dibujada", nullptr},
+    {"Copy: click a base point", "Copiar: haz clic en un punto base", nullptr},
+    {"Move: click a base point", "Mover: haz clic en un punto base", nullptr},
+    {"Copy %1 freely, below the ground included - click the target point, or type a distance",
+     "Copiar %1 libremente, incluso bajo el suelo - haz clic en el punto de destino o escribe "
+     "una distancia",
+     nullptr},
+    {"Move %1 freely, below the ground included - click the target point, or type a distance",
+     "Mover %1 libremente, incluso bajo el suelo - haz clic en el punto de destino o escribe "
+     "una distancia",
+     nullptr},
+    {"Copy %1 down - click to drop it, type a distance, or hold Ctrl to go below the ground",
+     "Copiar %1 hacia abajo - haz clic para dejarlo, escribe una distancia o mantén Ctrl "
+     "para bajar del suelo",
+     nullptr},
+    {"Move %1 down - click to drop it, type a distance, or hold Ctrl to go below the ground",
+     "Mover %1 hacia abajo - haz clic para dejarlo, escribe una distancia o mantén Ctrl "
+     "para bajar del suelo",
+     nullptr},
+    {"Copy %1 - click the target point, type a distance, or hold Ctrl to go below the ground",
+     "Copiar %1 - haz clic en el punto de destino, escribe una distancia o mantén Ctrl para "
+     "bajar del suelo",
+     nullptr},
+    {"Move %1 - click the target point, type a distance, or hold Ctrl to go below the ground",
+     "Mover %1 - haz clic en el punto de destino, escribe una distancia o mantén Ctrl para "
+     "bajar del suelo",
+     nullptr},
+    {"Eraser: click a face, edge, drawn line, point, or label to remove it",
+     "Borrador: haz clic en una cara, arista, línea dibujada, punto o etiqueta para quitarlo",
+     nullptr},
+    {"%1: radius %2 - type a new radius to resize the last one",
+     "%1: radio %2 - escribe un nuevo radio para cambiar el tamaño del último", nullptr},
+    {"%1: click the centre", "%1: haz clic en el centro", nullptr},
+    {"%1: radius %2 - click a point on the edge, or type a radius",
+     "%1: radio %2 - haz clic en un punto del borde o escribe un radio", nullptr},
+    {"Arc: click the start", "Arco: haz clic en el inicio", nullptr},
+    {"Arc: click the end", "Arco: haz clic en el final", nullptr},
+    {"Arc: move the bulge and click, or type the bulge distance",
+     "Arco: mueve la curvatura y haz clic, o escribe la distancia de curvatura", nullptr},
+    {"Push/Pull: click a face to move it (Ctrl: stand a new volume on it)",
+     "Empujar/Tirar: haz clic en una cara para moverla (Ctrl: levanta un volumen nuevo "
+     "sobre ella)",
+     nullptr},
+    {"Push/Pull %1 - type a new distance to adjust the last pull",
+     "Empujar/Tirar %1 - escribe una nueva distancia para ajustar el último empuje",
+     nullptr},
+    {"Push/Pull %1 - a new volume, aligned with a face, or type a distance",
+     "Empujar/Tirar %1 - un volumen nuevo, alineado con una cara, o escribe una distancia",
+     nullptr},
+    {"Push/Pull %1 - the face, aligned with a face, or type a distance",
+     "Empujar/Tirar %1 - la cara, alineada con una cara, o escribe una distancia", nullptr},
+    {"Push/Pull %1 - a new volume, click to finish, or type a distance",
+     "Empujar/Tirar %1 - un volumen nuevo, haz clic para terminar o escribe una distancia",
+     nullptr},
+    {"Push/Pull %1 - the face, click to finish, or type a distance",
+     "Empujar/Tirar %1 - la cara, haz clic para terminar o escribe una distancia",
+     nullptr},
+    {"Push/Pull: refused - the faces beside it would fold over at that distance",
+     "Empujar/Tirar: rechazado - las caras de al lado se plegarían a esa distancia",
+     nullptr},
+    {"Push/Pull: refused - a wall would land in the plane of a face beside it",
+     "Empujar/Tirar: rechazado - una pared quedaría en el plano de una cara de al lado",
+     nullptr},
+    {"Push/Pull: refused - the far face would land on one that is already there",
+     "Empujar/Tirar: rechazado - la cara del fondo quedaría sobre una que ya existe",
+     nullptr},
+    {"Push/Pull: refused - a recess needs a floor, which only a forward push builds",
+     "Empujar/Tirar: rechazado - un hueco necesita un fondo, que solo crea un empuje "
+     "hacia delante",
+     nullptr},
+    {"Push/Pull: refused - a face with an opening cannot be stepped yet",
+     "Empujar/Tirar: rechazado - una cara con un hueco todavía no se puede escalonar",
+     nullptr},
+    {"Push/Pull: refused - the face could not be moved",
+     "Empujar/Tirar: rechazado - la cara no se pudo mover", nullptr},
+    {"Fillet: click an edge to round", "Redondeo: haz clic en una arista para redondearla",
+     nullptr},
+    {"Fillet: %1 — click to commit, or type radius",
+     "Redondeo: %1 — haz clic para aplicarlo o escribe un radio", nullptr},
+    {"Fillet: refused — an open edge has no second face to round into",
+     "Redondeo: rechazado — una arista abierta no tiene segunda cara donde redondear",
+     nullptr},
+    {"Fillet: refused — those two faces are flat against each other",
+     "Redondeo: rechazado — esas dos caras están planas una contra otra", nullptr},
+    {"Fillet: refused — that edge is concave, so a round would dig in",
+     "Redondeo: rechazado — esa arista es cóncava, así que el redondeo se metería dentro",
+     nullptr},
+    {"Fillet: refused — the radius is too big for the faces beside it",
+     "Redondeo: rechazado — el radio es demasiado grande para las caras de al lado",
+     nullptr},
+    {"Fillet: refused — an edge on an opening cannot be rounded yet",
+     "Redondeo: rechazado — una arista de un hueco todavía no se puede redondear",
+     nullptr},
+    {"Fillet: refused — the corner at this end is already rounded",
+     "Redondeo: rechazado — la esquina de este extremo ya está redondeada", nullptr},
+    {"Fillet: refused — the corner could not be built",
+     "Redondeo: rechazado — la esquina no se pudo construir", nullptr},
+    {"Offset: click a face to offset", "Desfase: haz clic en una cara para desfasarla",
+     nullptr},
+    {"Offset %1 - type a new distance to adjust the last offset",
+     "Desfase %1 - escribe una nueva distancia para ajustar el último desfase", nullptr},
+    {"Offset: %1 - click to finish, or type a distance (negative goes inward)",
+     "Desfase: %1 - haz clic para terminar o escribe una distancia (negativa va hacia "
+     "dentro)",
+     nullptr},
+    {"Tape Measure: click the start point",
+     "Cinta métrica: haz clic en el punto de inicio", nullptr},
+    {"Tape Measure: %1 - click the next start point",
+     "Cinta métrica: %1 - haz clic en el siguiente punto de inicio", nullptr},
+    {"Tape Measure: %1 - click the end point to leave a guide",
+     "Cinta métrica: %1 - haz clic en el punto final para dejar una guía", nullptr},
+    {"Text: click the point to label",
+     "Texto: haz clic en el punto que quieres etiquetar", nullptr},
+    {"Text: type the label and press Enter", "Texto: escribe la etiqueta y pulsa Intro",
+     nullptr},
+    {"Rotate: select something, then click the pivot",
+     "Girar: selecciona algo y luego haz clic en el pivote", nullptr},
+    {"Rotate: click the pivot (an edge or face sets the axis)",
+     "Girar: haz clic en el pivote (una arista o una cara fija el eje)", nullptr},
+    {"Rotate: %1 - click a point to set the angle, or type degrees",
+     "Girar: %1 - haz clic en un punto para fijar el ángulo o escribe grados", nullptr},
+    {"Scale: select something, then click the pivot",
+     "Escalar: selecciona algo y luego haz clic en el pivote", nullptr},
+    {"Scale: click the pivot point", "Escalar: haz clic en el punto de pivote", nullptr},
+    {"Scale: click a reference point to set the original size, or type a factor",
+     "Escalar: haz clic en un punto de referencia para fijar el tamaño original o escribe "
+     "un factor",
+     nullptr},
+    {"Scale: %1x - click a point to set the size, or type a factor (x,y,z for per-axis)",
+     "Escalar: %1x - haz clic en un punto para fijar el tamaño o escribe un factor "
+     "(x,y,z para por eje)",
+     nullptr},
+};
+
+/// An English string that means different things in different places, so its
+/// Spanish depends on the context it is read from. Everything else is looked up by
+/// its English alone.
+struct ContextEntry {
+    const char* context;
+    const char* source;
+    const char* text;
+    const char* plural;
+};
+
+const ContextEntry kSpanishInContext[] = {
+    // "Parallel" is the parallel projection in the window and a snap kind in the
+    // viewport: the same English cannot read the same in both places.
+    {"Viewport", "Parallel", "En paralelo", nullptr},
+};
+
+/// The table as a map, built once. A prompt is looked up on every mouse move, so
+/// the lookup must not walk the array.
+const QHash<QString, const Entry*>& spanishIndex()
+{
+    static const QHash<QString, const Entry*> index = [] {
+        QHash<QString, const Entry*> map;
+        for (const Entry& entry : kSpanish) map.insert(QString::fromUtf8(entry.source), &entry);
+        return map;
+    }();
+    return index;
+}
+
+/// The context-specific table: a handful of entries, so a scan of it costs
+/// nothing beside the map lookup.
+const ContextEntry* spanishIn(const char* context, const QString& source)
+{
+    if (!context) return nullptr;
+    const QString wanted = QString::fromUtf8(context);
+    for (const ContextEntry& entry : kSpanishInContext) {
+        if (source != QString::fromUtf8(entry.source)) continue;
+        if (wanted != QLatin1String(entry.context)) continue;
+        return &entry;
+    }
+    return nullptr;
+}
+
+}  // namespace
+
+QString spanishText(const char* context, const QString& source, int n)
+{
+    const char* chosen = nullptr;
+    if (const ContextEntry* inContext = spanishIn(context, source))
+        chosen = (n > 1 && inContext->plural) ? inContext->plural : inContext->text;
+
+    if (!chosen) {
+        const auto found = spanishIndex().constFind(source);
+        if (found == spanishIndex().constEnd()) return {};
+        const Entry* entry = found.value();
+        chosen = (n > 1 && entry->plural) ? entry->plural : entry->text;
+    }
+
+    QString text = QString::fromUtf8(chosen);
+    // Spanish counts inflect at one, and the source carries the number itself.
+    if (n >= 0) text.replace(QStringLiteral("%n"), QString::number(n));
+    return text;
+}
+
+}  // namespace wb

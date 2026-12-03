@@ -37,6 +37,10 @@ public:
         /// of its cyan. The default keeps the cyan, which leaves the edges on a
         /// selected face readable.
         bool mutedSelection = false;
+        /// The interface language's stored key ("en", "es"). It only takes
+        /// effect the next time the app starts, because the shell's text is fixed
+        /// when its widgets are built.
+        QString language = QStringLiteral("en");
         /// Tool name and key sequence in palette order. `shortcuts` is what the
         /// dialog shows and returns; `defaultShortcuts` is what Restore Defaults
         /// puts back. Both are built by the shell, which owns the tool list.
@@ -60,6 +64,7 @@ private:
     QCheckBox* referenceLines_ = nullptr;
     QCheckBox* cursorDot_ = nullptr;
     QComboBox* cues_ = nullptr;
+    QComboBox* language_ = nullptr;
     QVector<QPair<QString, QKeySequenceEdit*>> shortcutEdits_;
     /// The built-in key per tool, kept so Restore Defaults can put them back.
     QVector<QPair<QString, QString>> defaultShortcuts_;

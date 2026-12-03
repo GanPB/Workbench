@@ -24,6 +24,11 @@
 
 namespace {
 
+// Defined below, beside the status line that uses them: the typed-input path
+// needs both to report a tool's sentence long before that point in the file.
+QString snapName(wb::SnapKind kind);
+QString promptText(const wb::Prompt& prompt);
+
 constexpr float kInk[] = {0.13f, 0.14f, 0.17f};
 
 // Screen-space marker sizes, in pixels. Filled markers remain readable at
@@ -420,7 +425,7 @@ void Viewport::paintGL()
             const QString label = showLineMeasurement
                                       ? QString::fromStdString(
                                             wb::formatLength(lineTool_.distance(), unit_))
-                                      : QString::fromLatin1(wb::snapLabel(snap.kind));
+                                      : snapName(snap.kind);
             drawCursorLabel(point, label, snapQColor(snap.kind, snap.axis));
         }
     }
@@ -1482,6 +1487,47 @@ void Viewport::updateOverlay()
     if (borrowed) doneCurrent();
 }
 
+namespace {
+
+/// The snap kinds in the interface's words. The kernel's `snapLabel` is Qt-free
+/// and returns the English a log line wants; this is what the user reads, on the
+/// cursor's label and in the status line.
+QString snapName(wb::SnapKind kind)
+{
+    switch (kind) {
+        case wb::SnapKind::Endpoint: return QCoreApplication::translate("Viewport", "Endpoint");
+        case wb::SnapKind::Point: return QCoreApplication::translate("Viewport", "Point");
+        case wb::SnapKind::Midpoint: return QCoreApplication::translate("Viewport", "Midpoint");
+        case wb::SnapKind::OnEdge: return QCoreApplication::translate("Viewport", "On Edge");
+        case wb::SnapKind::Intersection:
+            return QCoreApplication::translate("Viewport", "Intersection");
+        case wb::SnapKind::Parallel: return QCoreApplication::translate("Viewport", "Parallel");
+        case wb::SnapKind::Perpendicular:
+            return QCoreApplication::translate("Viewport", "Perpendicular");
+        case wb::SnapKind::Axis: return QCoreApplication::translate("Viewport", "On Axis");
+        case wb::SnapKind::OnFace: return QCoreApplication::translate("Viewport", "On Face");
+        case wb::SnapKind::OnGuide: return QCoreApplication::translate("Viewport", "On Guide");
+        case wb::SnapKind::None: break;
+    }
+    return QCoreApplication::translate("Viewport", "Ground Plane");
+}
+
+/// A prompt from a tool, translated. The tools are Qt-free, so the sentence
+/// arrives in English with its arguments already formatted: the placeholders are
+/// filled in the order the sentence lists them, which lets a language put them
+/// wherever its own grammar wants them.
+QString promptText(const wb::Prompt& prompt)
+{
+    QString text = QCoreApplication::translate("Viewport", prompt.text, nullptr, prompt.count);
+    if (prompt.name) text = text.arg(QCoreApplication::translate("Viewport", prompt.name));
+    if (!prompt.first.empty()) text = text.arg(QString::fromStdString(prompt.first));
+    if (!prompt.second.empty()) text = text.arg(QString::fromStdString(prompt.second));
+    if (prompt.suffix) text += QCoreApplication::translate("Viewport", prompt.suffix);
+    return text;
+}
+
+}  // namespace
+
 void Viewport::emitToolStatus()
 {
     if (tool_ == ToolKind::None) {
@@ -1490,7 +1536,7 @@ void Viewport::emitToolStatus()
         return;
     }
 
-    std::string prompt;
+    wb::Prompt prompt;
     switch (tool_) {
         case ToolKind::Select: prompt = selectTool_.prompt(); break;
         case ToolKind::Move: prompt = moveTool_.prompt(unit_); break;
@@ -1509,12 +1555,12 @@ void Viewport::emitToolStatus()
         case ToolKind::Arc: prompt = arcTool_.prompt(unit_); break;
         case ToolKind::None: break;
     }
-    QString status = QString::fromStdString(prompt);
+    QString status = promptText(prompt);
 
     const wb::SnapHit& snap = activeSnap();
     const bool lineHasDistance = tool_ == ToolKind::Line && lineTool_.hasAnchor();
     if (snap.valid && !lineHasDistance) {
-        status += tr("  ·  %1").arg(QString::fromLatin1(wb::snapLabel(snap.kind)));
+        status += tr("  ·  %1").arg(snapName(snap.kind));
         status += tr(" (inferred)");
     }
     if (axisLock_ >= 0) {
@@ -1789,7 +1835,7 @@ bool Viewport::submitMeasurement(const QString& text, QString* error)
         changed = filletTool_.applyRadius(values.front());
         // A refused fillet carries its own sentence; the generic message below
         // would throw it away.
-        if (!changed) return fail(QString::fromStdString(filletTool_.prompt(unit_)));
+        if (!changed) return fail(promptText(filletTool_.prompt(unit_)));
     } else if (tool_ == ToolKind::Eraser || tool_ == ToolKind::Select) {
         return fail(tr("This tool takes no typed input."));
     } else {
@@ -1799,7 +1845,7 @@ bool Viewport::submitMeasurement(const QString& text, QString* error)
             return fail(tr("Click a face first."));
         changed = pushPullTool_.applyDistance(values.front());
         // A refused pull carries its own sentence, like a refused fillet.
-        if (!changed) return fail(QString::fromStdString(pushPullTool_.prompt(unit_)));
+        if (!changed) return fail(promptText(pushPullTool_.prompt(unit_)));
     }
 
     if (!changed) return fail(tr("Those dimensions were not usable."));

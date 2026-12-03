@@ -462,8 +462,8 @@ void aRefusedPullKeepsTheDrag()
     check(!tool.applyDistance(-2.0), "a push through the box is refused");
     check(tool.hasFace(), "the refused pull keeps its face");
     check(tool.refusal() != wb::PushPullRefusal::None, "the refusal is recorded for the status line");
-    check(tool.prompt(wb::Unit::Meter).find("fold") != std::string::npos,
-          "the status line says why, got: " + tool.prompt(wb::Unit::Meter));
+    check(std::string(tool.prompt(wb::Unit::Meter).text).find("fold") != std::string::npos,
+          "the status line says why, got: " + std::string(tool.prompt(wb::Unit::Meter).text));
     check(document.revision() == revision, "a refused pull changes nothing");
     checkValid(document, "after a refused pull");
 
@@ -3463,7 +3463,7 @@ void filletToolRoundsAnEdge()
     tool.click(query);
     check(tool.hasEdge(), "an edge is selected again");
     check(!tool.applyRadius(5.0), "an over-large radius is refused");
-    const std::string refused = tool.prompt(wb::Unit::Millimeter);
+    const std::string refused = tool.prompt(wb::Unit::Millimeter).text;
     check(refused.find("refused") != std::string::npos,
           "the status line explains the refusal, got: " + refused);
     checkValid(document, "a refused fillet leaves the mesh valid");
@@ -3472,7 +3472,7 @@ void filletToolRoundsAnEdge()
     // the status line until the next click.
     tool.hover(query);
     check(tool.hoveredEdge() >= 0, "an edge is hovered after the refusal");
-    const std::string retry = tool.prompt(wb::Unit::Millimeter);
+    const std::string retry = tool.prompt(wb::Unit::Millimeter).text;
     check(retry.find("refused") == std::string::npos,
           "hovering a new edge clears the last refusal, got: " + retry);
 }
@@ -4691,7 +4691,7 @@ void aRefusedTypedResizeSaysWhy()
     check(tool.hasLastDistance(), "the pull can still be corrected");
 
     check(!tool.applyDistance(-4.0), "a typed correction through the box is refused");
-    const std::string prompt = tool.prompt(wb::Unit::Millimeter);
+    const std::string prompt = tool.prompt(wb::Unit::Millimeter).text;
     check(prompt.find("refused") != std::string::npos,
           "the status line explains the refusal, got: " + prompt);
     check(document.mesh().faceCount() == 6, "the refused correction left the box as it was");
@@ -4765,7 +4765,8 @@ void offsetCanBeCorrectedAfterCommit()
     check(document.mesh().faceCount() == 5, "the correction replaces rather than stacks");
     check(near(area(document), 4.0, 1e-9), "the corrected ring still tiles the face, got " +
                                                std::to_string(area(document)));
-    check(offset.prompt(wb::Unit::Millimeter).find("adjust") != std::string::npos,
+    check(std::string(offset.prompt(wb::Unit::Millimeter).text).find("adjust") !=
+              std::string::npos,
           "the prompt offers another correction");
 
     check(document.addFace({wb::Vec3(5.0, 5.0, 0.0), wb::Vec3(6.0, 5.0, 0.0),
@@ -4921,7 +4922,7 @@ void aRefusedPushSaysWhy()
     check(!tool.click(top), "the first click selects the top face");
     check(!tool.applyDistance(-2.0), "pushing the top through the box is refused");
 
-    const std::string prompt = tool.prompt(wb::Unit::Millimeter);
+    const std::string prompt = tool.prompt(wb::Unit::Millimeter).text;
     check(prompt.find("refused") != std::string::npos,
           "the status line says it was refused: " + prompt);
     check(prompt.find("fold") != std::string::npos, "and names the reason: " + prompt);

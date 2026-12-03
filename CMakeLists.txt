@@ -59,6 +59,9 @@ set(WORKBENCH_SOURCES
     src/ui/CollectionsPanel.cpp
     src/ui/PreferencesDialog.h
     src/ui/PreferencesDialog.cpp
+    src/ui/Language.h
+    src/ui/Language.cpp
+    src/ui/SpanishText.cpp
     src/ui/AppStyle.h
     src/ui/AppStyle.cpp
     src/render/Camera.h
@@ -197,6 +200,19 @@ if (BUILD_TESTING)
     endif()
 
     add_test(NAME io_test COMMAND io_test)
+
+    # The interface language: a table lookup, Qt's core only, no window.
+    add_executable(language_test
+        tests/language_test.cpp
+        src/ui/Language.h
+        src/ui/Language.cpp
+        src/ui/SpanishText.cpp
+    )
+    target_include_directories(language_test PRIVATE src)
+    target_link_libraries(language_test PRIVATE Qt6::Core)
+    workbench_warnings(language_test)
+
+    add_test(NAME language_test COMMAND language_test)
 
     # Unit parsing and formatting: pure string/number work.
     add_executable(units_test

@@ -153,4 +153,10 @@ private:
     QAction* cursorDotAct_ = nullptr;
     QAction* preferencesAct_ = nullptr;
     QAction* aboutAct_ = nullptr;
+
+    /// The interface language as stored in the settings ("en", "es"). It is read
+    /// at start and written when Preferences is accepted, but never applied to a
+    /// running window: a widget's text is fixed when the widget is built, so the
+    /// change lands at the next start.
+    QString language_ = QStringLiteral("en");
 };

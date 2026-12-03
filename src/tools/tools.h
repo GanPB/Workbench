@@ -10,6 +10,28 @@
 
 namespace wb {
 
+/// A tool's status-bar prompt. The tools are Qt-free, so the sentence stays in
+/// English here and the viewport translates it: `text` is the key for that
+/// table, and the arguments are already formatted, so a tool never needs to
+/// know the interface language.
+struct Prompt {
+    /// The sentence, with `%1`, `%2` and `%3` for `name`, `first` and `second`
+    /// in that order. A language may move them, so the sentence is translated
+    /// whole rather than assembled from pieces.
+    const char* text = "";
+    /// The tool's own name where the sentence opens with it ("Circle"), so the
+    /// name translates as a word instead of being glued into the sentence.
+    const char* name = nullptr;
+    /// Arguments, already formatted: a length with its unit, a count, a phrase.
+    std::string first{};
+    std::string second{};
+    /// The count the sentence is about, for `%n`; -1 when it has none.
+    int count = -1;
+    /// A clause that only applies in some states (a Shift lock), translated on
+    /// its own and shown after the sentence.
+    const char* suffix = nullptr;
+};
+
 /// Shared behaviour of a drawing tool: it owns a small state machine, never
 /// touches Qt or GL, and reports what it would draw so the viewport can render
 /// the preview. That keeps the tools testable without a window.
@@ -56,8 +78,9 @@ public:
     /// plane. Pairs of endpoints, drawn dashed by the viewport; they reveal the
     /// opposite midpoint and where two alignments cross.
     const std::vector<Vec3>& referenceLines() const { return reference_; }
-    /// Status text, with the live length in `unit` while a segment is pending.
-    std::string prompt(Unit unit) const;
+    /// The status line: the sentence with the live length in `unit` as an
+    /// argument while a segment is pending.
+    Prompt prompt(Unit unit) const;
 
 private:
     /// Direction the preview currently points: the arrow-key axis, else the
@@ -131,7 +154,7 @@ public:
 
     const SnapHit& snap() const { return snap_; }
     const std::vector<Vec3>& previewLines() const { return preview_; }
-    std::string prompt(Unit unit) const;
+    Prompt prompt(Unit unit) const;
 
     /// Size of the pending rectangle, zero when nothing is pending.
     double width() const { return hasCorner_ ? std::abs(planeU(cursor_) - planeU(corner_)) : 0.0; }
@@ -200,7 +223,7 @@ public:
 
     const SnapHit& snap() const { return snap_; }
     const std::vector<Vec3>& previewLines() const { return preview_; }
-    std::string prompt(Unit unit) const;
+    Prompt prompt(Unit unit) const;
 
 private:
     bool commit(double radius);
@@ -253,7 +276,7 @@ public:
 
     const SnapHit& snap() const { return snap_; }
     const std::vector<Vec3>& previewLines() const { return preview_; }
-    std::string prompt(Unit unit) const;
+    Prompt prompt(Unit unit) const;
 
 private:
     void updatePreview();
@@ -331,7 +354,7 @@ public:
     /// `query.screen` to `other`. Additive appends instead of replacing.
     bool boxSelect(const InferQuery& query, const glm::dvec2& other, bool additive);
 
-    std::string prompt() const;
+    Prompt prompt() const;
 
 private:
     bool sameSelection(const std::vector<int>& faces, const std::vector<int>& edges,
@@ -402,7 +425,7 @@ public:
     bool previewDistance(double distance);
 
     const std::vector<Vec3>& previewLines() const { return preview_; }
-    std::string prompt(Unit unit) const;
+    Prompt prompt(Unit unit) const;
 
 private:
     void updatePreview();
@@ -462,7 +485,7 @@ public:
     bool previewDistance(double distance);
 
     const std::vector<Vec3>& previewLines() const { return preview_; }
-    std::string prompt(Unit unit) const;
+    Prompt prompt(Unit unit) const;
 
 private:
     void selectFace(const InferQuery& query);
@@ -512,7 +535,7 @@ public:
     const std::vector<Vec3>& previewLines() const { return preview_; }
     /// After a refused commit this is the sentence that says why, so the status
     /// line can explain a fillet that did not happen.
-    std::string prompt(Unit unit) const;
+    Prompt prompt(Unit unit) const;
 
 private:
     void selectEdge(const InferQuery& query);
@@ -570,7 +593,7 @@ public:
     bool previewAngle(double radians);
 
     const std::vector<Vec3>& previewLines() const { return preview_; }
-    std::string prompt(Unit unit) const;
+    Prompt prompt(Unit unit) const;
 
 private:
     void updatePreview();
@@ -646,7 +669,7 @@ public:
     bool commitHandle();
 
     const std::vector<Vec3>& previewLines() const { return preview_; }
-    std::string prompt(Unit unit) const;
+    Prompt prompt(Unit unit) const;
 
 private:
     void updatePreview();
@@ -697,7 +720,7 @@ public:
 
     const SnapHit& snap() const { return snap_; }
     const std::vector<Vec3>& previewLines() const { return preview_; }
-    std::string prompt(Unit unit) const;
+    Prompt prompt(Unit unit) const;
 
 private:
     Document& document_;
@@ -726,7 +749,7 @@ public:
     bool setText(const std::string& text);
 
     const SnapHit& snap() const { return snap_; }
-    std::string prompt() const;
+    Prompt prompt() const;
 
 private:
     Document& document_;
@@ -764,7 +787,7 @@ public:
     /// The edge the eraser would remove, drawn like a tool preview so the user
     /// can see what is about to go before clicking.
     const std::vector<Vec3>& previewLines() const { return preview_; }
-    std::string prompt(Unit unit) const;
+    Prompt prompt(Unit unit) const;
 
 private:
     void findTarget(const InferQuery& query);
@@ -817,7 +840,7 @@ public:
     /// Face whose plane the push/pull is currently snapping to, or -1.
     int targetFace() const { return targetFace_; }
     const std::vector<Vec3>& previewLines() const { return preview_; }
-    std::string prompt(Unit unit) const;
+    Prompt prompt(Unit unit) const;
 
 private:
     void selectFace(const InferQuery& query);

@@ -2,11 +2,11 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
-Last updated: 2026-12-02 (session 124: the face cues take the brighter cyan and teal)
+Last updated: 2026-12-02 (session 125: the interface can be Spanish)
 Current milestone: **M1–M6 — done**, feature-complete against the v1 scope in PROJECT_GUIDE §2
 Next milestone: close the remaining 1.0 gates below, then reusable component instances
 
-## Candidate next steps (for the session after 124)
+## Candidate next steps (for the session after 125)
 
 Cheapest useful things first; nothing here is a commitment, and none of it needs a design session.
 
@@ -31,6 +31,58 @@ Cheapest useful things first; nothing here is a commitment, and none of it needs
 7. **Small move polish.** The status bar could show the height above (or depth below) the grid while
    a move is running, and a drag over the selection's own face lands within a few centimetres of a
    distant aim instead of exactly on it (session 117 limits).
+
+## Session 125 — the interface speaks Spanish
+
+Asked whether a Spanish option was realistic and, if so, for it in Preferences. It was: every
+user-visible string in the window already went through `tr()`. The work was the mechanism and the
+text. **Inside the program only** — no document, README or guide text is translated.
+
+- `ui/Language` holds the language enum, the "en"/"es" stored keys and a `QTranslator` subclass whose
+  `translate()` looks the English up in `ui/SpanishText`. A missing entry returns an empty string,
+  which makes Qt keep the English, so a partial table never blanks a label.
+- No `.qm` file and no Qt Linguist tools are involved: this Qt has no `lrelease`/`lupdate` installed.
+  When they are, the table can be exported to a `.ts` without touching a call site.
+- `main()` installs the language before the first widget exists, because Qt asks for a string while
+  the widget is built. A change therefore applies at the next start, and accepting a different
+  language in Preferences says so instead of pretending to switch live.
+- **Preferences -> General** (a new first page) holds **Interface language**, listing each language by
+  its own name. The shell stores it as `ui/language`, beside the `display/*` keys.
+- The tools stay Qt-free: `prompt()` now returns a `wb::Prompt` — the English sentence, a tool name,
+  already-formatted arguments, the count for `%n`, and an optional trailing clause — and the viewport
+  translates it. The kernel's `snapLabel` likewise feeds a viewport-side table now.
+- The palette's tool names are translated for display but still key the settings and the action map by
+  their English name, so a saved binding survives a change of language.
+- The one genuine collision — "Parallel" is both the projection and a snap kind — is what the table's
+  small context-specific set is for: the same English reads differently in the window and the viewport.
+
+### Verification
+
+```
+cmake --build build        -> succeeds, no compiler warnings
+ctest --output-on-failure  -> 7/7 passed (language_test added)
+./build/language_test      -> PASS
+./build/render_smoke       -> PASS
+XDG_CONFIG_HOME=… ui/language=es, offscreen -> starts and waits on the start window
+```
+
+A throwaway harness in /tmp (not committed) asked `spanishText` for every `tr()` string the code
+contains — 266 of them, `\u201c` escapes included — and 254 come back translated. The 12 that do not
+are on purpose: the product name, the five `Ctrl+…` strings, the two format-only strings
+(`%1 (%2)`, `%1 (1 m = %2)`), `%1%2 — Workbench`, `—`, and "General", the same word in both
+languages.
+
+### Limits
+
+- **Not seen on screen.** The app was only started headless with a Spanish settings file. How the
+  Spanish menus, panel labels, preferences pages and tool hints look — and whether a long one
+  overflows the status bar or a table column — needs a real pass, as does the restart notice.
+- The table is hand-written, so a string added to the code later stays English until it is added to
+  the table. The extractor used here lives in /tmp, not in the repo.
+- Decimal comma: `formatValue` still prints with a dot and `strtod` reads only a dot, so a Spanish
+  user's `2,5` is refused for now. Left deliberately: it changes what every readout and typed length
+  parses, and belongs with locale-aware number formatting.
+- The Preferences combo has not been seen in a running dialog, as with the face cues.
 
 ## Session 124 — the cues take the brighter palette
 

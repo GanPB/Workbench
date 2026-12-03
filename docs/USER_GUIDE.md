@@ -80,7 +80,7 @@ to draw and push/pull thin geometry reliably. Shift + wheel remains useful for a
 limit in smaller steps.
 
 How fast the view moves is adjustable in **Settings -> Preferences** (Ctrl+,), which is split into
-three tabs: **Camera**, **Display** and **Key bindings**. Each camera control names the gesture it
+four pages: **General**, **Camera**, **Display** and **Key bindings**. Each camera control names the gesture it
 govers: **Orbit (middle-drag)** is given in degrees of turn per pixel of drag, and **Pan (Shift +
 middle-drag)** and **Zoom (wheel)** are multipliers on their natural behaviour, so the Shift +
 middle-drag pan is tuned with the same Pan setting. The **Key bindings** tab lists every tool with
@@ -89,6 +89,13 @@ that tool to the palette. Everything is saved for the next session; Restore Defa
 brings back the shipped values, including the original keys. The defaults are calm, about a quarter of a degree per pixel, and the mouse distance is
 measured in screen pixels, so an orbit turns at the same rate on a scaled display as on an ordinary
 one.
+
+**General -> Interface language** switches the program's own words between English and Spanish: menus,
+panels, dialogs, the measurements box and the drawing tools' hints in the status bar. The language is
+saved with the other settings and applied the next time Workbench starts, because each of those
+widgets is worded once, when it is built; the dialog says so instead of pretending to switch live.
+Only the interface is translated — the document, its geometry and the project files are the same in
+either language, and a project can be opened, drawn and saved in both.
 
 ## Tools
 

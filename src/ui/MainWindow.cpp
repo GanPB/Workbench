@@ -579,6 +579,10 @@ void MainWindow::loadPreferences()
     viewport_->setMutedSelection(
         settings.value(QStringLiteral("display/mutedSelection"), false).toBool());
 
+    // The interface language is only read here. main() installs the translation
+    // before the widgets are built, so a change takes effect at the next start.
+    language_ = settings.value(QStringLiteral("ui/language"), QStringLiteral("en")).toString();
+
     // Tool keys: one setting per tool, by name. A tool with no saved key keeps
     // its built-in one, so an old settings file still gets a working palette.
     toolShortcuts_.clear();
@@ -604,6 +608,7 @@ void MainWindow::savePreferences() const
     settings.setValue(QStringLiteral("display/referenceLines"), referenceLinesAct_->isChecked());
     settings.setValue(QStringLiteral("display/cursorDot"), cursorDotAct_->isChecked());
     settings.setValue(QStringLiteral("display/mutedSelection"), viewport_->mutedSelection());
+    settings.setValue(QStringLiteral("ui/language"), language_);
 
     for (const ToolEntry& entry : kTools) {
         if (!entry.implemented) continue;
@@ -648,9 +653,11 @@ void MainWindow::applyToolShortcuts(const QVector<QPair<QString, QString>>& shor
         action->setShortcut(sequence);
         action->setShortcutContext(Qt::WidgetWithChildrenShortcut);
         toolShortcuts_[entry.first] = entry.second;
+        const QString toolText =
+            QCoreApplication::translate("MainWindow", entry.first.toUtf8().constData());
         action->setToolTip(sequence.isEmpty()
-                               ? entry.first
-                               : tr("%1 (%2)").arg(entry.first, sequence.toString()));
+                               ? toolText
+                               : tr("%1 (%2)").arg(toolText, sequence.toString()));
 
         // A key that was cleared and set again has to be reachable from the
         // viewport, which is the only widget the tool keys are scoped to.
@@ -670,6 +677,7 @@ void MainWindow::editPreferences()
     current.referenceLines = referenceLinesAct_->isChecked();
     current.cursorDot = cursorDotAct_->isChecked();
     current.mutedSelection = viewport_->mutedSelection();
+    current.language = language_;
     current.shortcuts = currentToolShortcuts();
     current.defaultShortcuts = defaultToolShortcuts();
 
@@ -689,8 +697,19 @@ void MainWindow::editPreferences()
     viewport_->setMutedSelection(chosen.mutedSelection);
     applyToolShortcuts(chosen.shortcuts);
 
+    const bool languageChanged = chosen.language != language_;
+    language_ = chosen.language;
+
     savePreferences();
     statusBar()->showMessage(tr("Preferences saved."), 2000);
+
+    // Only the text built from here on would change, so the dialog does not
+    // pretend the running window has switched languages: it says when.
+    if (languageChanged) {
+        QMessageBox::information(this, tr("Language"),
+                                 tr("The interface language changes the next time Workbench "
+                                    "starts."));
+    }
 }
 
 void MainWindow::showEvent(QShowEvent* event)
@@ -738,15 +757,18 @@ void MainWindow::createToolBar()
     toolGroup->setExclusive(true);
 
     for (const ToolEntry& entry : kTools) {
-        auto* action = new QAction(QString::fromUtf8(entry.name), this);
+        // The palette shows the translated name; the settings key stays the
+        // English one, so a saved binding survives a change of language.
+        const QString toolName = QString::fromUtf8(entry.name);
+        const QString toolText = QCoreApplication::translate("MainWindow", entry.name);
+        auto* action = new QAction(toolText, this);
         action->setIcon(toolIcon(entry.kind));
         if (entry.implemented) {
             action->setCheckable(true);
-            const QString toolName = QString::fromUtf8(entry.name);
             const QString key = toolShortcuts_.value(toolName, QString::fromLatin1(entry.key));
-            action->setToolTip(key.isEmpty() ? toolName
+            action->setToolTip(key.isEmpty() ? toolText
                                              : tr("%1 (%2)").arg(
-                                                   toolName, QKeySequence(key).toString()));
+                                                   toolText, QKeySequence(key).toString()));
             toolGroup->addAction(action);
             const ToolKind kind = entry.kind;
             connect(action, &QAction::triggered, this, [this, kind] { activateTool(kind); });
@@ -764,8 +786,8 @@ void MainWindow::createToolBar()
         } else {
             action->setEnabled(false);
             action->setToolTip(tr("%1 — planned for %2")
-                                   .arg(QString::fromUtf8(entry.name),
-                                        QString::fromUtf8(entry.milestone)));
+                                   .arg(QCoreApplication::translate("MainWindow", entry.name),
+                                        QCoreApplication::translate("MainWindow", entry.milestone)));
         }
         auto* button = new QToolButton(toolPalette_);
         button->setDefaultAction(action);

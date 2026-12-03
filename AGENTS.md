@@ -25,10 +25,11 @@ cmake --build build
 cd build && ctest --output-on-failure   # headless render check
 ```
 
-`ctest` runs six checks: `render_smoke` (real GL context on an offscreen surface, draws the grid and
-axes into an FBO and samples the projected pixels), `camera_test`, `kernel_test`, `tools_test`,
-`io_test` and `units_test`. Everything works with no display server. Extend `render_smoke` whenever
-you add rendering.
+`ctest` runs seven checks: `render_smoke` (real GL context on an offscreen surface, draws the grid
+and axes into an FBO and samples the projected pixels), `camera_test`, `kernel_test`, `tools_test`,
+`io_test`, `language_test` and `units_test`. Everything works with no display server. Extend
+`render_smoke` whenever you add rendering. `language_test` holds the interface's Spanish table to the
+things it must keep: a missing entry falls back to English, counts inflect, and placeholders survive.
 
 ## Rules that keep this project coherent
 

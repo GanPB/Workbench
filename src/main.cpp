@@ -1,10 +1,12 @@
 #include <QApplication>
 #include <QDialog>
 #include <QFileInfo>
+#include <QSettings>
 #include <QStringList>
 #include <QSurfaceFormat>
 
 #include "ui/AppStyle.h"
+#include "ui/Language.h"
 #include "ui/MainWindow.h"
 #include "ui/StartWindow.h"
 
@@ -51,6 +53,13 @@ int main(int argc, char** argv)
     QApplication::setApplicationName(QStringLiteral("Workbench"));
     QApplication::setApplicationVersion(QStringLiteral(WORKBENCH_VERSION));
     QApplication::setOrganizationName(QStringLiteral("Workbench"));
+
+    // Before any widget exists: Qt asks the translator for a string when the
+    // widget is built, so a language installed after this point would only reach
+    // widgets built later. Preferences therefore applies a change at next start.
+    wb::installLanguage(
+        wb::languageFromKey(QSettings().value(QStringLiteral("ui/language")).toString()));
+
     applyAppStyle(app);
 
     QString project = startupProject();
