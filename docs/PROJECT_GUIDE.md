@@ -281,7 +281,7 @@ on import/export, later.
 
 ### 7.11 The saved file carries the mesh's vertex table
 
-The `.wb` format (version 5) writes every referenced vertex once and each face lists vertex indices,
+The `.wb` format (version 6) writes every referenced vertex once and each face lists vertex indices,
 instead of writing face corners as bare coordinates. Loading therefore restores the topology the
 model actually has; nothing is welded by position. That matters because coincident-but-separate
 corners are deliberate geometry: a Ctrl push stands a volume on the face it was pulled from, and the

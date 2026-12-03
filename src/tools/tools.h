@@ -319,13 +319,13 @@ public:
     void clearSelection() { document_.selection().clear(); }
     void setSelection(const std::vector<int>& faces)
     {
-        document_.selection() = Selection{faces, {}, {}, {}, {}};
+        document_.selection() = Selection{faces, {}, {}, {}, {}, {}};
     }
     void setSelection(const std::vector<int>& faces, const std::vector<int>& edges,
                       const std::vector<int>& vertices, const std::vector<int>& points = {},
                       const std::vector<int>& segments = {})
     {
-        document_.selection() = Selection{faces, edges, vertices, points, segments};
+        document_.selection() = Selection{faces, edges, vertices, points, segments, {}};
     }
 
     const std::vector<int>& selection() const { return document_.selection().faces; }
@@ -333,6 +333,11 @@ public:
     const std::vector<int>& vertexSelection() const { return document_.selection().vertices; }
     const std::vector<int>& pointSelection() const { return document_.selection().points; }
     const std::vector<int>& segmentSelection() const { return document_.selection().segments; }
+    const std::vector<int>& textSelection() const { return document_.selection().texts; }
+    /// Selects the label with this index, or clears the label selection for -1.
+    /// Labels are picked in the viewport, which is the only place that knows
+    /// where their screen boxes and leader lines are.
+    bool selectText(int index, bool additive);
     int hoveredFace() const { return hoveredFace_; }
     int hoveredEdge() const { return hoveredEdge_; }
     int hoveredVertex() const { return hoveredVertex_; }
@@ -738,11 +743,11 @@ private:
     std::vector<Vec3> preview_;
 };
 
-/// Text: click an anchor, then type the label into the measurements box and
-/// press Enter. Labels are screen-facing and anchored in the model.
-/// Text: the first click places the point being labelled; dragging from it draws
-/// the line the label sits at the end of. The text itself is written into the box
-/// the viewport opens when the drag ends.
+/// Text: the first click places the point being labelled and the second places
+/// the far end of the line, which is where the text goes. That line is kept as
+/// the label's leader, so the text can stand clear of the geometry it names. A
+/// second click on the point itself, or typing into the measurements box after
+/// one click, places a plain label on the point. Labels are screen-facing.
 class TextTool {
 public:
     explicit TextTool(Document& document) : document_(document) {}
@@ -759,13 +764,10 @@ public:
     const Vec3& labelPosition() const { return hasLine_ ? lineEnd_ : anchor_; }
 
     void hover(const InferQuery& query);
-    /// The first click places the anchor; a click with an anchor already there
-    /// changes nothing (the box has the keyboard by then).
+    /// The first click places the anchor, the second the line's far end — which
+    /// is where the text will be typed. Always returns false: the document is
+    /// edited when the text is set, not when the point is chosen.
     bool click(const InferQuery& query);
-    /// The line being dragged from the anchor.
-    void dragTo(const Vec3& point);
-    /// Keeps the line the drag drew, if it went anywhere.
-    void endDrag();
     /// Places the label at `labelPosition()`. Empty text is refused.
     bool setText(const std::string& text);
     /// Forgets the point and the line without placing anything.

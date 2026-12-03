@@ -506,7 +506,9 @@ void Viewport::paintGL()
         const double scaleX = viewport.x > 0.0 ? width() / viewport.x : 1.0;
         const double scaleY = viewport.y > 0.0 ? height() / viewport.y : 1.0;
 
-        for (const wb::TextLabel& textLabel : document_.texts()) {
+        const std::vector<int>& selectedTexts = document_.selection().texts;
+        for (int index = 0; index < static_cast<int>(document_.texts().size()); ++index) {
+            const wb::TextLabel& textLabel = document_.texts()[index];
             glm::dvec2 projected;
             if (!camera_.project(textLabel.position, projected)) continue;
             const QPointF point(projected.x * scaleX, projected.y * scaleY);
@@ -516,13 +518,44 @@ void Viewport::paintGL()
                                    .translated(point.x() + 12.0, point.y() - 10.0)
                                    .adjusted(-4.0, -2.0, 4.0, 2.0);
 
+            // A label placed at the end of a drag keeps that line: it runs from
+            // the point being named to the text, so the text can stand clear of
+            // the geometry it describes.
+            if (textLabel.hasLeader) {
+                glm::dvec2 anchorProjected;
+                if (camera_.project(textLabel.anchor, anchorProjected)) {
+                    const QPointF start(anchorProjected.x * scaleX, anchorProjected.y * scaleY);
+                    // Dotted, like the guide the two clicks drew: the leader is an
+                    // annotation, not an edge of the model.
+                    QPen leader(QColor(96, 108, 126, 210), 1.2, Qt::DotLine);
+                    leader.setDashPattern({1.5, 2.5});
+                    painter.setPen(leader);
+                    painter.setBrush(Qt::NoBrush);
+                    painter.drawLine(start, point);
+                    painter.setPen(QPen(QColor(60, 68, 82), 1.0));
+                    painter.setBrush(QColor(255, 255, 255, 220));
+                    painter.drawEllipse(start, 2.5, 2.5);
+                }
+            } else {
+                painter.setPen(QPen(QColor(60, 68, 82), 1.0));
+                painter.setBrush(Qt::NoBrush);
+                painter.drawEllipse(point, 2.5, 2.5);
+            }
+
             painter.setPen(QPen(QColor(60, 68, 82), 1.0));
-            painter.setBrush(Qt::NoBrush);
-            painter.drawEllipse(point, 2.5, 2.5);
             painter.setBrush(QColor(255, 255, 255, 220));
             painter.drawRoundedRect(box, 3.0, 3.0);
             painter.setPen(QColor(28, 34, 44));
             painter.drawText(box, Qt::AlignCenter, label);
+
+            // The selection ring is the only feedback a label has: it has no
+            // shaded face to tint, so the box itself says it is picked.
+            if (std::find(selectedTexts.begin(), selectedTexts.end(), index) !=
+                selectedTexts.end()) {
+                painter.setPen(QPen(QColor(37, 99, 235), 1.6));
+                painter.setBrush(Qt::NoBrush);
+                painter.drawRoundedRect(box.adjusted(-3.0, -3.0, 3.0, 3.0), 5.0, 5.0);
+            }
         }
     }
 
@@ -779,6 +812,10 @@ void Viewport::setTool(ToolKind tool)
     // Leaving the line tool after only its first click: that click marked a spot,
     // so it stays as a point instead of vanishing with the action.
     if (tool_ == ToolKind::Line) lineTool_.commitPendingPoint();
+    // Switching tools closes a label box that is still open, keeping what was
+    // typed: changing tools is not a cancel, and the box would otherwise sit
+    // over the next tool's canvas.
+    if (tool != ToolKind::Text && textEditor_ && !textEditor_->isHidden()) commitTextEditor();
     resetToolActions();
     tool_ = tool;
     // Move, Rotate and Scale work on the current selection; picking it up front
@@ -1404,11 +1441,15 @@ void Viewport::updateOverlay()
             appendAnchor(tapeTool_.start());
         if (tool_ == ToolKind::Text && textTool_.hasAnchor()) {
             appendAnchor(textTool_.anchor());
-            if (textTool_.hasLine()) {
-                // The line the label will sit at the end of, and the end itself.
-                appendDashedLine(textTool_.anchor(), textTool_.lineEnd(),
-                                 glm::vec3(0.45f, 0.52f, 0.66f));
-                const wb::Vec3 end = textTool_.lineEnd();
+            // Between the two clicks the line follows the cursor as a dotted
+            // guide, so the second click lands on a line already drawn; once it
+            // has landed the line is fixed and the box opens over its end.
+            const bool previewing = !textTool_.hasLine() && textTool_.snap().valid;
+            const wb::Vec3 end =
+                textTool_.hasLine() ? textTool_.lineEnd() : textTool_.snap().point;
+            if ((textTool_.hasLine() || previewing) &&
+                glm::distance(end, textTool_.anchor()) > wb::kWeldTolerance) {
+                appendDashedLine(textTool_.anchor(), end, glm::vec3(0.45f, 0.52f, 0.66f));
                 appendPointMarker(end, kAnchorMarkerPixels * camera_.worldPerPixelAt(end),
                                   viewNormal, glm::vec3(0.86f, 0.47f, 0.10f));
             }
@@ -1910,14 +1951,19 @@ void Viewport::beginTextEditor()
     textEditor_->show();
     textEditor_->raise();
     textEditor_->setFocus(Qt::OtherFocusReason);
+    emit textEntryChanged(true);
 }
 
 void Viewport::commitTextEditor()
 {
-    if (!textEditor_ || !textEditor_->isVisible()) return;
+    // "Open" is isHidden() being false, not isVisible(): the box is a child of
+    // the viewport, so a window that is not mapped — minimised, or hidden in a
+    // test — would otherwise swallow the text the user just typed.
+    if (!textEditor_ || textEditor_->isHidden()) return;
 
     const QString text = textEditor_->text().trimmed();
     textEditor_->hide();
+    emit textEntryChanged(false);
     if (!text.isEmpty() && textTool_.setText(text.toStdString())) rebuildModel();
     textTool_.clearPending();
     updateHighlight();
@@ -2008,7 +2054,14 @@ void Viewport::mousePressEvent(QMouseEvent* event)
             case ToolKind::Rotate: changed = rotateTool_.click(query); break;
             case ToolKind::Scale: changed = scaleTool_.click(query); break;
             case ToolKind::TapeMeasure: changed = tapeTool_.click(query); break;
-            case ToolKind::Text: changed = textTool_.click(query); break;
+            case ToolKind::Text: {
+                // Two clicks: the first is the point, the second the far end of
+                // the line the text sits at, and the box opens on release.
+                const bool hadPoint = textTool_.hasAnchor();
+                changed = textTool_.click(query);
+                textAwaitingEditor_ = hadPoint && textTool_.hasAnchor();
+                break;
+            }
             case ToolKind::Line: changed = lineTool_.click(query); break;
             case ToolKind::Rectangle: changed = rectangleTool_.click(query); break;
             case ToolKind::Circle: changed = circleTool_.click(query); break;
@@ -2019,12 +2072,6 @@ void Viewport::mousePressEvent(QMouseEvent* event)
             case ToolKind::Offset: changed = offsetTool_.click(query); break;
             case ToolKind::Fillet: changed = filletTool_.click(query); break;
             case ToolKind::None: break;
-        }
-        if (tool_ == ToolKind::Text && textTool_.hasAnchor()) {
-            // The press placed the point; the same gesture keeps going, so a drag
-            // draws the line the label will sit at the end of.
-            textDragging_ = true;
-            textTool_.dragTo(textTool_.anchor());
         }
         if (changed) rebuildModel();
         emit measurementReset();
@@ -2137,23 +2184,15 @@ void Viewport::mouseMoveEvent(QMouseEvent* event)
 
     hoverTool(event->position());
 
-    if (tool_ == ToolKind::Text && textDragging_ && textTool_.snap().valid) {
-        textTool_.dragTo(textTool_.snap().point);
-        updateOverlay();
-        emitToolStatus();
-        update();
-    }
-
     QOpenGLWidget::mouseMoveEvent(event);
 }
 
 void Viewport::mouseReleaseEvent(QMouseEvent* event)
 {
-    // The text drag ends here: the line stops where the pointer is, and the box
-    // for the label opens at its end.
-    if (event->button() == Qt::LeftButton && tool_ == ToolKind::Text && textDragging_) {
-        textDragging_ = false;
-        textTool_.endDrag();
+    // A text click decides on release, like a selection: the second click has
+    // already placed the far end of the line, and the box opens over it.
+    if (event->button() == Qt::LeftButton && tool_ == ToolKind::Text && textAwaitingEditor_) {
+        textAwaitingEditor_ = false;
         beginTextEditor();
         updateOverlay();
         emitToolStatus();
@@ -2177,10 +2216,19 @@ void Viewport::mouseReleaseEvent(QMouseEvent* event)
         if (boxSelecting_) {
             applyBoxSelect(event->position());
         } else {
-            if (selectTool_.click(inferQueryAt(event->position()), boxAdditive_))
-                emit selectionChanged();
-            updateHighlight();
-            emitToolStatus();
+            // A label is drawn over the model it annotates, so its box and its
+            // leader are picked before the face behind them.
+            const int label = textLabelAt(event->position());
+            if (label >= 0) {
+                if (selectTool_.selectText(label, boxAdditive_)) emit selectionChanged();
+                updateHighlight();
+                emitToolStatus();
+            } else {
+                if (selectTool_.click(inferQueryAt(event->position()), boxAdditive_))
+                    emit selectionChanged();
+                updateHighlight();
+                emitToolStatus();
+            }
         }
 
         selecting_ = false;
@@ -2219,6 +2267,23 @@ int Viewport::textLabelAt(const QPointF& position) const
                                .translated(point.x() + 12.0, point.y() - 10.0)
                                .adjusted(-6.0, -4.0, 6.0, 4.0);
         if (box.contains(position)) return index;
+
+        // The leader counts as part of the label, so clicking the dotted line
+        // picks the same label as clicking its box.
+        if (!label.hasLeader) continue;
+        glm::dvec2 anchorProjected;
+        if (!camera_.project(label.anchor, anchorProjected)) continue;
+        const QPointF start(anchorProjected.x * scaleX, anchorProjected.y * scaleY);
+        const QPointF direction = point - start;
+        const double lengthSquared = QPointF::dotProduct(direction, direction);
+        double t = 0.0;
+        if (lengthSquared > 0.0) {
+            t = QPointF::dotProduct(position - start, direction) / lengthSquared;
+            t = t < 0.0 ? 0.0 : (t > 1.0 ? 1.0 : t);
+        }
+        const QPointF nearest = start + direction * t;
+        if (std::hypot(position.x() - nearest.x(), position.y() - nearest.y()) <= 6.0)
+            return index;
     }
     return -1;
 }

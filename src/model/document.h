@@ -20,11 +20,14 @@ struct Selection {
     /// A line drawn on a face without reaching its boundary stays loose, so
     /// this is how the user can still pick it back up and delete it.
     std::vector<int> segments;
+    /// Labels, by index into `Document::texts()`. A label has no geometry of its
+    /// own, so this is the only way to pick one and delete it.
+    std::vector<int> texts;
 
     bool empty() const
     {
         return faces.empty() && edges.empty() && vertices.empty() && points.empty() &&
-               segments.empty();
+               segments.empty() && texts.empty();
     }
     void clear()
     {
@@ -33,13 +36,22 @@ struct Selection {
         vertices.clear();
         points.clear();
         segments.clear();
+        texts.clear();
     }
 };
 
-/// A screen-facing text label anchored at a point in the model.
+/// A screen-facing text label. `position` is where the text sits; `anchor` is the
+/// point in the model it describes, joined to the text by a leader line when
+/// `hasLeader` is set — which is what a label placed at the end of a drag has.
 struct TextLabel {
     Vec3 position{0.0};
     std::string text;
+    Vec3 anchor{0.0};
+    bool hasLeader = false;
+
+    /// Where the leader starts: the point being described, or the text itself
+    /// for a label that sits on its point and has no line.
+    const Vec3& leaderStart() const { return hasLeader ? anchor : position; }
 };
 
 /// A flat group: a named set of faces that select, move, rotate and scale as
@@ -172,6 +184,10 @@ public:
 
     /// Text: a screen-facing label anchored at a model point.
     bool addText(const Vec3& position, const std::string& text);
+    /// A label whose text sits at `position` and is joined to `anchor` by a
+    /// leader line, so it can stand clear of the geometry it names. Coincident
+    /// points make an ordinary label with no line.
+    bool addText(const Vec3& anchor, const Vec3& position, const std::string& text);
     bool eraseText(int index);
     /// Rewrites a label's text or moves its anchor, as one undo step.
     bool setText(int index, const std::string& text);

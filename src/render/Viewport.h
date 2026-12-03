@@ -170,6 +170,10 @@ signals:
     /// shell shows in its warning colour instead of the ordinary grey.
     void toolStatusChanged(const QString& status, bool alert);
 
+    /// Whether the box a text label is typed into is open. The shell stands its
+    /// single-key tool shortcuts down while it is, so letters reach the label.
+    void textEntryChanged(bool open);
+
     /// Emitted when the GL context or shaders could not be brought up, so the
     /// shell can say so instead of showing an empty window.
     void initializationFailed(const QString& reason);
@@ -312,6 +316,7 @@ private:
     /// The label being typed, in a box over the viewport. Null until the first
     /// text is drawn.
     QLineEdit* textEditor_ = nullptr;
-    /// A text drag is in progress: the line is being drawn from its point.
-    bool textDragging_ = false;
+    /// The second text click has landed: the box for the label opens when the
+    /// button comes back up.
+    bool textAwaitingEditor_ = false;
 };

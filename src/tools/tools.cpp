@@ -1006,6 +1006,36 @@ void SelectTool::hover(const InferQuery& query)
     setHovered(face >= 0 && inScope(face) ? SelectionKind::Face : SelectionKind::None, face);
 }
 
+bool SelectTool::selectText(int index, bool additive)
+{
+    Selection& current = document_.selection();
+    if (index < 0 || index >= static_cast<int>(document_.texts().size())) {
+        if (current.texts.empty()) return false;
+        current.texts.clear();
+        return true;
+    }
+
+    if (!additive) {
+        // Faces, lines and points all give way to the label: clicking one thing
+        // replaces what was selected, whatever kind it was.
+        const bool unchanged = current.faces.empty() && current.edges.empty() &&
+                               current.vertices.empty() && current.points.empty() &&
+                               current.segments.empty() && current.texts.size() == 1 &&
+                               current.texts.front() == index;
+        if (unchanged) return false;
+        current.clear();
+        current.texts = {index};
+        return true;
+    }
+
+    const auto found = std::find(current.texts.begin(), current.texts.end(), index);
+    if (found != current.texts.end())
+        current.texts.erase(found);
+    else
+        current.texts.push_back(index);
+    return true;
+}
+
 bool SelectTool::click(const InferQuery& query, bool additive)
 {
     hover(query);
@@ -1042,8 +1072,11 @@ bool SelectTool::click(const InferQuery& query, bool additive)
         const std::vector<int> segments = hoveredKind_ == SelectionKind::Segment
                                               ? std::vector<int>{hoveredSegment_}
                                               : std::vector<int>{};
-        if (sameSelection(faces, edges, vertices, points, segments)) return false;
-        current = Selection{faces, edges, vertices, points, segments};
+        // A label selected before this click makes it a change even when the
+        // geometry being picked is the same as last time.
+        if (current.texts.empty() && sameSelection(faces, edges, vertices, points, segments))
+            return false;
+        current = Selection{faces, edges, vertices, points, segments, {}};
         return true;
     }
 
@@ -1159,7 +1192,7 @@ bool SelectTool::boxSelect(const InferQuery& query, const glm::dvec2& other, boo
     }
 
     if (sameSelection(hits, {}, {}, pointHits, segmentHits)) return false;
-    current = Selection{hits, {}, {}, pointHits, segmentHits};
+    current = Selection{hits, {}, {}, pointHits, segmentHits, {}};
     return true;
 }
 
@@ -3498,29 +3531,25 @@ void TextTool::hover(const InferQuery& query)
 bool TextTool::click(const InferQuery& query)
 {
     hover(query);
-    if (hasAnchor_ || !snap_.valid) return false;
+    if (!snap_.valid) return false;
 
-    anchor_ = snap_.point;
-    lineEnd_ = anchor_;
-    hasAnchor_ = true;
-    return false;
-}
-
-void TextTool::dragTo(const Vec3& point)
-{
-    if (!hasAnchor_) return;
-    if (glm::distance(point, anchor_) <= kWeldTolerance) {
-        hasLine_ = false;
+    if (!hasAnchor_) {
+        anchor_ = snap_.point;
         lineEnd_ = anchor_;
-        return;
+        hasAnchor_ = true;
+        return false;
     }
-    lineEnd_ = point;
-    hasLine_ = true;
-}
 
-void TextTool::endDrag()
-{
-    if (!hasLine_) lineEnd_ = anchor_;
+    // The second click ends the line. Landing back on the point is allowed and
+    // makes a label with no leader, the same as typing into the measurements box.
+    if (glm::distance(snap_.point, anchor_) > kWeldTolerance) {
+        lineEnd_ = snap_.point;
+        hasLine_ = true;
+    } else {
+        lineEnd_ = anchor_;
+        hasLine_ = false;
+    }
+    return false;
 }
 
 void TextTool::clearPending()
@@ -3533,7 +3562,10 @@ bool TextTool::setText(const std::string& text)
 {
     if (!hasAnchor_ || text.empty()) return false;
 
-    const bool changed = document_.addText(labelPosition(), text);
+    // The line is part of the label, not just the gesture: it is stored as the
+    // leader so the text keeps its distance from the point it describes.
+    const bool changed =
+        hasLine_ ? document_.addText(anchor_, lineEnd_, text) : document_.addText(anchor_, text);
     clearPending();
     return changed;
 }
@@ -3541,7 +3573,7 @@ bool TextTool::setText(const std::string& text)
 Prompt TextTool::prompt() const
 {
     if (!hasAnchor_) return {"Text: click the point to label"};
-    if (!hasLine_) return {"Text: drag to place the label"};
+    if (!hasLine_) return {"Text: click where the label goes"};
     return {"Text: type the label and press Enter"};
 }
 

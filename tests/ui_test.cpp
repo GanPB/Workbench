@@ -1,10 +1,14 @@
 #include <QAction>
 #include <QApplication>
 #include <QCoreApplication>
+#include <QKeyEvent>
+#include <QLineEdit>
+#include <QMouseEvent>
 #include <QSettings>
 #include <QStatusBar>
 #include <QTemporaryDir>
 #include <QToolBar>
+#include <QToolButton>
 
 #include <cstdio>
 #include <string>
@@ -73,6 +77,92 @@ int main(int argc, char** argv)
     check(window.openProject(path), "the window opens that document");
     check(window.viewport()->document().mesh().faceCount() == 0,
           "the opened document is the empty one that was written");
+
+    // Selecting the Text tool used to take every tool key away for as long as the
+    // tool ran, so it could only be left with the mouse. The keys must stand down
+    // only while a label's box is open.
+    QAction* textAction = nullptr;
+    QAction* selectAction = nullptr;
+    for (QToolButton* button : window.findChildren<QToolButton*>()) {
+        QAction* action = button->defaultAction();
+        if (!action) continue;
+        if (action->text().contains(QStringLiteral("Text"))) textAction = action;
+        if (action->text().contains(QStringLiteral("Select"))) selectAction = action;
+    }
+    check(textAction != nullptr && selectAction != nullptr,
+          "the palette offers Text and Select");
+    if (textAction && selectAction) {
+        const QKeySequence selectKey = selectAction->shortcut();
+        check(!selectKey.isEmpty(), "Select has a key to switch to it");
+        textAction->trigger();
+        check(window.viewport()->tool() == ToolKind::Text, "the Text tool is running");
+        check(selectAction->shortcut() == selectKey,
+              "choosing Text leaves the other tool keys alone");
+    }
+
+    // The text tool's gesture, driven through the viewport's own mouse handling:
+    // the first click places the point, the second the far end of the line, and
+    // the box opens over that second click. Nothing in tools_test reaches this
+    // wiring, and the window is never shown, so the box is checked for having
+    // been shown rather than for painting.
+    Viewport* viewport = window.viewport();
+    viewport->resize(800, 600);
+    viewport->setTool(ToolKind::Text);
+
+    const auto clickAt = [viewport](const QPointF& at) {
+        QMouseEvent press(QEvent::MouseButtonPress, at, at, Qt::LeftButton, Qt::LeftButton,
+                          Qt::NoModifier);
+        QCoreApplication::sendEvent(viewport, &press);
+        QMouseEvent release(QEvent::MouseButtonRelease, at, at, Qt::LeftButton, Qt::NoButton,
+                            Qt::NoModifier);
+        QCoreApplication::sendEvent(viewport, &release);
+    };
+
+    const QPointF firstAt(400.0, 300.0);
+    const QPointF secondAt(520.0, 340.0);
+    clickAt(firstAt);
+    check(viewport->findChild<QLineEdit*>(QStringLiteral("textEditor")) == nullptr,
+          "the first click only places the point");
+    clickAt(secondAt);
+
+    QLineEdit* editor = viewport->findChild<QLineEdit*>(QStringLiteral("textEditor"));
+    check(editor != nullptr, "releasing the text drag makes a box for the label");
+    if (editor) {
+        check(!editor->isHidden(), "the box is shown when the drag ends");
+
+        // The box is centred on the end of the line, not on the point the drag
+        // started from.
+        const QPoint centre = editor->geometry().center();
+        check(qAbs(centre.x() - secondAt.x()) <= 24 && qAbs(centre.y() - secondAt.y()) <= 24,
+              "the box opens at the end of the line");
+        check(qAbs(centre.x() - firstAt.x()) > 24, "the box is not at the line's start");
+
+        editor->setText(QStringLiteral("Plate"));
+        QKeyEvent enter(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier);
+        QCoreApplication::sendEvent(editor, &enter);
+
+        check(viewport->document().texts().size() == 1, "Enter places the label");
+        check(viewport->document().texts().size() == 1 &&
+                  viewport->document().texts().front().text == std::string("Plate"),
+              "the label is the text that was typed");
+        check(viewport->document().texts().size() == 1 &&
+                  viewport->document().texts().front().hasLeader,
+              "the label keeps the line as its leader");
+        check(editor->isHidden(), "the box closes once the label is placed");
+    }
+
+    // A label is a hit target under the Select tool, so it can be picked and
+    // deleted like geometry. The click lands on the label's point, which is the
+    // end of its leader line — the one part of it that projects to an exact
+    // screen position, whatever font metrics the box uses.
+    viewport->setTool(ToolKind::Select);
+    clickAt(secondAt);
+    check(viewport->document().selection().texts.size() == 1,
+          "clicking the label's box selects it");
+    check(viewport->deleteSelection(), "Delete removes the selected label");
+    check(viewport->document().texts().empty(), "the label is gone");
+    check(viewport->undo(), "the delete is one undo step");
+    check(viewport->document().texts().size() == 1, "undo brings the label back");
 
     if (failures == 0) std::printf("ui_test: all checks passed\n");
     return failures == 0 ? 0 : 1;

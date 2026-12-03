@@ -32,6 +32,7 @@ wb::Document makeDocument()
     document.addEdge(wb::Vec3(9.0, 0.0, 0.0), wb::Vec3(11.0, 0.0, 0.0));
     document.addGuide(wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(0.0, 0.0, 2.0));
     document.addText(wb::Vec3(1.0, 1.5, 0.0), "Front door");
+    document.addText(wb::Vec3(4.0, 1.0, 0.0), wb::Vec3(4.0, 3.0, 0.0), "Name plate");
     document.addPoint(wb::Vec3(5.0, 5.0, 1.0));
     document.setFaceColors({0}, wb::Vec3(0.2, 0.7, 0.3));
     document.createGroup({0}, "Walls 2");
@@ -95,7 +96,15 @@ void roundTrip()
     if (!loaded.guides().empty())
         check(near(loaded.guides()[0].b.z, 2.0), "the guide keeps its endpoints");
 
-    check(loaded.texts().size() == 1, "the text label comes back");
+    check(loaded.texts().size() == 2, "the text labels come back");
+    if (loaded.texts().size() == 2) {
+        check(loaded.texts()[1].hasLeader, "a label keeps its leader line");
+        check(near(loaded.texts()[1].anchor.x, 4.0) && near(loaded.texts()[1].anchor.y, 1.0),
+              "the leader starts where it did");
+        check(near(loaded.texts()[1].position.x, 4.0) &&
+                  near(loaded.texts()[1].position.y, 3.0),
+              "and the text keeps the point it was dragged to");
+    }
     if (!loaded.texts().empty()) {
         check(loaded.texts()[0].text == "Front door", "the label text keeps its spaces, got \"" +
                                                           loaded.texts()[0].text + "\"");

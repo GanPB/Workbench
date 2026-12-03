@@ -14,7 +14,8 @@
 namespace wb {
 namespace {
 
-constexpr int kFormatVersion = 5;
+// 6 adds the leader line's start as a second point on a text entry.
+constexpr int kFormatVersion = 6;
 
 /// The path handed in is UTF-8, which is what QString::toStdString() produces.
 /// Building the filesystem path from char8_t keeps that meaning on Windows too,
@@ -144,9 +145,15 @@ bool saveDocument(const Document& document, std::ostream& out, std::string* erro
         out << "guide " << guide.a.x << ' ' << guide.a.y << ' ' << guide.a.z << ' ' << guide.b.x
             << ' ' << guide.b.y << ' ' << guide.b.z << "\n";
 
-    for (const TextLabel& label : document.texts())
+    // A label writes the text's point and its leader's start. A label with no
+    // leader repeats its own position, so the reader needs no extra flag and a
+    // label whose text happens to start with a word like "leader" is safe.
+    for (const TextLabel& label : document.texts()) {
+        const Vec3& start = label.leaderStart();
         out << "text " << label.position.x << ' ' << label.position.y << ' ' << label.position.z
-            << ' ' << cleanText(label.text) << "\n";
+            << ' ' << start.x << ' ' << start.y << ' ' << start.z << ' '
+            << cleanText(label.text) << "\n";
+    }
 
     // Points drawn on their own are coordinates and nothing else: no topology
     // refers to them, so they need no vertex table of their own.
@@ -309,11 +316,18 @@ bool loadDocument(Document& document, std::istream& in, std::string* error)
         } else if (kind == "text") {
             Vec3 position;
             if (!parsePoint(stream, &position)) return bad("malformed text position.");
+            // From version 6 the line's start follows; older files have the text
+            // straight after the position and no leader to restore.
+            Vec3 anchor = position;
+            if (version >= 6 && !parsePoint(stream, &anchor))
+                return bad("malformed text leader.");
             std::string text;
             std::getline(stream, text);
             text = trimLeft(text);
             if (text.empty()) return bad("a text label is empty.");
-            if (!loaded.addText(position, text)) return bad("a text label is empty.");
+            const bool added = version >= 6 ? loaded.addText(anchor, position, text)
+                                            : loaded.addText(position, text);
+            if (!added) return bad("a text label is empty.");
         } else if (kind == "facecolor") {
             int ordinal = 0;
             Vec3 color;

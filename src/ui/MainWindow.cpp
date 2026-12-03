@@ -78,6 +78,25 @@ const ToolEntry kTools[] = {
     {"Text", "", true, ToolKind::Text, "X"},
 };
 
+/// Takes the single-key tool shortcuts away and gives them back. A label can
+/// contain any letter, so they stand down while its box is open — and only then:
+/// selecting the Text tool must still leave every tool key working, or the tool
+/// could only be left with the mouse.
+void setToolShortcutsSuspended(const QList<QAction*>& actions, bool suspended)
+{
+    for (QAction* action : actions) {
+        if (suspended) {
+            if (!action->shortcut().isEmpty()) {
+                action->setProperty("wbShortcut", action->shortcut().toString());
+                action->setShortcut(QKeySequence());
+            }
+        } else if (action->property("wbShortcut").isValid()) {
+            action->setShortcut(QKeySequence(action->property("wbShortcut").toString()));
+            action->setProperty("wbShortcut", QVariant());
+        }
+    }
+}
+
 /// The palette's icons: Lucide's outlines, drawn in their own 24 x 24 space the
 /// way the command bar's are, so the two bars share one icon family and neither
 /// needs a resource bundle.
@@ -294,6 +313,10 @@ MainWindow::MainWindow(QWidget* parent)
     refreshProperties();
     connect(viewport_, &Viewport::toolStatusChanged, this,
             [this](const QString& status, bool alert) { showStatusMessage(status, 0, alert); });
+    // Only the label box takes the letters: with the Text tool selected but no
+    // box open, the tool keys switch tools like they do anywhere else.
+    connect(viewport_, &Viewport::textEntryChanged, this,
+            [this](bool open) { setToolShortcutsSuspended(shortcutActions_, open); });
 
     // SketchUp's value control box: typing over the canvas goes into the
     // measurements box without clicking it first.
@@ -875,20 +898,9 @@ void MainWindow::activateTool(ToolKind tool)
     viewport_->setTool(tool);
     viewport_->setFocus();
 
-    // Text labels can contain any letter, so the single-key tool shortcuts have
-    // to stand down while that tool runs; the actions themselves stay enabled so
-    // the toolbar can still switch away.
-    for (QAction* action : shortcutActions_) {
-        if (tool == ToolKind::Text) {
-            if (!action->shortcut().isEmpty()) {
-                action->setProperty("wbShortcut", action->shortcut().toString());
-                action->setShortcut(QKeySequence());
-            }
-        } else if (action->property("wbShortcut").isValid()) {
-            action->setShortcut(QKeySequence(action->property("wbShortcut").toString()));
-            action->setProperty("wbShortcut", QVariant());
-        }
-    }
+    // Leaving the Text tool gives back any keys a label box took away; while the
+    // tool is merely selected they were never taken (textEntryChanged above).
+    if (tool != ToolKind::Text) setToolShortcutsSuspended(shortcutActions_, false);
 }
 
 void MainWindow::createBottomBar()

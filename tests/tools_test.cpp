@@ -4546,7 +4546,7 @@ void selectionBelowTheGroundIsMeasured()
 
     std::vector<int> faces;
     for (int face = 0; face < document.mesh().faceCount(); ++face) faces.push_back(face);
-    document.selection() = wb::Selection{faces, {}, {}, {}, {}};
+    document.selection() = wb::Selection{faces, {}, {}, {}, {}, {}};
     check(document.selectionLowestZ(&lowest) && near(lowest, 0.0, 1e-9),
           "a box standing on the ground is at z 0, got " + std::to_string(lowest));
 
@@ -4565,7 +4565,7 @@ void selectionBelowTheGroundIsMeasured()
     check(tool.snap().point.z < tool.base().z - 0.5, "Ctrl takes the box under the floor");
     check(tool.click(queryAtScreen(camera, document, below)), "the move down commits");
 
-    document.selection() = wb::Selection{faces, {}, {}, {}, {}};
+    document.selection() = wb::Selection{faces, {}, {}, {}, {}, {}};
     check(document.selectionLowestZ(&lowest) && lowest < -0.5,
           "the moved box is below the ground, z " + std::to_string(lowest));
 }
@@ -5027,8 +5027,8 @@ void theArcPassesThroughItsBulgePoint()
     check(atBulgePoint, "the arc passes through the bulge point that was clicked");
 }
 
-/// The text tool takes a point and then a line, and writes the label where the
-/// line ends. A click that drew no line keeps the label on the point itself.
+/// The text tool takes two clicks: the point being labelled, then the far end of
+/// the line the label sits at. Clicking the point twice keeps the label on it.
 void textTakesAPointAndALine()
 {
     wb::Document document;
@@ -5040,15 +5040,19 @@ void textTakesAPointAndALine()
           "the point to label is placed");
     check(tool.hasAnchor() && !tool.hasLine(), "the tool holds the point");
 
-    tool.dragTo(wb::Vec3(3.0, 2.0, 0.0));
-    check(tool.hasLine(), "the drag draws a line");
-    tool.endDrag();
+    check(!tool.click(queryAt(camera, document, wb::Vec3(3.0, 2.0, 0.0))),
+          "the second click places the line's end");
+    check(tool.hasLine(), "the second click draws a line");
     check(tool.setText("Door"), "the typed label is placed");
 
     check(document.texts().size() == 1, "one label is in the document");
     check(near(document.texts()[0].position.x, 3.0, 1e-9) &&
               near(document.texts()[0].position.y, 2.0, 1e-9),
           "the label sits at the end of the line");
+    check(document.texts()[0].hasLeader, "the line is kept as the label's leader");
+    check(near(document.texts()[0].anchor.x, 1.0, 1e-9) &&
+              near(document.texts()[0].anchor.y, 1.0, 1e-9),
+          "the leader starts at the point that was clicked");
     check(document.texts()[0].text == "Door", "with the text that was typed");
 
     check(!tool.click(queryAt(camera, document, wb::Vec3(0.0, 0.0, 0.0))),
@@ -5057,6 +5061,30 @@ void textTakesAPointAndALine()
     check(near(document.texts()[1].position.x, 0.0, 1e-9) &&
               near(document.texts()[1].position.y, 0.0, 1e-9),
           "and that one sits on the point");
+    check(!document.texts()[1].hasLeader, "a click with no drag has no leader line");
+}
+
+/// A label has no shape of its own, so the selection is what lets Delete reach
+/// it: selecting one, toggling it off and deleting the rest as one step.
+void labelsSelectAndDelete()
+{
+    wb::Document document;
+    document.addText(wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(2.0, 1.0, 0.0), "Door");
+
+    wb::SelectTool select(document);
+    select.activate();
+    check(select.selectText(0, false), "a label can be selected");
+    check(document.selection().texts.size() == 1 && document.selection().texts.front() == 0,
+          "the label is the selection");
+    check(!select.selectText(0, false), "selecting it again changes nothing");
+    check(select.selectText(0, true), "a shift-click toggles the label off");
+    check(document.selection().texts.empty(), "and nothing is selected");
+
+    check(select.selectText(0, false), "the label selects again");
+    check(document.deleteSelection(), "Delete removes the selected label");
+    check(document.texts().empty(), "the label is gone");
+    check(document.undo(), "the delete is one undo step");
+    check(document.texts().size() == 1, "undo brings the label back");
 }
 
 /// A push/pull the kernel refuses says why, the way a refused fillet does.
@@ -5371,6 +5399,7 @@ int main()
     typedArcBulge();
     theArcPassesThroughItsBulgePoint();
     textTakesAPointAndALine();
+    labelsSelectAndDelete();
     aPushLeavesTheSelectionOnItsOwnFace();
 
     if (g_failures == 0) {

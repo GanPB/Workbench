@@ -1012,6 +1012,26 @@ bool Document::addText(const Vec3& position, const std::string& text)
     return true;
 }
 
+bool Document::addText(const Vec3& anchor, const Vec3& position, const std::string& text)
+{
+    if (text.empty()) return false;
+
+    const Snapshot before = snapshot();
+    TextLabel label;
+    label.position = position;
+    label.text = text;
+    // Only a label that was dragged away from its point has a line: one placed
+    // on the point itself keeps the plain look it always had.
+    if (glm::distance(anchor, position) > kWeldTolerance) {
+        label.anchor = anchor;
+        label.hasLeader = true;
+    }
+    texts_.push_back(label);
+    record(before);
+    touch();
+    return true;
+}
+
 bool Document::eraseText(int index)
 {
     if (index < 0 || index >= static_cast<int>(texts_.size())) return false;
@@ -1052,8 +1072,11 @@ bool Document::deleteSelection()
     if (selection_.empty()) return false;
 
     const SelectionIds ids = selectionIds();
+    // Labels have no stable id to carry: they are indices into a list only this
+    // edit shortens, and it erases them from the back like points and lines.
+    const std::vector<int> textOrdinals = selection_.texts;
     if (ids.faces.empty() && ids.edges.empty() && ids.vertices.empty() && ids.points.empty() &&
-        ids.segments.empty())
+        ids.segments.empty() && textOrdinals.empty())
         return false;
 
     const Snapshot before = snapshot();
@@ -1173,6 +1196,18 @@ bool Document::deleteSelection()
         changed = true;
     }
 
+    // Labels the same way: back to front, so the ordinals that have not been
+    // reached yet still point at their own labels, and one Delete on several is
+    // still a single undo step.
+    std::vector<int> labels = textOrdinals;
+    std::sort(labels.begin(), labels.end());
+    for (auto it = labels.rbegin(); it != labels.rend(); ++it) {
+        const int index = *it;
+        if (index < 0 || index >= static_cast<int>(texts_.size())) continue;
+        texts_.erase(texts_.begin() + index);
+        changed = true;
+    }
+
     if (!changed) return false;
 
     // Points and drawn lines are gone by now, so they are not part of the remap:
@@ -1182,6 +1217,9 @@ bool Document::deleteSelection()
     surviving.points.clear();
     surviving.segments.clear();
     reconcileEntities(surviving);
+    // A label that was just removed cannot stay selected; the survivor remap has
+    // no label ordinals to rebuild from, and the indices shifted as they went.
+    selection_.texts.clear();
     record(before);
     touch();
     return true;

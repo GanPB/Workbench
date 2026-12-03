@@ -2,7 +2,7 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
-Last updated: 2026-12-03 (session 140: CI builds the Windows installer)
+Last updated: 2026-12-03 (session 146: a label can be picked and deleted)
 Current milestone: **M1–M6 — done**, feature-complete against the v1 scope in PROJECT_GUIDE §2
 The project is version **1.0.0** and has an install and packaging target. The Linux CI run is
 green (confirmed by the user).
@@ -33,6 +33,221 @@ distant aim instead of exactly on it (session 117 limits).
 6. **Prove the Windows installer.** It is configured (session 129) and CI now builds it (session
 140), but no run has produced one yet: the first green `installer` job is the proof. If CPack's
 NSIS step fails, its log is the whole diagnosis.
+
+## Session 146 — a label can be picked and deleted
+
+A label had no selection at all. The eraser and the right-click menu could reach one, but the Select
+tool could not, so Delete did nothing to a label and nothing showed which one was chosen.
+
+- **Selection.** `Selection` gained `texts`, indices into `Document::texts()`, counted by `empty()`
+  and `clear()`. `SelectTool::selectText(index, additive)` sets, replaces or toggles one, and the
+  geometry click now only treats an identical pick as "no change" when no label is selected —
+  otherwise clicking the same face as last time would leave the label selected and report nothing.
+- **Picking.** The viewport hit-tests labels before the model. `textLabelAt` already found the text
+  box and now also finds the leader within 6 px of the line, so either end of an annotation picks
+  it; the Select click tries that first and falls through to geometry.
+- **Deleting.** `Document::deleteSelection` erases selected labels from the back, like points and
+  drawn lines, inside the same undo step as any geometry deleted with them, then clears the label
+  selection because the ordinals shifted under it.
+- **Feedback.** A selected label draws a blue rounded ring around its box. It has no shaded face to
+  tint, so the box is the only thing that can say it is picked.
+
+### Verification
+
+- Build clean, `ctest` 8/8. The `Selection{…}` initialisers in `tools_test` and `tools.cpp` gained
+  the empty `texts` argument, so the build stays free of `-Wmissing-field-initializers`.
+- `tools_test::labelsSelectAndDelete` selects a label, re-selects it (no change), shift-toggles it
+  off, deletes it and undoes the delete.
+- `ui_test` places a label through the real viewport, switches to Select, clicks the label's leader
+  end, checks the selection holds it, deletes through `Viewport::deleteSelection` and undoes it.
+
+### Limits
+
+- Only the click path prefers a label: a box drag still selects the faces behind labels.
+- `textLabelAt` measures the text box with `QFont()` while the painter uses the widget's font, so on
+  a display with another default font the clickable box can sit a few pixels off the drawn one. The
+  leader test — the easier target — does not depend on fonts.
+- No screenshots, so the selection ring's weight and colour are unjudged.
+
+## Session 145 — the installer gets a permanent download
+
+The user's Windows and Linux runs both passed, installer job included, and asked where the
+installer was: "I do not see a installer to download". Nothing was broken — the artifact was on the
+run's own page, and `if-no-files-found: error` means the job could not have passed without it. The
+gap was placement: a run artifact expires and is not the Releases page anyone looks at.
+
+- **The installer job now runs for tags.** Its `if` gained `startsWith(github.ref,
+  'refs/tags/v')`, so a version tag builds the installer rather than failing on the missing
+  artifact.
+- **A new `release` job** (`needs: installer`, `contents: write`) downloads `workbench-windows` and
+  runs `gh release create "$GITHUB_REF_NAME" dist/* --generate-notes`, publishing the installer and
+  the portable ZIP under the tag's name. `gh` is on the runner already, so no publishing action was
+  added.
+- **Docs name both routes**: `docs/WINDOWS.md` says the artifact lives on the run's Summary tab
+  under *Artifacts* and expires, and gives the `git tag` / `git push origin` pair for a release;
+  the README points at Releases.
+
+### Verification
+
+- `.github/workflows/ci.yml` parses; its four jobs are `linux`, `windows`, `installer`, `release`,
+  the installer's condition now carries the tag clause, and the release job has `contents: write`.
+- `ctest` 8/8, unchanged — no C++ or CMake file was touched.
+
+### Limits
+
+- **The tag path has never run.** The first `v*` tag is the real test of the release job: whether
+  `gh` accepts the tag name as a release name, and whether `download-artifact` finds the installer's
+  upload in the same run.
+- The tag and the packaged version are independent: `CMakeLists.txt` stays at 1.0.0 unless it is
+  changed, so a mismatched tag publishes a file with the old version in its name.
+- There is still no code signing, so SmartScreen warns on the downloaded installer.
+
+## Session 144 — the Text tool stops holding the keyboard, and a dotted leader
+
+### The tool keys
+
+`MainWindow::activateTool` removed every single-key tool shortcut whenever the Text tool was
+selected, on the reasoning that a label can contain any letter. The reasoning was right for the
+label *box* and wrong for the tool: with Text running, no key switched tools, so it could only be
+left with the mouse (the user hit this immediately).
+
+- `Viewport` now emits `textEntryChanged(bool)` — true in `beginTextEditor`, false in
+  `commitTextEditor`, which every close goes through (Enter, Escape, focus loss, a tool change).
+- `MainWindow` connects it to a free function, `setToolShortcutsSuspended(actions, bool)`, which is
+  the same take-and-give-back the old loop did, moved out of `activateTool`. `activateTool` now only
+  restores the keys when switching away from Text.
+- `Viewport::setTool` commits an open label box when the tool changes to something else, so the box
+  cannot outlive its tool. Changing tools is not a cancel: what was typed is placed.
+
+### The leader is dotted
+
+The leader drawn after the label is placed used a solid pen. It is now `Qt::DotLine` with a 1.5/2.5
+dash pattern, matching the guide the two clicks draw while placing — an annotation, not an edge.
+
+### Verification
+
+- Build clean, `ctest` 8/8.
+- `ui_test` gains a check for the keyboard bug: it finds the palette's Text and Select actions,
+  records Select's key, triggers Text, and requires Select's key to be unchanged. It also requires
+  Select to have a key at all, so the check cannot pass by both being empty.
+- `tools_test` is untouched by this; the label's leader and its two clicks are still covered.
+
+### Limits
+
+- The suspension is per action and restored from the `wbShortcut` property, so a key the user
+  rebinds while a label box is open would be lost until the box closes; no UI does that mid-box.
+- The dotted pen has not been seen on a display (the user's no-screenshot instruction stands); the
+  dash pattern is chosen to match the dashed guide, not measured against it.
+
+## Session 143 — text is placed with two clicks, not a drag
+
+Session 142's leader worked, but the gesture around it was wrong: press, drag and release tied the
+label to a single sweep, and a drag is a poor way to aim a second point. The user asked for two
+clicks — one for the point being labelled, one for where the text sits — which is also what every
+other two-point tool in the program does.
+
+- **The tool.** `TextTool::click` now takes both clicks: the first sets the anchor, the second sets
+  the line's far end and `hasLine`. A second click back on the anchor makes an ordinary label, the
+  same as typing into the measurements box after one click. `dragTo` and `endDrag` are gone, so
+  there is no half-set state a drag could leave behind.
+- **The viewport.** `textDragging_` became `textAwaitingEditor_`: the press that completes the
+  second click sets it, and the release opens the box — opening on the press would have put a
+  focused `QLineEdit` under a button that was still down. The box still lands on the projected
+  line end.
+- **The preview.** Between the clicks the dashed line and its orange end marker follow the cursor
+  through the snapped point, so the second click lands on a line already drawn; after it, they stay
+  on the end that was chosen.
+- **The prompt.** "Text: click where the label goes" replaces "drag to place the label", with its
+  Spanish line.
+
+### Verification
+
+- Build clean, `ctest` 8/8.
+- `tools_test::textTakesAPointAndALine` drives the two clicks through `TextTool` and still requires
+  the leader, its start and a plain label for a repeated click.
+- `ui_test` clicks twice at (400, 300) and (520, 340) through the real viewport, checks that the
+  first click opens no box, and that the second opens one within 24 px of the second click and away
+  from the first, which places the label and keeps its leader.
+
+### Limits
+
+- A text click still decides on release, so a press that is dragged before it comes up is a click at
+  the release point; nothing distinguishes a wobbly click from a deliberate one.
+- Nothing was checked on a real display (the user's instruction stands), so the preview line's
+  feel between clicks is unverified.
+
+## Session 142 — a label keeps its leader line
+
+The text tool drew a line while the drag was in progress and threw it away on release: the label
+stored one point, so the text always sat on the geometry, and the line the user drew was decoration
+for the length of the gesture. A label dragged away from its point now keeps that line.
+
+- **The model.** `TextLabel` keeps `anchor` (the point being described) beside `position` (where the
+  text sits), with `hasLeader` set when the two differ. `leaderStart()` answers both cases, so the
+  drawing code needs no branch of its own for "no line".
+- **Placing.** `Document::addText(anchor, position, text)` is the new overload; `TextTool::setText`
+  calls it when the drag drew a line and the old one-point call otherwise. Coincident points make an
+  ordinary label, which is what a click without a drag already produced.
+- **Drawing.** The label pass projects the anchor too and draws the leader under the box, with the
+  dot at the anchor rather than at the text: the line now reads as an annotation pointing at a
+  corner instead of a box floating near it. A label with no leader still draws the dot on itself.
+- **Moving.** `moveText` sets the text's point and leaves the anchor alone, so dragging a label drags
+  the text and stretches its line, which is the point of having one.
+- **The file.** Format version 6 writes a text entry as the text's point, then the leader's start,
+  then the text. A label with no leader repeats its own position, so there is no flag to keep in
+  step and a label whose text begins with a number cannot be misread. Version 5 files still load
+  through the old one-point path.
+
+### Verification
+
+- Build clean, `ctest` 8/8.
+- `tools_test::textTakesAPointAndALine` now requires the leader and its start, and requires no leader
+  for the click-without-drag label.
+- `io_test` saves a second label with a leader and checks the line, its start and the text's own
+  point all survive the round trip; `ui_test` checks the label driven through the viewport keeps its
+  leader after Enter.
+
+### Limits
+
+- The leader is a screen-space line drawn in the label pass, so it is not depth-tested against the
+  model: behind a solid face the text and its line still show, as labels always have.
+- Only the text's point is a hit target for the eraser and the right-click menu; clicking the line
+  itself does nothing.
+- Nothing on a real display was checked, per the user's instruction not to take screenshots.
+
+## Session 141 — the text gesture, driven rather than assumed
+
+The text tool's flow — press to place the point, drag to draw the line, release to get the box at
+its end — went in during session 139, but only `tools_test` covered it, and that never touches the
+viewport's mouse handling. So whether the box actually appeared, and where, was unverified: it read
+correct, and nothing checked it.
+
+`ui_test` now drives the gesture through the real `Viewport`: it resizes the widget, selects the
+Text tool, sends a press at (400, 300), a move to (520, 340), and a release there, then checks that
+- a `QLineEdit` named `textEditor` was created and shown;
+- its centre is within 24 px of the release point, which is where the projection of the line's end
+  puts it, and more than 24 px from the press point;
+- typing and pressing Enter places exactly one label, carrying that text, and hides the box.
+
+### The bug it found
+
+`commitTextEditor` guarded on `textEditor_->isVisible()`. Visibility needs the whole window mapped,
+so in a hidden window — and, in the real app, in a minimised one — the text that had just been typed
+was dropped on the floor: Enter hid nothing, placed nothing, and left the box open. The guard is now
+`isHidden()`, which asks what it meant to ask: the box is open unless it was explicitly hidden.
+
+### Verification
+
+- Build clean, `./build/ui_test` all checks passed, `ctest` 8/8.
+- The three line-position checks passed *before* the guard change, so the gesture itself was already
+  wiring correctly; only the commit failed, which is what isolated the guard as the fault.
+
+### Limits
+
+- The window is never shown, so nothing here proves the box paints over the GL surface, or that it
+  takes the keyboard on a real X or Windows session. That is the user's visual check.
+- `ninja` printed "premature end of file; recovering" once while rebuilding, after an earlier build
+  was interrupted; the build itself succeeded. If it recurs, `.ninja_log` is stale, not the sources.
 
 ## Session 140 — CI builds the Windows installer
 
