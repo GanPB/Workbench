@@ -119,15 +119,11 @@ include(GNUInstallDirs)
 install(TARGETS workbench
     RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
 )
-install(FILES LICENSE README.md
+install(FILES LICENSE
     DESTINATION ${CMAKE_INSTALL_DOCDIR}
 )
 install(FILES
     docs/USER_GUIDE.md
-    docs/PROJECT_GUIDE.md
-    docs/STATUS.md
-    docs/WINDOWS.md
-    docs/RELEASING.md
     DESTINATION ${CMAKE_INSTALL_DOCDIR}/docs
 )
 

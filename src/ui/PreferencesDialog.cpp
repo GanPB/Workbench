@@ -336,7 +336,18 @@ PreferencesDialog::PreferencesDialog(const Settings& current, QWidget* parent)
     layout->addWidget(footerRule);
     layout->addWidget(buttons);
 
+    // This dialog has a local stylesheet for its navigation and page cards.
+    // Set its own text and surface colours too, rather than relying on the
+    // platform palette inherited by native controls on Windows.
     setStyleSheet(QStringLiteral(
+        "QDialog#preferencesDialog { background: #eef1f6; color: #273449; }"
+        "QDialog#preferencesDialog QLabel, QDialog#preferencesDialog QCheckBox,"
+        " QDialog#preferencesDialog QRadioButton { color: #273449; }"
+        "QDialog#preferencesDialog QComboBox, QDialog#preferencesDialog QSpinBox,"
+        " QDialog#preferencesDialog QDoubleSpinBox,"
+        " QDialog#preferencesDialog QKeySequenceEdit { color: #273449; }"
+        "QDialog#preferencesDialog QComboBox QAbstractItemView {"
+        "  background: #ffffff; color: #273449; }"
         "QFrame#preferencesNavigation { background: #f2f5fa; border: 1px solid #e1e7f0;"
         " border-radius: 12px; }"
         "QFrame#preferencesContent { background: #ffffff; border: 1px solid #e1e7f0;"

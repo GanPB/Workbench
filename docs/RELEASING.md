@@ -1,15 +1,15 @@
 # Releasing Workbench
 
 A release is one git tag. `.github/workflows/ci.yml` builds the Windows installer
-and publishes it under the tag's name, so the tag is the whole interface — but it
-only works if the version in the project and the tag agree, and if the packaging
-path was exercised first.
+and portable ZIP plus a Linux x86_64 archive, then publishes them under the tag's
+name. The tag is the release interface, and it must match the project version.
 
 ## What a release is
 
 - `project(Workbench VERSION X.Y.Z ...)` in `CMakeLists.txt` is the version. It
-  names the artefacts (`Workbench-X.Y.Z-win64.exe`), and the release job refuses a
-  tag that does not match it.
+  names the artefacts (`Workbench-X.Y.Z-win64.exe` and
+  `Workbench-X.Y.Z-Linux.tar.gz`), and the release job refuses a tag that does not
+  match it.
 - The tag is `vX.Y.Z`, annotated, on `main`.
 - Nothing else is stamped: the binary carries no version string, and About reads
   the same number from the project.
@@ -27,7 +27,8 @@ path was exercised first.
 
 3. Exercise the packaging path locally. Linux writes a tarball; Windows writes
    the NSIS installer and a ZIP, and needs `makensis` on `PATH`
-   (`choco install nsis`).
+   (`choco install nsis`). The Linux archive requires Qt 6 runtime libraries and
+   an OpenGL 3.3-capable driver on the target machine.
 
    ```bash
    cmake -S . -B build-release -G Ninja -DCMAKE_BUILD_TYPE=Release
@@ -46,9 +47,10 @@ git tag -a vX.Y.Z -m "Workbench X.Y.Z"
 git push origin vX.Y.Z
 ```
 
-Two jobs run: `installer` (Release build, CPack, artefacts) and then `release`,
-which downloads the artefacts and creates a GitHub Release with generated notes.
-The `installer` job runs on every push to `main` too, but its artefacts expire —
+Three jobs run for a version tag: `installer` (Windows Release build and CPack),
+`linux-package` (Linux Release build and CPack), and then `release`, which gathers
+both artefacts and creates a GitHub Release with generated notes. The `installer`
+job runs on every push to `main` too, but its artefacts expire —
 the release job exists to make them permanent, which is why nothing on the
 Releases page existed before the first tag.
 
@@ -65,9 +67,11 @@ costs nothing but the run.
 - **macOS is not built.** The project is Qt and would configure on a Mac, but no
   CI job tries it and no bundle is produced; `CPACK_GENERATOR` falls through to
   `TGZ` there.
+- **The Linux archive is not self-contained.** The target machine needs Qt 6
+  runtime libraries and an OpenGL 3.3-capable driver.
 - **No checksums are published.** The release holds the installer and the ZIP
-  only; a `sha256sum` file beside them would be one more step in the release
-  job.
+  plus the Linux archive; a `sha256sum` file beside them would be one more step
+  in the release job.
 - **The NSIS installer is not verified after it is built.** The job fails when
   the artefacts it uploads are missing, which catches a silent `makensis`
   failure, but no run has installed the result and launched it on a clean
