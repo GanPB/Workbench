@@ -22,6 +22,12 @@ Draw → Split → Push/Pull → Assemble
 - Typed dimensions in `mm`, `cm`, `m`, `in`, `ft`, and fractional inches. Geometry is stored in
   metres; the default project unit is millimetres.
 
+## Download for Windows
+
+For Windows 10 or 11 (64-bit), get the [latest Workbench release](https://github.com/GanPB/Workbench/releases/latest).
+Each release includes a recommended installer (`.exe`) and a portable `.zip`. The downloads are
+unsigned, so Windows SmartScreen may show a warning the first time you run the installer.
+
 ## Requirements
 
 - CMake 3.21 or newer

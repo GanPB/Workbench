@@ -2,6 +2,22 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
+## Session 167 — clarify the Windows release path
+
+- The release job is tag-triggered (`v*`); pushes to `main` run the installer job, which uploads a
+  temporary Actions artifact, while the release job is correctly skipped. The release tag must
+  match the CMake project version (`1.0.0`). No release tag is present in the local repository.
+- Added a prominent README download section pointing Windows users to the latest GitHub release,
+  noting the installer and portable ZIP and the unsigned SmartScreen warning.
+- **Verification:** `git diff --check` passes. No build or tests were needed for this documentation change.
+
+## Session 166 — capture the wood-finish feature brief
+
+- Recorded the proposed per-object wood appearance in Candidate next steps: grain should read as
+  one coherent piece across the object's faces, and objects should be assignable independently.
+  The initial goal is one convincing object, not a full material library.
+- No implementation or verification was done.
+
 ## Session 165 — simplify the README license note
 
 - Removed the Lucide attribution from the README license section, leaving the MIT license link.
@@ -83,7 +99,7 @@ Living handoff file. **Update this at the end of every work session.**
   the documented headless GL route could not be used. The Windows exit prompt has not yet been
   checked on the machine where the contrast issue was reported.
 
-Last updated: 2026-12-03 (session 165: simplify the README license note)
+Last updated: 2026-12-03 (session 167: clarify the Windows release path)
 Current milestone: **M1–M6 — done**, feature-complete against the v1 scope in PROJECT_GUIDE §2
 The project is version **1.0.0** and has an install and packaging target. The Linux CI run is
 green (confirmed by the user).
@@ -160,6 +176,11 @@ would not). A per-corner check would be stricter.
 5. **Small move polish.** A drag over the selection's own face lands within a few centimetres of a
 distant aim instead of exactly on it (session 117 limits). The height readout went in at session
 152, so what is left is that one precision case.
+6. **Per-object wood finish.** Add a wood-like skin alongside face colour. A square or box should
+   read as one coherent piece of wood across its visible faces, with grain that does not simply
+   repeat the same pattern independently on every face. Each object should get its own finish so
+   applying it remains simple when a model has many objects. The first success target is one
+   convincing object; a general material library is not required.
 
 ## Session 154 — a guide can be picked and deleted
 
