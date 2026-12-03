@@ -5027,6 +5027,38 @@ void theArcPassesThroughItsBulgePoint()
     check(atBulgePoint, "the arc passes through the bulge point that was clicked");
 }
 
+/// The text tool takes a point and then a line, and writes the label where the
+/// line ends. A click that drew no line keeps the label on the point itself.
+void textTakesAPointAndALine()
+{
+    wb::Document document;
+    Camera camera = testCamera();
+
+    wb::TextTool tool(document);
+    tool.activate();
+    check(!tool.click(queryAt(camera, document, wb::Vec3(1.0, 1.0, 0.0))),
+          "the point to label is placed");
+    check(tool.hasAnchor() && !tool.hasLine(), "the tool holds the point");
+
+    tool.dragTo(wb::Vec3(3.0, 2.0, 0.0));
+    check(tool.hasLine(), "the drag draws a line");
+    tool.endDrag();
+    check(tool.setText("Door"), "the typed label is placed");
+
+    check(document.texts().size() == 1, "one label is in the document");
+    check(near(document.texts()[0].position.x, 3.0, 1e-9) &&
+              near(document.texts()[0].position.y, 2.0, 1e-9),
+          "the label sits at the end of the line");
+    check(document.texts()[0].text == "Door", "with the text that was typed");
+
+    check(!tool.click(queryAt(camera, document, wb::Vec3(0.0, 0.0, 0.0))),
+          "a second point is placed");
+    check(tool.setText("Flat"), "a click with no drag takes a label too");
+    check(near(document.texts()[1].position.x, 0.0, 1e-9) &&
+              near(document.texts()[1].position.y, 0.0, 1e-9),
+          "and that one sits on the point");
+}
+
 /// A push/pull the kernel refuses says why, the way a refused fillet does.
 void aRefusedPushSaysWhy()
 {
@@ -5338,6 +5370,7 @@ int main()
     drawnLinesTransformWithTheSelection();
     typedArcBulge();
     theArcPassesThroughItsBulgePoint();
+    textTakesAPointAndALine();
     aPushLeavesTheSelectionOnItsOwnFace();
 
     if (g_failures == 0) {

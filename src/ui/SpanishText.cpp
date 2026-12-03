@@ -544,6 +544,7 @@ const Entry kSpanish[] = {
      "Cinta métrica: %1 - haz clic en el punto final para dejar una guía", nullptr},
     {"Text: click the point to label",
      "Texto: haz clic en el punto que quieres etiquetar", nullptr},
+    {"Text: drag to place the label", "Texto: arrastra para colocar la etiqueta", nullptr},
     {"Text: type the label and press Enter", "Texto: escribe la etiqueta y pulsa Intro",
      nullptr},
     {"Rotate: select something, then click the pivot",

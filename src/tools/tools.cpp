@@ -3486,7 +3486,7 @@ Prompt TapeMeasureTool::prompt(Unit unit) const
 
 void TextTool::activate()
 {
-    hasAnchor_ = false;
+    clearPending();
     snap_ = SnapHit{};
 }
 
@@ -3498,25 +3498,50 @@ void TextTool::hover(const InferQuery& query)
 bool TextTool::click(const InferQuery& query)
 {
     hover(query);
-    if (!snap_.valid) return false;
+    if (hasAnchor_ || !snap_.valid) return false;
 
     anchor_ = snap_.point;
+    lineEnd_ = anchor_;
     hasAnchor_ = true;
     return false;
+}
+
+void TextTool::dragTo(const Vec3& point)
+{
+    if (!hasAnchor_) return;
+    if (glm::distance(point, anchor_) <= kWeldTolerance) {
+        hasLine_ = false;
+        lineEnd_ = anchor_;
+        return;
+    }
+    lineEnd_ = point;
+    hasLine_ = true;
+}
+
+void TextTool::endDrag()
+{
+    if (!hasLine_) lineEnd_ = anchor_;
+}
+
+void TextTool::clearPending()
+{
+    hasAnchor_ = false;
+    hasLine_ = false;
 }
 
 bool TextTool::setText(const std::string& text)
 {
     if (!hasAnchor_ || text.empty()) return false;
 
-    const bool changed = document_.addText(anchor_, text);
-    hasAnchor_ = false;
+    const bool changed = document_.addText(labelPosition(), text);
+    clearPending();
     return changed;
 }
 
 Prompt TextTool::prompt() const
 {
     if (!hasAnchor_) return {"Text: click the point to label"};
+    if (!hasLine_) return {"Text: drag to place the label"};
     return {"Text: type the label and press Enter"};
 }
 

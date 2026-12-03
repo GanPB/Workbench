@@ -1368,6 +1368,16 @@ void Viewport::updateOverlay()
         }
         if (tool_ == ToolKind::Arc && arcTool_.hasStart()) appendAnchor(arcTool_.start());
         if (tool_ == ToolKind::Arc && arcTool_.hasEnd()) appendAnchor(arcTool_.end());
+        if (tool_ == ToolKind::Arc && arcTool_.hasBulgeCursor()) {
+            // The curve is drawn through three points and the third one is the
+            // whole gesture, so it gets a handle of its own, with the chord it is
+            // measured from drawn as a guide. Without them the preview is just a
+            // line and there is nothing to aim at.
+            const wb::Vec3 bulge = arcTool_.bulgeCursor();
+            appendPointMarker(bulge, kAnchorMarkerPixels * camera_.worldPerPixelAt(bulge),
+                              viewNormal, glm::vec3(0.86f, 0.47f, 0.10f));
+            appendDashedLine(arcTool_.start(), arcTool_.end(), glm::vec3(0.45f, 0.52f, 0.66f));
+        }
 
         if (tool_ == ToolKind::Scale) {
             const std::vector<ScaleHandle> handles = buildScaleHandles();
@@ -1392,8 +1402,17 @@ void Viewport::updateOverlay()
         }
         if (tool_ == ToolKind::TapeMeasure && tapeTool_.hasStart())
             appendAnchor(tapeTool_.start());
-        if (tool_ == ToolKind::Text && textTool_.hasAnchor())
+        if (tool_ == ToolKind::Text && textTool_.hasAnchor()) {
             appendAnchor(textTool_.anchor());
+            if (textTool_.hasLine()) {
+                // The line the label will sit at the end of, and the end itself.
+                appendDashedLine(textTool_.anchor(), textTool_.lineEnd(),
+                                 glm::vec3(0.45f, 0.52f, 0.66f));
+                const wb::Vec3 end = textTool_.lineEnd();
+                appendPointMarker(end, kAnchorMarkerPixels * camera_.worldPerPixelAt(end),
+                                  viewNormal, glm::vec3(0.86f, 0.47f, 0.10f));
+            }
+        }
 
         const wb::SnapHit& snap = activeSnap();
         const std::vector<wb::Vec3>& preview = activePreview();
@@ -1557,6 +1576,8 @@ void Viewport::emitToolStatus()
         case ToolKind::None: break;
     }
     QString status = promptText(prompt);
+    if (tool_ == ToolKind::Text && textEditor_ && textEditor_->isVisible())
+        status = tr("Text: type the label and press Enter");
 
     const wb::SnapHit& snap = activeSnap();
     const bool lineHasDistance = tool_ == ToolKind::Line && lineTool_.hasAnchor();
@@ -1858,6 +1879,69 @@ bool Viewport::submitMeasurement(const QString& text, QString* error)
     return true;
 }
 
+void Viewport::beginTextEditor()
+{
+    if (!textEditor_) {
+        textEditor_ = new QLineEdit(this);
+        textEditor_->setObjectName(QStringLiteral("textEditor"));
+        textEditor_->setStyleSheet(QStringLiteral("QLineEdit { background: #ffffff;"
+                                                  " color: #273449; border: 1px solid #3a60a8;"
+                                                  " border-radius: 6px; padding: 2px 6px; }"));
+        textEditor_->installEventFilter(this);
+        connect(textEditor_, &QLineEdit::returnPressed, this, [this] { commitTextEditor(); });
+    }
+
+    textEditor_->clear();
+
+    // The box sits where the label will be written, so it lands at the end of the
+    // line that was just drawn rather than somewhere unrelated.
+    QPointF place(cursorPosition_);
+    const glm::dvec2 viewport = camera_.viewportSize();
+    glm::dvec2 projected(0.0, 0.0);
+    if (viewport.x > 0.0 && viewport.y > 0.0 &&
+        camera_.project(textTool_.labelPosition(), projected)) {
+        place = QPointF(projected.x * width() / viewport.x, projected.y * height() / viewport.y);
+    }
+
+    const int boxWidth = 190;
+    const int boxHeight = textEditor_->sizeHint().height();
+    textEditor_->setGeometry(QRect(qRound(place.x()) - boxWidth / 2,
+                                   qRound(place.y()) - boxHeight / 2, boxWidth, boxHeight));
+    textEditor_->show();
+    textEditor_->raise();
+    textEditor_->setFocus(Qt::OtherFocusReason);
+}
+
+void Viewport::commitTextEditor()
+{
+    if (!textEditor_ || !textEditor_->isVisible()) return;
+
+    const QString text = textEditor_->text().trimmed();
+    textEditor_->hide();
+    if (!text.isEmpty() && textTool_.setText(text.toStdString())) rebuildModel();
+    textTool_.clearPending();
+    updateHighlight();
+    updateOverlay();
+    emitToolStatus();
+    setFocus(Qt::OtherFocusReason);
+    update();
+}
+
+bool Viewport::eventFilter(QObject* watched, QEvent* event)
+{
+    if (textEditor_ && watched == textEditor_) {
+        if (event->type() == QEvent::KeyPress &&
+            static_cast<QKeyEvent*>(event)->key() == Qt::Key_Escape) {
+            // Escape is the other way to finish, as asked: what was typed is
+            // placed rather than thrown away. Empty text still places nothing.
+            commitTextEditor();
+            return true;
+        }
+        if (event->type() == QEvent::FocusOut) commitTextEditor();
+    }
+    return QOpenGLWidget::eventFilter(watched, event);
+}
+
 // ---------------------------------------------------------------------------
 // Input
 // ---------------------------------------------------------------------------
@@ -1935,6 +2019,12 @@ void Viewport::mousePressEvent(QMouseEvent* event)
             case ToolKind::Offset: changed = offsetTool_.click(query); break;
             case ToolKind::Fillet: changed = filletTool_.click(query); break;
             case ToolKind::None: break;
+        }
+        if (tool_ == ToolKind::Text && textTool_.hasAnchor()) {
+            // The press placed the point; the same gesture keeps going, so a drag
+            // draws the line the label will sit at the end of.
+            textDragging_ = true;
+            textTool_.dragTo(textTool_.anchor());
         }
         if (changed) rebuildModel();
         emit measurementReset();
@@ -2046,11 +2136,32 @@ void Viewport::mouseMoveEvent(QMouseEvent* event)
         lineTool_.setDirectionLock(event->modifiers().testFlag(Qt::ShiftModifier));
 
     hoverTool(event->position());
+
+    if (tool_ == ToolKind::Text && textDragging_ && textTool_.snap().valid) {
+        textTool_.dragTo(textTool_.snap().point);
+        updateOverlay();
+        emitToolStatus();
+        update();
+    }
+
     QOpenGLWidget::mouseMoveEvent(event);
 }
 
 void Viewport::mouseReleaseEvent(QMouseEvent* event)
 {
+    // The text drag ends here: the line stops where the pointer is, and the box
+    // for the label opens at its end.
+    if (event->button() == Qt::LeftButton && tool_ == ToolKind::Text && textDragging_) {
+        textDragging_ = false;
+        textTool_.endDrag();
+        beginTextEditor();
+        updateOverlay();
+        emitToolStatus();
+        update();
+        event->accept();
+        return;
+    }
+
     if (event->button() == Qt::LeftButton && draggingScaleHandle_) {
         draggingScaleHandle_ = false;
         if (scaleTool_.commitHandle()) rebuildModel();

@@ -401,10 +401,12 @@ Eraser, or undo the measurement.
 
 ### Text
 
-Click the point to label, type the label into the Measurements box, and press Enter. Labels are
-screen-facing, so they stay readable at any orbit or zoom. While the Text tool is running the
-single-letter tool shortcuts are suspended so the label can contain any letters; use the toolbar or
-Esc to leave the tool.
+Click the point being labelled and drag: the line you draw ends where the label will sit. When you
+let go, a box opens at that point — type the label and press Enter, or Escape, and it appears there.
+A click without a drag leaves the label on the point itself, and typing into the Measurements box
+places it on the point as well. Labels are screen-facing, so they stay readable at any orbit or zoom.
+While the Text tool is running the single-letter tool shortcuts are suspended so the label can
+contain any letters; use the toolbar or Esc to leave the tool.
 
 ### Circle side count
 

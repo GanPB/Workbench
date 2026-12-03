@@ -38,6 +38,8 @@ enum class ToolKind {
 
 /// The 3D viewport: owns the GL context, the camera, the document and the tool
 /// state machines, and turns mouse input into geometry.
+class QLineEdit;
+
 class Viewport : public QOpenGLWidget, protected QOpenGLFunctions_3_3_Core {
     Q_OBJECT
 
@@ -173,6 +175,7 @@ signals:
     void initializationFailed(const QString& reason);
 
 protected:
+    bool eventFilter(QObject* watched, QEvent* event) override;
     void initializeGL() override;
     void resizeGL(int w, int h) override;
     void paintGL() override;
@@ -223,6 +226,11 @@ private:
     void applyBoxSelect(const QPointF& to);
     /// Index of the text label whose screen box contains `position`, or -1.
     int textLabelAt(const QPointF& position) const;
+    /// Opens the box the label is typed into, at the end of the drag.
+    void beginTextEditor();
+    /// Takes what is in the box: places the label, or forgets the drag when it is
+    /// empty. Enter, Escape and losing focus all come through here.
+    void commitTextEditor();
 
     struct ScaleHandle {
         wb::Vec3 position{0.0};
@@ -300,4 +308,10 @@ private:
     int scaleHandleAxis_ = 0;
     wb::Vec3 scaleHandlePivot_{0.0};
     wb::Vec3 scaleHandlePosition_{0.0};
+
+    /// The label being typed, in a box over the viewport. Null until the first
+    /// text is drawn.
+    QLineEdit* textEditor_ = nullptr;
+    /// A text drag is in progress: the line is being drawn from its point.
+    bool textDragging_ = false;
 };

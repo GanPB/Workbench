@@ -268,6 +268,10 @@ public:
     bool hasEnd() const { return hasEnd_; }
     const Vec3& start() const { return start_; }
     const Vec3& end() const { return end_; }
+    /// The point the bulge is being pulled through, once there is a chord to
+    /// measure it from. The viewport shows it as a handle while the arc is drawn.
+    bool hasBulgeCursor() const { return hasStart_ && hasEnd_; }
+    const Vec3& bulgeCursor() const { return cursor_; }
 
     void hover(const InferQuery& query);
     bool click(const InferQuery& query);
@@ -736,6 +740,9 @@ private:
 
 /// Text: click an anchor, then type the label into the measurements box and
 /// press Enter. Labels are screen-facing and anchored in the model.
+/// Text: the first click places the point being labelled; dragging from it draws
+/// the line the label sits at the end of. The text itself is written into the box
+/// the viewport opens when the drag ends.
 class TextTool {
 public:
     explicit TextTool(Document& document) : document_(document) {}
@@ -744,12 +751,25 @@ public:
     void cancel() { activate(); }
 
     bool hasAnchor() const { return hasAnchor_; }
+    bool hasLine() const { return hasLine_; }
     const Vec3& anchor() const { return anchor_; }
+    const Vec3& lineEnd() const { return lineEnd_; }
+    /// Where the label is written: the end of the line, or the point itself when
+    /// the drag had no length.
+    const Vec3& labelPosition() const { return hasLine_ ? lineEnd_ : anchor_; }
 
     void hover(const InferQuery& query);
+    /// The first click places the anchor; a click with an anchor already there
+    /// changes nothing (the box has the keyboard by then).
     bool click(const InferQuery& query);
-    /// Places the label at the pending anchor. Empty text is refused.
+    /// The line being dragged from the anchor.
+    void dragTo(const Vec3& point);
+    /// Keeps the line the drag drew, if it went anywhere.
+    void endDrag();
+    /// Places the label at `labelPosition()`. Empty text is refused.
     bool setText(const std::string& text);
+    /// Forgets the point and the line without placing anything.
+    void clearPending();
 
     const SnapHit& snap() const { return snap_; }
     Prompt prompt() const;
@@ -758,7 +778,9 @@ private:
     Document& document_;
     SnapHit snap_;
     Vec3 anchor_{0.0};
+    Vec3 lineEnd_{0.0};
     bool hasAnchor_ = false;
+    bool hasLine_ = false;
 };
 
 /// Eraser: click a face or a line drawn in empty space to remove it. Faces lose

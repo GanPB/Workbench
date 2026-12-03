@@ -2,7 +2,7 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
-Last updated: 2026-12-03 (session 138: the tool palette takes the same icons)
+Last updated: 2026-12-03 (session 139: the arc shows its third point, text takes a line)
 Current milestone: **M1–M6 — done**, feature-complete against the v1 scope in PROJECT_GUIDE §2
 The project is version **1.0.0** and has an install and packaging target. The Linux CI run is
 green (confirmed by the user).
@@ -33,6 +33,61 @@ distant aim instead of exactly on it (session 117 limits).
 6. **Prove the Windows installer.** It is configured (session 129) but has never been built: needs
 a Windows host, Qt, and NSIS. Until then the Windows build still stops on `M_PI`, which is the
 first thing `docs/WINDOWS.md` lists.
+
+## Session 139 — the arc's third point, and text that takes a line
+
+### The arc shows what it is drawn through
+
+The arc preview was a curve and nothing else. Now, once the start and end are in:
+
+- the **third point** gets a handle of its own, in orange, sized like the other tool handles;
+- the **chord** between the start and end is drawn as a dotted guide in the reference-line violet, so
+  the bulge reads as a distance off that chord rather than as an arbitrary curve.
+
+`ArcTool` gained `hasBulgeCursor()`/`bulgeCursor()`, which is the cursor point it already tracked for
+the preview — no new state in the tool, only a way for the viewport to show it.
+
+### Text takes a point and then a line
+
+`TextTool` kept one point; it now keeps two, and the label is written at the end of the second.
+
+- **The gesture**: the press places the point being labelled and starts the line; the drag draws it;
+  the release ends the line and opens a `QLineEdit` over the viewport at the line's end, with the
+  keyboard in it. Enter places the label, Escape does too (as asked), and losing focus places it;
+  empty text places nothing.
+- **The line**: drawn dotted while it is being made, with the anchor in the usual green and its end
+  in orange. While the line is pending the status bar asks for the drag; once the box is up it asks
+  for the text.
+- **A click with no drag** keeps the old behaviour: the label sits on the point itself, so the
+  measurements box still works for anyone who types the text instead of dragging.
+- The label is stored at the line's end. The file format still carries a position and a string, so
+  the line is a placement gesture, not a stored leader — the text renders screen-facing from that
+  point as before.
+
+`TextTool` gained `dragTo`, `endDrag`, `labelPosition` and `clearPending`; the viewport gained the
+editor, an `eventFilter` for Escape and focus loss, and the drag handling in press/move/release.
+New `tools_test::textTakesAPointAndALine` covers both the line and the click-without-drag case; the
+Spanish table has the new prompt and the tooltip.
+
+### Verification
+
+```
+cmake --build build        -> succeeds, no warnings
+./build/tools_test         -> all checks passed
+./build/ui_test            -> all checks passed
+ctest --output-on-failure  -> 8/8 passed
+```
+
+### Limits
+
+- Not seen on a screen: the handles, the dashed chord and the box's placement are pinned by code and
+  by the tool test, not by a frame (the user checks the visuals).
+- The text box is a plain `QLineEdit`: it says nothing about where the label will sit beyond being
+  placed there, and it has no size or font preview.
+- The label has no direction in the format, so a line drawn at an angle still yields screen-facing
+  text; storing a leader or a rotation would be a format change.
+- Escape placing the text is the user's choice of behaviour, not the usual cancel; `cancelTool`
+  (right-click) still abandons the gesture.
 
 ## Session 138 — the tool palette takes Lucide too
 
