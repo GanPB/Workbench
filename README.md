@@ -102,9 +102,9 @@ configure if you want another one.
 
 To build the installer yourself, install [NSIS](https://nsis.sourceforge.io) (`choco install nsis`)
 and run `cpack` in the build directory: it produces `Workbench-1.0.0-win64.exe` and a `.zip`, with
-Qt's DLLs and platform plugin staged beside the program. Or download the one CI builds — the
-`installer` job packages on every push to `main` and uploads the pair as the `workbench-windows`
-artifact on the run's page. The Windows CI job on GitHub Actions builds
+Qt's DLLs and platform plugin staged beside the program. Or download the one CI builds: the
+`installer` job uploads the pair as the `workbench-windows` artifact on every push to `main`, and
+pushing a `v*` tag publishes both files on the [Releases](../../releases) page. The Windows CI job on GitHub Actions builds
 and tests every push. Details, known limits and what a first run should report are in
 [docs/WINDOWS.md](docs/WINDOWS.md).
 

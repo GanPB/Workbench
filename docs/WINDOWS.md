@@ -183,13 +183,25 @@ CPack stages `cmake --install`, whose install script calls `windeployqt` (throug
   an uninstaller; installs to `C:\Program Files\Workbench`;
 - `Workbench-1.0.0-win64.zip` — the same staged tree, for a machine that will not run an installer.
 
-There is no release page to download from, so without a Windows machine of your own the way to get
-one is the `installer` job in `.github/workflows/ci.yml`: it runs the same `cpack` on `windows-2022`
-on every push to `main` (and on demand — Actions tab, *build*, *Run workflow*), and uploads the two
-files as the `workbench-windows` artifact. The artifact is a ZIP because Actions always zips what
-it uploads; inside are the installer and the portable ZIP. That job is also the first place the
-NSIS configuration has ever run, so a failure there is expected to be informative rather than
-surprising.
+Without a Windows machine of your own the installer comes from CI. The `installer` job in
+`.github/workflows/ci.yml` runs the same `cpack` on `windows-2022` on every push to `main` (and on
+demand — Actions tab, *build*, *Run workflow*) and uploads the two files as the `workbench-windows`
+artifact **on that run's page**, under *Artifacts* at the bottom of the Summary tab. The artifact is
+a ZIP because Actions always zips what it uploads; inside are the installer and the portable ZIP.
+It belongs to the run, not the repository, and expires after 90 days.
+
+For a download that stays put, push a version tag. The `installer` job runs for tags that start
+with `v`, and the `release` job then takes its artifact and attaches both files to a GitHub release
+named after the tag:
+
+```bat
+git tag v1.0.0
+git push origin v1.0.0
+```
+
+The tag and the file name are kept in step by hand: `Workbench-1.0.0-win64.exe` carries the CPack
+version from `CMakeLists.txt`, so a `v1.1.0` tag with an unchanged project version would publish a
+file still called `1.0.0`.
 
 A test of the staged tree without installing it: find the `Workbench-1.0.0-win64` folder under
 `build-release\_CPack_Packages\...\NSIS\` and run its `bin\workbench.exe` with no Qt on `PATH`. If
