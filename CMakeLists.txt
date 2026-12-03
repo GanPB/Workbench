@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(Workbench VERSION 0.1.0 LANGUAGES CXX)
+project(Workbench VERSION 1.0.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -95,6 +95,81 @@ else()
     find_path(GLM_INCLUDE_DIR glm/glm.hpp REQUIRED)
     target_include_directories(workbench PRIVATE ${GLM_INCLUDE_DIR})
 endif()
+
+# ---------------------------------------------------------------------------
+# Release surface: `cmake --install build` puts the program and its documents
+# where the platform expects them, and `cpack` builds a relocatable archive.
+# The program itself needs nothing installed beside it (no resources, no
+# plugins, no data files), so the rules stay this short.
+# ---------------------------------------------------------------------------
+include(GNUInstallDirs)
+install(TARGETS workbench
+    RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
+)
+install(FILES LICENSE README.md
+    DESTINATION ${CMAKE_INSTALL_DOCDIR}
+)
+install(FILES
+    docs/USER_GUIDE.md
+    docs/PROJECT_GUIDE.md
+    docs/STATUS.md
+    docs/WINDOWS.md
+    DESTINATION ${CMAKE_INSTALL_DOCDIR}/docs
+)
+
+set(CPACK_PACKAGE_NAME "Workbench")
+set(CPACK_PACKAGE_VENDOR "GanPB")
+set(CPACK_PACKAGE_DESCRIPTION_SUMMARY "A native desktop 3D sketching tool")
+set(CPACK_PACKAGE_HOMEPAGE_URL "https://github.com/GanPB/workbench")
+set(CPACK_RESOURCE_FILE_LICENSE "${CMAKE_CURRENT_SOURCE_DIR}/LICENSE")
+set(CPACK_DEBIAN_PACKAGE_MAINTAINER "GanPB")
+set(CPACK_DEBIAN_PACKAGE_SECTION "graphics")
+
+if (WIN32)
+    # The program is linked against Qt dynamically, so an executable copied to
+    # another machine has no platform plugin and no DLLs beside it. The deploy
+    # script runs windeployqt during `cmake --install`, which is the tree CPack
+    # turns into the installer: bin/workbench.exe plus the Qt runtime and the
+    # platforms plugin it needs.
+    # Qt 6.4 spells the output argument FILENAME_VARIABLE; 6.5 renamed it to
+    # OUTPUT_SCRIPT. The project supports 6.4, so both spellings are handled.
+    if (Qt6_VERSION VERSION_LESS "6.5")
+        qt_generate_deploy_app_script(
+            TARGET workbench
+            FILENAME_VARIABLE workbench_deploy_script
+            NO_UNSUPPORTED_PLATFORM_ERROR
+        )
+    else()
+        qt_generate_deploy_app_script(
+            TARGET workbench
+            OUTPUT_SCRIPT workbench_deploy_script
+            NO_UNSUPPORTED_PLATFORM_ERROR
+        )
+    endif()
+    install(SCRIPT ${workbench_deploy_script})
+
+    # A real installer rather than an archive: Start-menu entry, Add/Remove
+    # Programs registration and an uninstaller come with the NSIS generator.
+    # `makensis` must be on PATH (choco install nsis).
+    set(CPACK_GENERATOR "NSIS;ZIP")
+    set(CPACK_NSIS_DISPLAY_NAME "Workbench")
+    set(CPACK_NSIS_PACKAGE_NAME "Workbench")
+    set(CPACK_NSIS_INSTALL_ROOT "$PROGRAMFILES64")
+    set(CPACK_NSIS_ENABLE_UNINSTALL_BEFORE_INSTALL ON)
+    set(CPACK_NSIS_MODIFY_PATH OFF)
+    set(CPACK_NSIS_URL_INFO_ABOUT "${CPACK_PACKAGE_HOMEPAGE_URL}")
+    # The binary installs to bin/, so the shortcut names that path rather than
+    # the install root CPACK_PACKAGE_EXECUTABLES would assume.
+    set(CPACK_NSIS_CREATE_ICONS_EXTRA
+        "CreateShortCut '$SMPROGRAMS\\Workbench.lnk' '$INSTDIR\\bin\\workbench.exe'")
+    set(CPACK_NSIS_DELETE_ICONS_EXTRA
+        "Delete '$SMPROGRAMS\\Workbench.lnk'")
+else()
+    # A portable tarball works everywhere; `cpack -G DEB` (or any other
+    # generator) can be asked for explicitly where the platform supports it.
+    set(CPACK_GENERATOR "TGZ")
+endif()
+include(CPack)
 
 # ---------------------------------------------------------------------------
 # Headless render check. Draws the viewport's grid into an offscreen

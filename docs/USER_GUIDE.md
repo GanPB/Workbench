@@ -158,15 +158,18 @@ stand where the face was, so the figure stays one solid and the rest of it keeps
 other half of a divided top stays flat, and a wall beside the raised part is left as it is. Pushing
 a wall of that step grows the step the same way, again without creating anything new.
 
+A face pushed **into** a solid carves a **recess**: the face becomes the floor, walls drop from the
+boundary it had, and the faces around it keep their shape. A shape cut into a larger face does the
+same. The recess stops at the far side of the solid — a push deep enough to pass through is refused.
+
 Press **Ctrl** to ask for a **separate volume** instead: four side walls and a cap standing on the
 face, leaving the face and the existing geometry untouched, so it can be selected and moved on its
 own. The choice latches when the face is picked, so Ctrl can be released during the drag and the
 pull still builds the volume; Ctrl does not carry over to the next pull.
 
 A push that can do neither — move the face, or build a step out of it — is refused, and nothing is
-added to the model: the same goes for a push through the far side of a solid, and for pushing a
-divided face into the figure, which would need a recess rather than a step. Hold **Ctrl** for those
-if a new volume is what you want. A refused pull keeps the face grabbed: the status bar says why
+added to the model: the same goes for a push through the far side of a solid. Hold **Ctrl** for
+those if a new volume is what you want. A refused pull keeps the face grabbed: the status bar says why
 nothing happened, and you can drag back to a distance that fits (or type one) without starting
 again.
 
@@ -177,7 +180,11 @@ A pull that ends exactly on another face leaves **one** face there, not two: the
 the end of the new volume. That is what lets a bar be pulled until it meets another part; the two
 surfaces meet without a second, hidden copy of the same face. A face pushed up to the top of a step
 beside it meets that step the same way: the wall between them collapses onto its own far edge, the
-corners weld together, and the two tops become one face instead of the push being refused.
+corners weld together, and the two tops become one face instead of the push being refused. Going
+*past* that height is not refused either: the wall is cut where the step ends, the pushed half
+stands above the step, and a new wall fills the height between them. This runs one wall past at a
+time; a push past two neighbours at once — the floor between two walls, raised above both — is
+still refused.
 
 A face with openings is a ring, and every boundary gets its own wall: pulling it up builds a hollow
 ring-shaped solid whose cap has the same opening. A ring cut into a solid — the border left around a
@@ -196,7 +203,7 @@ be collapsed onto its own opposite wall this way: the degenerate side faces are 
 guard stops a push from turning a solid inside out: pushing a box top past its bottom is refused and
 the box is unchanged. A refused push/pull says why in the status line: the faces beside it would
 fold over, a wall would land in the plane of a face beside it, the far face would land on one that
-is already there, or a recess needs a floor only a forward push builds.
+is already there, or a recess would pass through the solid and leave no floor.
 
 ### Points
 
@@ -351,8 +358,11 @@ selection; with nothing selected, the first click picks the entity under the cur
   and previews the turn before Enter commits it.
 - **Scale**: click the pivot, then a reference point that represents the original size, then a
   point at the new distance. Typing one number enters a uniform factor (for example `2`) once the
-  pivot is set; typing three, such as `2,1,1`, scales X, Y and Z separately. Mouse scaling is
-  always uniform, and there are no scale handles yet.
+  pivot is set; typing three, such as `2,1,1`, scales X, Y and Z separately. With something
+  selected the tool also draws six handles on the bounding box — red for X, green for Y and blue
+  for Z — at both ends of each axis: drag one to scale along that axis only, with the opposite side
+  of the box held still. Dragging an end past the opposite side mirrors the selection. The
+  click-pivot flow above stays for uniform scaling.
 
 Both tools keep connected faces planar; an edit that would bend one is refused and changes
 nothing. Each committed rotation or scale is one undo step.
@@ -568,8 +578,9 @@ ground instead of letting it drop out around the model.
   bands of stacked Ctrl-pulled volumes; a line that stops short of a face stays a loose line.
 - Loose lines are inferable and can close into faces, but are not yet part of edge/vertex selection.
 - Face box selection does not yet select edges or vertices.
-- Rotate turns about an edge, a face normal, or the vertical axis, and snaps to quarter turns. Scale is uniform with the
-  mouse; per-axis factors are typed only, and they follow the world axes.
+- Rotate turns about an edge, a face normal, or the vertical axis, and snaps to quarter turns. The
+  click-pivot scale is uniform; the coloured box handles scale one axis at a time, and typed
+  per-axis factors follow the world axes.
 - Offset works on one face at a time and uses straight miters; there are no arcs or fillets.
 - Groups are flat and have no nesting, and clicking a group does not move an independent
 group-level transform.
@@ -577,8 +588,7 @@ group-level transform.
 - Faces can have several openings, and offset, push/pull, and cutting a face with a chord that
   stays clear of its openings all handle them. Erasing an edge between a ring and an exact fill
   dissolves that opening. Fillet, coplanar merging, and cuts that run through an opening still
-  refuse rather than guess at new topology. Scale handles are not implemented; per-axis scaling is
-  typed only.
+  refuse rather than guess at new topology.
 - Two fillets that meet at a corner share a face there instead of blending into a rounded one. The
   second fillet goes through while its radius fits the first fillet's arc segments; a larger radius
   is refused. When a fillet is refused, the status line says which limit it hit.

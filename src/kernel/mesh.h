@@ -43,7 +43,7 @@ enum class PushPullRefusal {
     SweepsIntoNeighbour,
     /// The new cap would land on a face that is already there.
     LandsOnFace,
-    /// A push into the solid, which would need a floor of its own.
+    /// A recess that would pass out of the solid, leaving it without a floor.
     RecessNeedsFloor,
     /// A ring face, or a face whose step cannot be closed.
     FaceHasOpening,
@@ -376,6 +376,11 @@ private:
     /// one surface: two faces on the same plane, counted as one.
     int faceCoveringLoop(const std::vector<int>& loop, int skip) const;
 
+    /// How far the solid extends from `face`'s centre along `direction` before
+    /// another face is met, or infinity when nothing is. A recess must be
+    /// shorter than this or it would leave the solid through the far side.
+    double clearanceAlong(int face, const Vec3& direction) const;
+
     /// Applies absolute positions to the given vertices, then checks that every
     /// face is still planar and rolls the whole edit back if not. The shared
     /// path behind move, rotate and scale.
@@ -388,6 +393,11 @@ private:
     /// Returns the resulting face index, or -1 when the push does not land on
     /// existing corners, in which case the caller keeps its refusal.
     int extrudeFaceMeet(int face, double distance);
+    /// A push that passes the far edge of a wall it would fold. The wall is cut
+    /// where the cap beside it ends: the face first meets that cap, the merged
+    /// cap is split along the edge the two shared, and the pushed half then
+    /// steps up by the rest of the distance. Returns the raised face, or -1.
+    int extrudeFacePast(int face, double distance);
     void rebuildSpatialHash();
     /// Drops vertices no face uses any more, which an erase leaves behind.
     void pruneUnusedVertices();

@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdio>
 #include <limits>
+#include <numbers>
 #include <unordered_map>
 
 namespace wb {
@@ -2670,7 +2671,8 @@ static const char* pushPullRefusalText(PushPullRefusal refusal)
         case PushPullRefusal::LandsOnFace:
             return "Push/Pull: refused - the far face would land on one that is already there";
         case PushPullRefusal::RecessNeedsFloor:
-            return "Push/Pull: refused - a recess needs a floor, which only a forward push builds";
+            return "Push/Pull: refused - the recess would pass through the solid and leave no "
+                   "floor";
         case PushPullRefusal::FaceHasOpening:
             return "Push/Pull: refused - a face with an opening cannot be stepped yet";
         case PushPullRefusal::NoDistance:
@@ -2833,7 +2835,7 @@ void FilletTool::updatePreview()
 
     const double cosPhi = std::clamp(normalDot, -1.0, 1.0);
     const double phi = std::acos(cosPhi);
-    const double alpha = M_PI - phi;
+    const double alpha = std::numbers::pi - phi;
     const double tanHalfAlpha = std::tan(alpha * 0.5);
     if (tanHalfAlpha <= 1e-9) return;
 
@@ -3368,7 +3370,9 @@ Prompt ScaleTool::prompt(Unit) const
     const std::size_t count =
         faces_.size() + edges_.size() + vertexIndices_.size() + segmentIndices_.size();
     if (count == 0 && !hasPivot_) return {"Scale: select something, then click the pivot"};
-    if (!hasPivot_) return {"Scale: click the pivot point"};
+    // The axis handles are on screen as soon as there is a selection, so the
+    // prompt points at both ways in rather than only the click-pivot flow.
+    if (!hasPivot_) return {"Scale: click the pivot point, or drag a coloured handle"};
     if (!hasReference_)
         return {"Scale: click a reference point to set the original size, or type a factor"};
     return {"Scale: %1x - click a point to set the size, or type a factor (x,y,z for "

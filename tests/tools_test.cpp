@@ -1970,6 +1970,63 @@ void pushPullOnHalfADividedTop()
     check(document.mesh().faceCount() == 7, "undo puts the half back");
 }
 
+/// A push that goes past the step beside it is no longer refused: the wall is
+/// cut where the step's cap ends, so the pushed half stands above the step with
+/// a new wall over the part of the step it passed.
+void pushPullPassesTheStep()
+{
+    wb::Document document;
+    Camera camera = testCamera();
+    document.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(2.0, 0.0, 0.0),
+                      wb::Vec3(2.0, 2.0, 0.0), wb::Vec3(0.0, 2.0, 0.0)});
+    document.extrudeFace(0, 1.0);
+    document.addEdge(wb::Vec3(1.0, 0.0, 1.0), wb::Vec3(1.0, 2.0, 1.0));
+
+    int left = -1;
+    for (int face = 0; face < document.mesh().faceCount(); ++face) {
+        if (document.mesh().faceNormal(face).z > 0.99 &&
+            document.mesh().faceCenter(face).x < 0.99)
+            left = face;
+    }
+    check(left >= 0, "the left half is found");
+    if (left < 0) return;
+    check(document.extrudeFace(left, 0.5) >= 0, "the left half becomes a step");
+
+    int right = -1;
+    for (int face = 0; face < document.mesh().faceCount(); ++face) {
+        if (document.mesh().faceNormal(face).z > 0.99 &&
+            document.mesh().faceCenter(face).x > 1.01)
+            right = face;
+    }
+    check(right >= 0, "the right half is found");
+    if (right < 0) return;
+
+    wb::PushPullTool tool(document);
+    tool.activate();
+    check(!tool.click(queryAt(camera, document, document.mesh().faceCenter(right))),
+          "the right half is picked");
+    check(tool.applyDistance(0.6), "the right half pushes past the step");
+    checkValid(document, "after a push that passes the step");
+
+    int raised = 0;
+    int kept = 0;
+    double highest = 0.0;
+    for (int face = 0; face < document.mesh().faceCount(); ++face) {
+        if (document.mesh().faceNormal(face).z <= 0.99) continue;
+        const double z = document.mesh().faceCenter(face).z;
+        highest = std::max(highest, z);
+        if (near(z, 1.6, 1e-9) && document.mesh().faceCenter(face).x > 1.01) ++raised;
+        if (near(z, 1.5, 1e-9) && document.mesh().faceCenter(face).x < 0.99) ++kept;
+    }
+    check(raised == 1, "one raised cap sits half a metre above the step");
+    check(kept == 1, "the step's own top is still there");
+    check(near(highest, 1.6, 1e-9), "nothing rises higher than the pushed cap");
+
+    check(document.undo(), "the passed push is one undo step");
+    check(document.mesh().faceCount() == 11, "undo puts the step back, got " +
+                                                 std::to_string(document.mesh().faceCount()));
+}
+
 /// Pushing the other half of a divided top to the height of an existing step
 /// meets it instead of refusing: the wall between the halves collapses onto its
 /// own far edge, its corners weld to the step's, and the two coplanar caps join
@@ -4700,6 +4757,42 @@ void aRefusedTypedResizeSaysWhy()
 /// A scale handle dragged past the opposite side mirrors the selection. The
 /// kernel reverses the face winding, or the mirrored solid would render inside
 /// out.
+/// The scale gizmo's six handles are per axis: dragging the X handle changes the
+/// extent along X only, with the opposite side of the box as the pivot.
+void scaleHandleScalesOneAxis()
+{
+    wb::Document document;
+    document.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(2.0, 0.0, 0.0),
+                      wb::Vec3(2.0, 2.0, 0.0), wb::Vec3(0.0, 2.0, 0.0)});
+    check(document.extrudeFace(0, 2.0) >= 0, "the plate becomes a box");
+
+    std::vector<int> faces;
+    for (int face = 0; face < document.mesh().faceCount(); ++face) faces.push_back(face);
+
+    wb::ScaleTool tool(document);
+    tool.activate();
+    tool.setSelection(faces, {}, {});
+    check(tool.beginHandle(wb::Vec3(0.0, 0.0, 0.0)), "an axis handle starts a drag");
+    check(tool.previewHandleFactor(0, 2.0), "dragging the X handle previews");
+    check(tool.commitHandle(), "the one-axis scale commits");
+    checkValid(document, "after a per-axis handle drag");
+
+    wb::Vec3 minimum(std::numeric_limits<double>::max());
+    wb::Vec3 maximum(-std::numeric_limits<double>::max());
+    for (const wb::Vertex& vertex : document.mesh().vertices()) {
+        for (int axis = 0; axis < 3; ++axis) {
+            minimum[axis] = std::min(minimum[axis], vertex.position[axis]);
+            maximum[axis] = std::max(maximum[axis], vertex.position[axis]);
+        }
+    }
+    check(near(maximum.x - minimum.x, 4.0, 1e-9),
+          "the box is four metres wide, got " + std::to_string(maximum.x - minimum.x));
+    check(near(maximum.y - minimum.y, 2.0, 1e-9), "the depth is unchanged");
+    check(near(maximum.z - minimum.z, 2.0, 1e-9), "the height is unchanged");
+    check(document.undo(), "the handle drag is one undo step");
+    checkValid(document, "after undoing the handle drag");
+}
+
 void scaleHandleCanMirrorThroughThePivot()
 {
     wb::Document document;
@@ -5170,6 +5263,7 @@ int main()
     toolsAbandonAHalfFinishedAction();
     pushPullOnHalfADividedTop();
     pushPullMeetsTheStep();
+    pushPullPassesTheStep();
     ctrlPushBuildsANewVolume();
     ctrlLatchesAndTypedPullsRetarget();
     eraserErasesMeshEdges();
@@ -5211,6 +5305,7 @@ int main()
     aRefusedTypedResizeSaysWhy();
     offsetCanBeCorrectedAfterCommit();
     scaleHandleCanMirrorThroughThePivot();
+    scaleHandleScalesOneAxis();
     aCameraMoveDoesNotChangeALiveDrag();
     drawnLinesTransformWithTheSelection();
     typedArcBulge();

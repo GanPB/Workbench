@@ -185,14 +185,19 @@ Implemented in M4 (`Mesh::extrudeFace`) with two cases:
   The face leaves the surface, walls stand on the boundary it had, and the cap takes over its face
   id, so the figure stays one closed solid and nothing new appears in the model. Ctrl (`asNew`)
   asks for the other answer: a separate volume whose boundary is a copy, standing on the face and
-  leaving it untouched.
+  leaving it untouched. The same construction with a negative distance carves a **recess** into a
+  stitched face; its depth is bounded by `Mesh::clearanceAlong`, so it cannot leave the solid.
+- **A push that passes the cap beside it:** the wall that would turn over is cut at that cap. The
+  face first meets the neighbouring cap (`extrudeFaceMeet`), the joined cap is split along the edge
+  the two shared, and the pushed half steps up by the remainder (`extrudeFacePast`). One wall at a
+  time; a push past two at once is refused.
 - **A cap that lands exactly on another face:** the face already there covers the same patch, so the
   cap is not added. Two faces on one surface z-fight and are the same patch modelled twice, which is
   the "two faces that count as one" a saved file can carry. The existing face closes the volume
   instead. A free-standing face that is pushed onto a wall is removed for the same reason.
 
-There is no vertex splitting yet, so a push that would need new geometry (dragging an edge through
-another face) is refused instead of half-done.
+A push that would need more new geometry than the cases above — two walls passed at once, or a
+corner driven through a face — is refused instead of half-done.
 
 Move reuses the same primitive: `Mesh::moveFaces(faces, delta)` translates the vertices of the moving
 faces and lets neighbours stretch. Note the consequence of the planarity rule — a single face move

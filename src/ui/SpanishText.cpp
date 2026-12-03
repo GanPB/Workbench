@@ -492,9 +492,9 @@ const Entry kSpanish[] = {
     {"Push/Pull: refused - the far face would land on one that is already there",
      "Empujar/Tirar: rechazado - la cara del fondo quedaría sobre una que ya existe",
      nullptr},
-    {"Push/Pull: refused - a recess needs a floor, which only a forward push builds",
-     "Empujar/Tirar: rechazado - un hueco necesita un fondo, que solo crea un empuje "
-     "hacia delante",
+    {"Push/Pull: refused - the recess would pass through the solid and leave no "
+     "floor",
+     "Empujar/Tirar: rechazado - el hueco atravesaría el sólido y no dejaría fondo",
      nullptr},
     {"Push/Pull: refused - a face with an opening cannot be stepped yet",
      "Empujar/Tirar: rechazado - una cara con un hueco todavía no se puede escalonar",
@@ -549,7 +549,8 @@ const Entry kSpanish[] = {
      "Girar: %1 - haz clic en un punto para fijar el ángulo o escribe grados", nullptr},
     {"Scale: select something, then click the pivot",
      "Escalar: selecciona algo y luego haz clic en el pivote", nullptr},
-    {"Scale: click the pivot point", "Escalar: haz clic en el punto de pivote", nullptr},
+    {"Scale: click the pivot point, or drag a coloured handle",
+     "Escalar: haz clic en el punto de pivote o arrastra un tirador de color", nullptr},
     {"Scale: click a reference point to set the original size, or type a factor",
      "Escalar: haz clic en un punto de referencia para fijar el tamaño original o escribe "
      "un factor",

@@ -5,7 +5,8 @@ was read from the code on this Linux machine (GCC 16.2.1, CMake 4.5.1, Qt 6.12.1
 prediction with a reason, not a result. The first Windows build will confirm or refute it; write down
 what it says.
 
-State: not started. No Windows build, no Windows CI job, no packaging. `main` runs on Linux; the
+State: not started. No Windows build and no Windows CI job. The release surface and the Windows
+installer are **configured** (session 129) but have never been produced: `main` runs on Linux; the
 program has never been built anywhere else.
 
 ## Why it is close
@@ -26,7 +27,7 @@ program has never been built anywhere else.
 
 ## Blockers, in the order they will be hit
 
-### 1. `M_PI` does not compile on MSVC (certain)
+### 1. `M_PI` does not compile on MSVC (fixed in session 129, not yet compiled on Windows)
 
 `src/kernel/mesh.cpp:2294` and `src/tools/tools.cpp:2836`, both:
 
@@ -41,9 +42,9 @@ the tree defines it (grep `_USE_MATH_DEFINES`: no matches). Expected error:
 error C2065: 'M_PI': undeclared identifier
 ```
 
-Fix: `std::numbers::pi`, the way `src/render/Camera.cpp:11` already does it, and `#include <numbers>`
-in both files. These two sites are the only uses of `M_PI` in the tree; everything else already goes
-through `std::numbers`. The kernel stays Qt-free and GPU-free, so this is a legal change there.
+Fixed: both sites use `std::numbers::pi` now, with `#include <numbers>`, the way
+`src/render/Camera.cpp:11` already did. These two were the only uses of `M_PI` in the tree. The
+kernel stays Qt-free and GPU-free. The change builds and passes on Linux; MSVC has not seen it.
 
 Why it went unnoticed: glibc defines `M_PI` from `<cmath>` under its default feature macros, so GCC
 and Clang build it happily. It is not standard C++ in any mode.
@@ -111,9 +112,11 @@ wanted for its own sake.
 - GLM: `find_package(glm QUIET)` (`CMakeLists.txt:13`) with a `find_path(GLM_INCLUDE_DIR
   glm/glm.hpp REQUIRED)` fallback. If GLM is only headers in a folder, pass
   `-DGLM_INCLUDE_DIR=<dir>`; vcpkg or the official Qt installer do not bring it.
-- No `install()`/CPack target exists, so an executable that runs on another machine needs
-  `windeployqt --release build\workbench.exe`. That target is on the "Release surface" list in
-  `docs/STATUS.md`; it is packaging, not porting.
+- `install()` and CPack now exist (sessions 128 and 129). On a Windows build, `install()` runs
+  Qt's deployment script (`windeployqt` at install time) so the staged tree has the Qt DLLs and
+  the `platforms` plugin beside the binary, and CPack builds an NSIS installer plus a ZIP. NSIS
+  (`makensis`) must be on `PATH` — `choco install nsis` — or CPack skips the installer and only
+  writes the ZIP.
 
 ## Building it on Windows
 
@@ -127,8 +130,8 @@ build\workbench.exe
 
 Without that prompt, `-G "Visual Studio 17 2022" -A x64` also works and does not need Ninja.
 
-Expect the first build to stop on item 1, twice: in `mesh.cpp` and in `tools.cpp`. Fix those two lines
-first; they are the only certain compile errors.
+The two `M_PI` errors from item 1 are fixed, so the build should get past them; item 2 is a
+run-time path problem, not a compile error, and the next compile error (if any) should be reported.
 
 Tests, with the render check left out:
 
@@ -139,6 +142,34 @@ ctest --output-on-failure -E render_smoke
 
 The six that remain — `camera_test`, `kernel_test`, `tools_test`, `io_test`, `language_test`,
 `units_test` — need no window and no GL context, so they should run on a plain runner.
+
+## Building the installer
+
+From the same prompt, with the program built in Release (a Debug executable is not what an
+installer should ship):
+
+```bat
+cmake -S . -B build-release -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH=C:\Qt\6.8.0\msvc2022_64
+cmake --build build-release
+cd build-release
+cpack
+```
+
+CPack stages `cmake --install`, whose install script calls `windeployqt` (through
+`qt_generate_deploy_app_script`, CMakeLists.txt), then NSIS wraps the result:
+
+- `Workbench-1.0.0-win64.exe` — installer with a Start-menu entry, an Add/Remove Programs entry and
+  an uninstaller; installs to `C:\Program Files\Workbench`;
+- `Workbench-1.0.0-win64.zip` — the same staged tree, for a machine that will not run an installer.
+
+A test of the staged tree without installing it: find the `Workbench-1.0.0-win64` folder under
+`build-release\_CPack_Packages\...\NSIS\` and run its `bin\workbench.exe` with no Qt on `PATH`. If
+it starts, the deployment is complete; if it complains about a missing `Qt6Core.dll` or the
+`windows` platform plugin, `windeployqt` did not copy it.
+
+`windeployqt` is only used when the build is on a Windows host; cross-building the Windows
+executable on Linux is not supported by that command (CMakeLists.txt passes
+`NO_UNSUPPORTED_PLATFORM_ERROR`, so a cross-build configures but skips deployment).
 
 ## What to report back
 
@@ -156,19 +187,24 @@ So the next session works from facts, not a guess:
 
 ## Order to work in
 
-1. `M_PI` -> the build goes through.
+1. `M_PI` -> fixed in session 129, not yet compiled on Windows.
 2. `document_io` on UTF-8 paths -> saving and loading work under any user name.
 3. Optional: a `windows-latest` CI job that configures, builds and runs `ctest -E render_smoke`.
 4. Optional: a hidden-window render check, with Mesa's `opengl32.dll` on the runner.
-5. Optional: `install()`/CPack and `windeployqt`.
+5. Packaging: configured and ready to run (session 129); `cpack` on Windows builds the NSIS
+   installer once `makensis` is installed. This step is unproved until it runs on Windows.
 6. Cosmetic: native style, fonts and metrics on a real machine — `AppStyle` applies a stylesheet on
    top of the platform's own style, so nothing should look foreign, but that has not been seen.
 
 ## Limits of this document
 
-- No Windows toolchain or machine was available, so none of this was compiled; the `M_PI` error and
-  the `document_io` path are read off the code and the CRT's documented behaviour.
+- No Windows toolchain or machine was available, so none of this was compiled; the `document_io`
+  path is read off the code and the CRT's documented behaviour. The `M_PI` fix is compiled on Linux
+  only.
 - The GL 1.1 on a runner/VM is Microsoft's documented fallback, not something tested here.
 - `qt_add_executable` is expected to produce a GUI-subsystem executable on Windows and to supply the
   `WinMain` entry point; whether a console window appears by default should be checked on the first
   run rather than assumed.
+- The Windows installer configuration (session 129) has never been run: no Windows host, no NSIS and
+  no `windeployqt` here. The Qt argument spelling is branched for 6.4 and 6.5+, which is read from
+  Qt's 6.4 documentation, not tested against a 6.4 install.

@@ -1571,6 +1571,123 @@ void testRingTopPushesIntoCollar()
     }
 }
 
+/// A face of the solid itself pushed into it carves a recess: the cap holds the
+/// face's identity, the walls drop from the boundary it had, and the faces
+/// around it keep their shape instead of folding.
+void testRecessIntoASolid()
+{
+    wb::Mesh mesh = wb::makeBox(wb::Vec3(0.0), wb::Vec3(4.0, 4.0, 1.0));
+    int top = -1;
+    for (int face = 0; face < mesh.faceCount(); ++face)
+        if (mesh.faceNormal(face).z > 0.99) top = face;
+    check(top >= 0, "the slab has a top face");
+
+    const int fill = mesh.splitFaceByInnerLoop(top, {{1.0, 1.0, 1.0},
+                                                     {2.0, 1.0, 1.0},
+                                                     {2.0, 2.0, 1.0},
+                                                     {1.0, 2.0, 1.0}});
+    check(fill >= 0, "a square is cut into the top as an inner face");
+    checkValid(mesh, "after cutting the square into the top");
+
+    wb::PushPullRefusal refusal = wb::PushPullRefusal::None;
+    check(mesh.extrudeFace(fill, -2.0, false, &refusal) < 0,
+          "a recess deeper than the solid is refused");
+    check(refusal == wb::PushPullRefusal::RecessNeedsFloor,
+          "the refusal names the missing floor");
+    check(near(volumeOf(wb::triangulate(mesh)), 16.0, 1e-9),
+          "the refused recess leaves the slab unchanged");
+
+    const int recess = mesh.extrudeFace(fill, -0.5, false, &refusal);
+    check(recess >= 0, "half a metre into the solid carves a recess");
+    check(mesh.faceCount() == 11, "four walls and a floor follow the face, got " + topology(mesh));
+    check(freeHalfEdges(mesh) == 0, "the recess is closed");
+    check(near(volumeOf(wb::triangulate(mesh)), 15.5, 1e-9),
+          "the recess removes half a cubic metre, got " +
+              std::to_string(volumeOf(wb::triangulate(mesh))));
+    checkValid(mesh, "after a recess into a solid");
+
+    // The floor faces up, the four walls face into the opening.
+    const wb::Vec3 floorCentre = mesh.faceCenter(recess);
+    check(near(floorCentre.z, 0.5, 1e-9), "the floor sits half a metre down");
+    check(mesh.faceNormal(recess).z > 0.99, "the floor faces into the opening");
+}
+
+/// A push that passes the height of the step beside it cuts the wall where the
+/// step's cap ends, instead of being refused: meeting the step first and then
+/// raising the pushed half by what is left gives the same figure as one push.
+void testPushPastAStep()
+{
+    wb::Mesh mesh = wb::makeBox(wb::Vec3(0.0), wb::Vec3(2.0, 2.0, 1.0));
+    const auto vertexAt = [&mesh](const wb::Vec3& point) {
+        for (int index = 0; index < mesh.vertexCount(); ++index)
+            if (glm::distance(mesh.vertices()[index].position, point) < 1e-9) return index;
+        return -1;
+    };
+    const auto edgeNear = [&mesh](const wb::Vec3& from, const wb::Vec3& to) {
+        for (int h = 0; h < mesh.halfEdgeCount(); ++h) {
+            const wb::HalfEdge& edge = mesh.halfEdges()[h];
+            if (edge.next < 0) continue;
+            const wb::Vec3 a = mesh.vertices()[edge.origin].position;
+            const wb::Vec3 b = mesh.vertices()[mesh.halfEdges()[edge.next].origin].position;
+            if ((glm::distance(a, from) < 1e-9 && glm::distance(b, to) < 1e-9) ||
+                (glm::distance(a, to) < 1e-9 && glm::distance(b, from) < 1e-9))
+                return h;
+        }
+        return -1;
+    };
+    const auto topAt = [&mesh](double x) {
+        int found = -1;
+        for (int face = 0; face < mesh.faceCount(); ++face) {
+            if (mesh.faceNormal(face).z > 0.99 &&
+                std::abs(mesh.faceCenter(face).x - x) < 0.5)
+                found = face;
+        }
+        return found;
+    };
+
+    int top = -1;
+    for (int face = 0; face < mesh.faceCount(); ++face)
+        if (mesh.faceNormal(face).z > 0.99) top = face;
+    check(top >= 0, "the box has a top face");
+    check(mesh.splitEdge(edgeNear({0.0, 0.0, 1.0}, {2.0, 0.0, 1.0}), {1.0, 0.0, 1.0}) >= 0,
+          "the front top edge gets a midpoint");
+    check(mesh.splitEdge(edgeNear({0.0, 2.0, 1.0}, {2.0, 2.0, 1.0}), {1.0, 2.0, 1.0}) >= 0,
+          "the back top edge gets a midpoint");
+    check(mesh.splitFace(top, vertexAt({1.0, 0.0, 1.0}), vertexAt({1.0, 2.0, 1.0})),
+          "the top is divided in two");
+
+    const int left = topAt(0.5);
+    check(left >= 0, "the left half is found");
+    if (left < 0) return;
+    check(mesh.extrudeFace(left, 0.5) >= 0, "the left half becomes a step");
+    const double stepped = volumeOf(wb::triangulate(mesh));
+
+    const int right = topAt(1.5);
+    check(right >= 0, "the right half is found after the step");
+    if (right < 0) return;
+
+    wb::PushPullRefusal refusal = wb::PushPullRefusal::None;
+    check(mesh.extrudeFace(right, 0.6, false, &refusal) >= 0,
+          "a push past the step is built instead of refused, refusal " +
+              std::to_string(static_cast<int>(refusal)));
+    check(freeHalfEdges(mesh) == 0, "the passed push stays closed");
+    check(near(volumeOf(wb::triangulate(mesh)), stepped + 2.0 * 0.6, 1e-9),
+          "the right half adds its own 1.2 m3, got " +
+              std::to_string(volumeOf(wb::triangulate(mesh))));
+    checkValid(mesh, "after a push past a step");
+
+    int raised = 0;
+    int kept = 0;
+    for (int face = 0; face < mesh.faceCount(); ++face) {
+        if (mesh.faceNormal(face).z <= 0.99) continue;
+        const double z = mesh.faceCenter(face).z;
+        if (near(z, 1.6, 1e-9) && mesh.faceCenter(face).x > 1.01) ++raised;
+        if (near(z, 1.5, 1e-9) && mesh.faceCenter(face).x < 0.99) ++kept;
+    }
+    check(raised == 1, "one raised cap sits at 1.6 m, got " + std::to_string(raised));
+    check(kept == 1, "the step's own top is untouched at 1.5 m, got " + std::to_string(kept));
+}
+
 int main()
 {
     testBoxTopology();
@@ -1606,6 +1723,8 @@ int main()
     testPushingAFaceDrawnInsideAnother();
     testShapeTouchingAFaceBoundaryStaysWatertight();
     testShapeOverASolidEdgeIsCutAtTheEdge();
+    testRecessIntoASolid();
+    testPushPastAStep();
 
     if (g_failures == 0) {
         std::printf("kernel_test: PASS\n");

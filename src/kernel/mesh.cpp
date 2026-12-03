@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
+#include <numbers>
 #include <numeric>
 #include <set>
 #include <unordered_set>
@@ -2291,7 +2293,7 @@ int Mesh::filletEdge(int halfEdge, double radius, int segments, FilletRefusal* r
 
     const double cosPhi = std::clamp(normalDot, -1.0, 1.0);
     const double phi = std::acos(cosPhi);
-    const double alpha = M_PI - phi;
+    const double alpha = std::numbers::pi - phi;
     const double tanHalfAlpha = std::tan(alpha * 0.5);
     if (tanHalfAlpha <= 1e-9) return refuse(FilletRefusal::InvalidEdge);
 
@@ -2601,6 +2603,32 @@ int Mesh::faceCoveringLoop(const std::vector<int>& loop, int skip) const
     return -1;
 }
 
+double Mesh::clearanceAlong(int face, const Vec3& direction) const
+{
+    if (face < 0 || face >= faceCount()) return 0.0;
+    const double length = glm::length(direction);
+    if (length <= kGeometryEpsilon) return 0.0;
+    const Vec3 unit = direction / length;
+    const Vec3 origin = faceCenter(face);
+
+    double best = std::numeric_limits<double>::max();
+    for (int other = 0; other < faceCount(); ++other) {
+        if (other == face) continue;
+        const Vec3 normal = faces_[other].normal;
+        const double denominator = glm::dot(normal, unit);
+        if (std::abs(denominator) < 1e-9) continue;
+        const std::vector<int> loop = faceLoop(other);
+        if (loop.empty()) continue;
+        const Vec3 planePoint = vertices_[loop.front()].position;
+        const double distance = glm::dot(planePoint - origin, normal) / denominator;
+        if (distance <= kWeldTolerance) continue;
+        const Vec3 hit = origin + unit * distance;
+        if (!pointWithinFace(other, hit)) continue;
+        best = std::min(best, distance);
+    }
+    return best;
+}
+
 bool Mesh::wallSweepsIntoNeighbour(int face, int from, int to, const Vec3& delta) const
 {
     const auto slot = edgeSlots_.find(std::minmax(from, to));
@@ -2779,6 +2807,10 @@ int Mesh::extrudeFace(int face, double distance, bool asNew, PushPullRefusal* re
                 // height of the step beside it and the two become one surface.
                 const int met = extrudeFaceMeet(face, distance);
                 if (met >= 0) return met;
+                // A push that goes further passes the cap beside it instead of
+                // landing on it: the wall is cut where that cap ends.
+                const int past = extrudeFacePast(face, distance);
+                if (past >= 0) return past;
                 return refuse(PushPullRefusal::NeighbourWouldFold);
             }
             case NeighbourEffect::Tilt: return extrudeFaceStep(face, distance, refusal);
@@ -3121,6 +3153,173 @@ int Mesh::extrudeFaceMeet(int face, double distance)
     return result;
 }
 
+int Mesh::extrudeFacePast(int face, double distance)
+{
+    if (face < 0 || face >= faceCount()) return -1;
+    if (!(distance > kGeometryEpsilon)) return -1;
+    if (faceHasHoles(face)) return -1;
+
+    const std::vector<int> loop = faceLoop(face);
+    if (loop.size() < 3) return -1;
+    const Vec3 delta = faces_[face].normal * distance;
+    const double deltaSquared = glm::dot(delta, delta);
+    if (deltaSquared <= kGeometryEpsilon) return -1;
+
+    std::vector<char> moving(static_cast<std::size_t>(vertexCount()), 0);
+    for (int vertex : loop) moving[static_cast<std::size_t>(vertex)] = 1;
+
+    // Exactly one wall may be run past: a quad with two moving corners and two
+    // still ones, each still corner lying on its moving corner's path at the
+    // same fraction of the push. That fraction is where the two caps meet; a
+    // wall whose corners are passed at different fractions needs a split this
+    // construction does not build.
+    double fraction = 0.0;
+    int stillA = -1;
+    int stillB = -1;
+    int candidates = 0;
+    for (std::size_t i = 0; i < loop.size(); ++i) {
+        const int a = loop[i];
+        const int b = loop[(i + 1) % loop.size()];
+        const auto slot = edgeSlots_.find(std::minmax(a, b));
+        if (slot == edgeSlots_.end()) continue;
+        const int halfEdge = slot->second[a < b ? 0 : 1];
+        if (halfEdge < 0 || halfEdges_[halfEdge].twin < 0) continue;
+        const int neighbour = halfEdges_[halfEdges_[halfEdge].twin].face;
+        if (neighbour < 0 || neighbour == face) continue;
+
+        const std::vector<int> cycle = faceLoop(neighbour);
+        if (cycle.size() != 4) continue;
+        std::vector<int> movingCorners;
+        std::vector<int> stillCorners;
+        for (int vertex : cycle) {
+            if (moving[static_cast<std::size_t>(vertex)])
+                movingCorners.push_back(vertex);
+            else
+                stillCorners.push_back(vertex);
+        }
+        if (movingCorners.size() != 2 || stillCorners.size() != 2) continue;
+
+        double wallFraction = -1.0;
+        bool usable = true;
+        for (int still : stillCorners) {
+            const Vec3 stillPosition = vertices_[still].position;
+            int match = -1;
+            double matchFraction = 0.0;
+            for (int corner : movingCorners) {
+                const Vec3 from = vertices_[corner].position;
+                const double t = glm::dot(stillPosition - from, delta) / deltaSquared;
+                if (t <= 1e-6 || t >= 1.0 - 1e-6) continue;
+                if (glm::length(stillPosition - (from + delta * t)) > kWeldTolerance) continue;
+                if (match >= 0) {
+                    usable = false;  // two corners of one wall meet the same point
+                    break;
+                }
+                match = corner;
+                matchFraction = t;
+            }
+            if (!usable || match < 0) {
+                usable = false;
+                break;
+            }
+            if (wallFraction < 0.0)
+                wallFraction = matchFraction;
+            else if (std::abs(wallFraction - matchFraction) > 1e-9)
+                usable = false;
+        }
+        if (!usable) continue;
+
+        ++candidates;
+        fraction = wallFraction;
+        stillA = stillCorners[0];
+        stillB = stillCorners[1];
+    }
+    if (candidates != 1) return -1;
+
+    const double meetDistance = fraction * distance;
+    if (meetDistance <= kGeometryEpsilon) return -1;
+    const int pushedId = faces_[face].id;
+    const Vec3 meetingCentre = faceCenter(face) + delta * fraction;
+    const Vec3 stillPositions[2] = {vertices_[stillA].position, vertices_[stillB].position};
+
+    // The fold is a meeting first: the walls collapse onto their far edges and
+    // the two caps join. Then the edge the folded wall stood on is a chord
+    // across that cap, and the half the push was over steps up by what is left.
+    Mesh scratch = *this;
+    const int merged = scratch.extrudeFaceMeet(face, meetDistance);
+    if (merged < 0) return -1;
+
+    // The weld may have chosen a vertex coincident with the far corner rather
+    // than that corner itself, so the chord is found by where it is, not by an
+    // index taken before the meeting.
+    const std::vector<int> mergedLoop = scratch.faceLoop(merged);
+    int chord[2] = {-1, -1};
+    for (int end = 0; end < 2; ++end) {
+        for (int vertex : mergedLoop) {
+            if (glm::distance(scratch.vertices_[vertex].position, stillPositions[end]) >
+                kWeldTolerance)
+                continue;
+            if (chord[end] >= 0 && chord[end] != vertex) return -1;
+            chord[end] = vertex;
+        }
+        if (chord[end] < 0) return -1;
+    }
+    if (chord[0] == chord[1]) return -1;
+    if (!scratch.splitFace(merged, chord[0], chord[1])) return -1;
+
+    std::vector<int> halves;
+    for (int candidate = 0; candidate < scratch.faceCount(); ++candidate) {
+        const std::vector<int> candidateLoop = scratch.faceLoop(candidate);
+        if (std::find(candidateLoop.begin(), candidateLoop.end(), chord[0]) ==
+            candidateLoop.end())
+            continue;
+        if (std::find(candidateLoop.begin(), candidateLoop.end(), chord[1]) ==
+            candidateLoop.end())
+            continue;
+        halves.push_back(candidate);
+    }
+    if (halves.size() != 2) return -1;
+
+    int half = halves[0];
+    double nearest = glm::distance(scratch.faceCenter(half), meetingCentre);
+    const double further = glm::distance(scratch.faceCenter(halves[1]), meetingCentre);
+    if (further < nearest) {
+        half = halves[1];
+        nearest = further;
+    }
+    const int other = halves[0] == half ? halves[1] : halves[0];
+    // The two halves lie on either side of the chord, so the pushed one is the
+    // one the meeting point sits over; a near-tie means this is not that shape.
+    if (nearest >= glm::distance(scratch.faceCenter(other), meetingCentre)) return -1;
+
+    // The split gives the old identity to whichever half came first in the
+    // loop order; put it back on the half the push is raising.
+    if (scratch.faces_[half].id != pushedId) {
+        if (scratch.faces_[other].id != pushedId) return -1;
+        std::swap(scratch.faces_[half].id, scratch.faces_[other].id);
+    }
+
+    const int cap = scratch.extrudeFaceStep(half, distance - meetDistance);
+    if (cap < 0) return -1;
+
+    std::string error;
+    if (!scratch.validate(&error)) return -1;
+    for (int otherFace = 0; otherFace < scratch.faceCount(); ++otherFace) {
+        const Vec3 normal = scratch.faces_[otherFace].normal;
+        for (const std::vector<int>& cycle : scratch.faceLoops(otherFace)) {
+            if (cycle.empty()) return -1;
+            const Vec3 origin = scratch.vertices_[cycle.front()].position;
+            for (int vertex : cycle) {
+                if (std::abs(glm::dot(scratch.vertices_[vertex].position - origin, normal)) >
+                    kWeldTolerance)
+                    return -1;
+            }
+        }
+    }
+
+    *this = std::move(scratch);
+    return cap;
+}
+
 int Mesh::extrudeFaceDetached(int face, double distance, PushPullRefusal* refusal)
 {
     const auto refuse = [refusal](PushPullRefusal reason) {
@@ -3228,9 +3427,7 @@ int Mesh::extrudeFaceStep(int face, double distance, PushPullRefusal* refusal)
     if (refusal) *refusal = PushPullRefusal::None;
 
     if (face < 0 || face >= faceCount()) return refuse(PushPullRefusal::InvalidFace);
-    // Only a forward push makes a step. Pushing into a solid carves a recess,
-    // where the walls are not all new faces; that case keeps the old path.
-    if (distance <= kGeometryEpsilon) return refuse(PushPullRefusal::RecessNeedsFloor);
+    if (std::abs(distance) <= kGeometryEpsilon) return refuse(PushPullRefusal::NoDistance);
 
     const std::vector<std::vector<int>> stepLoops = faceLoops(face);
     if (stepLoops.empty() || stepLoops.front().size() < 3)
@@ -3243,6 +3440,33 @@ int Mesh::extrudeFaceStep(int face, double distance, PushPullRefusal* refusal)
             if (wallSweepsIntoNeighbour(face, loop[i], loop[(i + 1) % count], delta))
                 return refuse(PushPullRefusal::SweepsIntoNeighbour);
         }
+    }
+
+    // The same construction works inwards. A forward push raises the cap and
+    // stands new walls on the boundary the face had; a negative one lowers it
+    // into the solid, and those same walls, wound the other way by the loop
+    // order, become the sides of a recess whose neighbours keep their shape.
+    // Only a face stitched all round has a solid to cut into, and the recess has
+    // to stop before the far side: past it there would be no floor.
+    if (distance < 0.0) {
+        bool stitched = true;
+        for (const std::vector<int>& loop : stepLoops) {
+            const int count = static_cast<int>(loop.size());
+            for (int i = 0; i < count && stitched; ++i) {
+                const auto slot =
+                    edgeSlots_.find(std::minmax(loop[i], loop[(i + 1) % count]));
+                if (slot == edgeSlots_.end()) {
+                    stitched = false;
+                    break;
+                }
+                const int halfEdge =
+                    slot->second[loop[i] < loop[(i + 1) % count] ? 0 : 1];
+                if (halfEdge < 0 || halfEdges_[halfEdge].twin < 0) stitched = false;
+            }
+        }
+        if (!stitched) return refuse(PushPullRefusal::RecessNeedsFloor);
+        if (-distance >= clearanceAlong(face, delta))
+            return refuse(PushPullRefusal::RecessNeedsFloor);
     }
 
     // Every loop of the face gets its own raised copy. A simple face is the

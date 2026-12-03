@@ -56,6 +56,22 @@ cmake --build build
 ./build/workbench
 ```
 
+## Install and package
+
+```bash
+cmake --install build                      # to /usr/local (set CMAKE_INSTALL_PREFIX to change)
+cpack --config build/CPackConfig.cmake     # Workbench-1.0.0-Linux.tar.gz in build/
+```
+
+The program needs no data files beside it: the install puts the binary in `bin/` and the licence,
+readme and docs in `share/doc/Workbench/`. The default package is a relocatable tarball; ask
+`cpack -G DEB` for a Debian package where `dpkg` is available.
+
+On Windows the same `install()` runs Qt's deployment step, so Qt's DLLs and the platform plugin are
+staged beside the program. `cpack` then builds an NSIS installer and a ZIP
+(`Workbench-1.0.0-win64.exe` / `.zip`); NSIS must be installed (`choco install nsis`). See
+[docs/WINDOWS.md](docs/WINDOWS.md#building-the-installer).
+
 ## Test
 
 ```bash

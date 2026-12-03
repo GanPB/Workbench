@@ -2,40 +2,163 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
-Last updated: 2026-12-02 (session 127: Windows is answerable, on paper)
+Last updated: 2026-12-02 (session 129: the Windows installer is configured)
 Current milestone: **M1–M6 — done**, feature-complete against the v1 scope in PROJECT_GUIDE §2
-Next milestone: close the remaining 1.0 gates below, then reusable component instances
+The project is version **1.0.0** and has an install and packaging target. The Linux CI run is
+green (confirmed by the user).
 
-## Candidate next steps (for the session after 126)
+## Candidate next steps
 
 Cheapest useful things first; nothing here is a commitment, and none of it needs a design session.
 
-**Active thread: Windows.** The user is trying a Windows build. `docs/WINDOWS.md` has the two
-certain faults (`M_PI` in the kernel and the tools, narrow document paths in `document_io`), the
-build recipe, the reasons the render check stays on Linux, and the list of what that build should
-report. Start from what it says rather than from this list.
+**Active thread: Windows.** `docs/WINDOWS.md` has the two certain faults (`M_PI` in the kernel and
+in the tools, narrow document paths in `document_io`), the build recipe, why the render check stays
+on Linux, and the list of what that build should report. Nothing there has been compiled on
+Windows yet.
 
-1. **Use it on a real display again.** Session 108's first 1.0 gate. The window was driven on this
-   machine in session 116 (`DISPLAY=:1`, `xdotool`), but the free move and the meet-a-step push
-   changed afterwards and are pinned only by tests. Worth a pass over: the move's feel, Ctrl going
-   under the grid, and the step push in a real frame.
-2. **Release surface.** The licence is in (session 122); what is left is the `install()`/CPack
-   target and a version that is no longer 0.1.0. Paperwork, not modelling. The red run is
-   session 126's open question: the `xvfb-run` fix needs a push before it is proved.
-3. **A push that sweeps a wall past a neighbouring face.** The first item under `Next up`: a wall
-   that lands flat on a step now meets it, but a push *past* the step has no split, so it is still
-   refused.
-4. **A recess pushed into a solid.** The third item under `Next up`: a face drawn inside another
-   face goes down, but a face of the solid pushed into it is refused because its neighbours would
-   fold.
-5. **Per-axis scale handles.** A documented 1.0 gap: scaling with the mouse is uniform and per-axis
-   factors are typed only. The handles already project and drag on one axis for Move and Rotate, so
-   this is mostly the gizmo.
-6. **A blend where two fillets meet.** The second item under `Next up`, and the largest of these: a
-   rounded corner shares a face instead of being a rounded patch.
-7. **Small move polish.** The status bar could show the height above (or depth below) the grid while
-   a move is running, and a drag over the selection's own face lands within a few centimetres of a
-   distant aim instead of exactly on it (session 117 limits).
+1. **A blend where two fillets meet.** The largest remaining modelling gap: a rounded corner shares
+a face instead of being a rounded patch.
+2. **Use it on a real display again.** The window was driven here in session 116, but the free
+move, the meet-a-step push and now the push past a step and the scale handles are pinned only by
+tests. Worth a pass over the move's feel, Ctrl under the grid, and the past-a-step result in a real
+frame.
+3. **A push past two neighbours at once.** Session 128 built the one-wall case. Raising the floor
+between two walls above both is still refused; it needs two walls cut at once.
+4. **A recess in a shape the ray guard misjudges.** The depth guard casts from the face centre, so a
+strongly non-convex solid can refuse a recess that would fit (or, in principle, accept one that
+would not). A per-corner check would be stricter.
+5. **Small move polish.** The status bar could show the height above (or depth below) the grid while
+a move is running, and a drag over the selection's own face lands within a few centimetres of a
+distant aim instead of exactly on it (session 117 limits).
+6. **Prove the Windows installer.** It is configured (session 129) but has never been built: needs
+a Windows host, Qt, and NSIS. Until then the Windows build still stops on `M_PI`, which is the
+first thing `docs/WINDOWS.md` lists.
+
+## Session 129 — a Windows installer, configured
+
+Asked for an installer for Windows. Added to `CMakeLists.txt`, inside `if (WIN32)`:
+
+- **Qt deployment at install time.** `qt_generate_deploy_app_script` is called for `workbench` and
+  its script is installed, so `cmake --install` runs `windeployqt` and the staged tree gets the Qt
+  DLLs and the `platforms` plugin beside `bin/workbench.exe`. The argument is `FILENAME_VARIABLE`
+  on Qt 6.4 and `OUTPUT_SCRIPT` on 6.5+, so the block branches on `Qt6_VERSION`; the project's
+  stated minimum is 6.4. `NO_UNSUPPORTED_PLATFORM_ERROR` lets a Linux cross-configure skip it.
+- **CPack NSIS.** On Windows the generators are `NSIS;ZIP`: `Workbench-1.0.0-win64.exe` installs to
+  `C:\Program Files\Workbench`, registers in Add/Remove Programs, creates a Start-menu shortcut to
+  `bin\workbench.exe` (named explicitly because the binary is not at the install root) and ships an
+  uninstaller. `makensis` must be on `PATH`.
+- **Linux unchanged.** The existing `TGZ` generator and tarball name are kept in the `else()`
+  branch; nothing outside the Windows branch changed behaviour.
+
+Documented in `docs/WINDOWS.md` (a new *Building the installer* section with the Release build and
+`cpack` recipe, and how to smoke-test the staged tree) and in the README's install section.
+
+### Verification
+
+```
+cmake -S . -B build (Linux)  -> configures, Windows branch not taken
+cmake --build build           -> succeeds
+ctest --output-on-failure    -> 7/7 passed
+cpack --config build/CPackConfig.cmake -> Workbench-1.0.0-Linux.tar.gz still produced
+```
+
+### Limits
+
+- **The installer has not been built.** There is no Windows host, no `windeployqt` and no NSIS on
+  this machine, so the NSIS block, the shortcut syntax and the deployment were written from Qt's
+  and CPack's documentation, not run. The first Windows `cpack` is the proof.
+- The two `M_PI` sites were fixed on the way (both now `std::numbers::pi`, with `<numbers>`), so
+  the build should no longer stop there; that change was compiled and tested on Linux only. The
+  non-ASCII path fault in `document_io` (docs/WINDOWS.md item 2) is still open.
+- Whether windeployqt's staged layout matches what CPack NSIS expects (plugins under `bin/`) is the
+  part most likely to need adjust on the first real run.
+- A forced `-DWIN32=TRUE` configure on Linux did apply the CPack settings (the generated
+  `CPackConfig.cmake` says `NSIS;ZIP`) but stopped in Qt's own Windows manifest helper before the
+  deploy call, so the `qt_generate_deploy_app_script` branch is unexercised.
+
+## Session 128 — the release surface, recesses, and pushes past a step
+
+Worked items 3, 5, 6 and 7 of session 127's list. The user also confirmed the Linux CI run is green,
+which closes session 126's open question.
+
+### 3. Release surface
+
+`CMakeLists.txt` is version **1.0.0** (the About box, the start window and the window title all read
+`WORKBENCH_VERSION`, so they follow). It now has `install()` rules: the binary in `bin/`, and
+`LICENSE`, `README.md` and the four guides in `share/doc/Workbench/`. CPack is included with the
+package name, vendor, summary, homepage and licence, and a relocatable tarball generator; `cpack -G
+DEB` is available where dpkg is. README gained an Install and package section.
+
+Checked, not assumed: `DESTDIR=… cmake --install build` wrote the seven files under `/usr/local`,
+and `cpack` produced `Workbench-1.0.0-Linux.tar.gz` containing `bin/workbench` and the documents.
+
+### 6. A recess into a solid
+
+A face of the solid pushed inwards was refused with `RecessNeedsFloor`; a square cut into a box top
+and pushed down is the reported case. `extrudeFaceStep` already builds exactly the recess shape —
+cap takes the face's identity, walls stand on the boundary it had, neighbours keep their shape — and
+its wall winding comes out correct for a negative distance because the loop order reverses it. It
+only refused negative distances. It now accepts them when the face is stitched all round, and
+refuses with the same reason when the recess would reach or pass the far side. That check is
+`Mesh::clearanceAlong`, a ray from the face centre to the nearest other face.
+
+A 4 x 4 x 1 slab with a 1 x 1 inner face pushed down 0.5 m: 11 faces, 16 vertices, closed, valid,
+volume 15.5. Pushed 2 m it is refused and the slab is unchanged.
+
+### 5. A push past a neighbouring step
+
+A divided top with one half raised, the other pushed higher, used to be refused: the wall beside
+the step would turn over. Passing it is now built as two existing operations. `Mesh::extrudeFacePast`
+finds the one wall the push runs past (a quad whose two far corners each lie on a moving corner's
+path, at the same fraction of the push), pushes the face exactly to that fraction — the session 116
+meeting, which merges the two caps — splits the merged cap along the edge the two shared, and steps
+the half over the pushed face by the rest. The whole thing runs on a scratch mesh and is validated
+and planarity-checked before it replaces the model, so a refusal changes nothing. The chord is found
+by position, because the meeting can weld a moving corner onto a coincident vertex rather than the
+index seen before it. The pushed face's stable id is moved onto the raised half before the step, so
+a selection or a typed correction follows the face it belongs to.
+
+2 x 2 x 1 box, top divided, left half raised 0.5, right half pushed +0.6: closed, valid, volume 6.2,
+14 faces, one cap at 1.6 over the right half and the step's own top untouched at 1.5. +1.0 and +1.5
+also work, with volumes 7.0 and 8.0. The exact-meeting distance (+0.5) still takes the session 116
+path unchanged, and +0.4 still steps.
+
+### 7. Per-axis scale handles were already there
+
+The item's premise was stale: six box-face handles (red/green/blue, one per axis end, pivot at the
+opposite side) have been in `Viewport::buildScaleHandles` since commit `7c0b82b` on 2026-11-25, with
+drag, mirroring, HiDPI-free point markers and a tool-level test for the mirror case. What was wrong
+was the documentation and the prompt. Both now say the handles exist, and a new
+tools_test::scaleHandleScalesOneAxis drives a face selection through `ScaleTool::beginHandle`,
+`previewHandleFactor(0, 2.0)` and `commitHandle`: a 2 x 2 x 2 box becomes 4 x 2 x 2, stays valid,
+and undoes in one step. The Scale prompt without a pivot now offers the handle as well.
+
+### Verification
+
+```
+cmake --build build                    -> succeeds, no warnings
+ctest --output-on-failure              -> 7/7 passed
+./build/kernel_test                    -> PASS (testRecessIntoASolid, testPushPastAStep added)
+./build/tools_test                     -> all checks passed (pushPullPassesTheStep,
+                                          scaleHandleScalesOneAxis added)
+cmake --install build (DESTDIR=/tmp)    -> binary and documents installed
+cpack --config build/CPackConfig.cmake  -> Workbench-1.0.0-Linux.tar.gz, contents checked
+```
+
+### Limits
+
+- Not seen in a live window: this machine has no display server this session. The recess and the
+  passed push are checked through the kernel and the tools, and the handles through `ScaleTool`.
+- A push past two neighbours at once is still refused: `extrudeFacePast` requires exactly one wall
+  that is passed. The floor between two walls, raised above both, is the case it does not build.
+- `clearanceAlong` samples from the face centre, so a deeply non-convex solid can be judged wrongly
+  in either direction; the guard is a floor, not a proof.
+- The past-a-step path merges the neighbour's cap id into the pushed face's, as the meeting already
+  did; a selection on the *other* cap loses it. This is the same trade session 116 made.
+- Nothing was packaged or installed on Windows or macOS, and the tarball was not run from its
+  install location (`workbench` still resolves Qt from the system).
+- The Spanish table has the two new/changed sentences; the rest of the new documentation is English
+  only, like every document.
 
 ## Session 127 — Windows, on paper
 
