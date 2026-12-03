@@ -449,10 +449,11 @@ The title bar shows the file name and a `*` while the model has unsaved changes.
 closing the window ask whether to save, discard, or cancel first.
 
 A document that has unsaved changes is also written to its own file on a timer: **Preferences ->
-General -> Saving -> Auto-save every** sets the interval to one, three, five or ten minutes (five by
-default). The auto-save is the same file Save writes, so a crash or a power cut costs at most one
-interval of work; it never puts a dialog over the canvas, and a document that has never been saved
-has no file to write to, so it waits for Save As.
+General -> Saving -> Auto-save the document** turns it on and off, and **Every** picks one, three,
+five or ten minutes (five by default); the interval is only shown while auto-save is on. The
+auto-save is the same file Save writes, so a crash or a power cut costs at most one interval of
+work; it never puts a dialog over the canvas, and a document that has never been saved has no file
+to write to, so it waits for Save As.
 
 ## Inference and snap labels
 

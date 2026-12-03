@@ -1,5 +1,7 @@
 #include <QAction>
 #include <QApplication>
+#include <QCheckBox>
+#include <QComboBox>
 #include <QCoreApplication>
 #include <QKeyEvent>
 #include <QLineEdit>
@@ -18,6 +20,7 @@
 #include "model/document.h"
 #include "render/Viewport.h"
 #include "ui/MainWindow.h"
+#include "ui/PreferencesDialog.h"
 
 namespace {
 
@@ -194,6 +197,22 @@ int main(int argc, char** argv)
     check(reloaded.texts().size() == 1 &&
               !reloaded.texts().empty() && reloaded.texts().front().text == std::string("Sign"),
           "the auto-save wrote the label that was on the canvas");
+
+    // Auto-save can be switched off, and an off switch must not leave an interval
+    // to choose on the page: the row goes with it.
+    PreferencesDialog preferences(PreferencesDialog::Settings{}, &window);
+    auto* autoSaveSwitch = preferences.findChild<QCheckBox*>(QStringLiteral("autoSaveEnabled"));
+    auto* autoSaveInterval = preferences.findChild<QComboBox*>(QStringLiteral("autoSaveMinutes"));
+    check(autoSaveSwitch != nullptr && autoSaveInterval != nullptr,
+          "Saving offers a switch and an interval");
+    if (autoSaveSwitch && autoSaveInterval) {
+        check(autoSaveSwitch->isChecked(), "auto-save is on by default");
+        check(!autoSaveInterval->isHidden(), "the interval shows while auto-save is on");
+        autoSaveSwitch->setChecked(false);
+        check(autoSaveInterval->isHidden(), "turning auto-save off hides the interval");
+        autoSaveSwitch->setChecked(true);
+        check(!autoSaveInterval->isHidden(), "turning it back on shows the interval again");
+    }
 
     if (failures == 0) std::printf("ui_test: all checks passed\n");
     return failures == 0 ? 0 : 1;

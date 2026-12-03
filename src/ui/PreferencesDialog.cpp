@@ -75,7 +75,17 @@ PreferencesDialog::PreferencesDialog(const Settings& current, QWidget* parent)
     // Saving is about the document rather than the view, so it belongs here
     // beside the language rather than on the Display page.
     auto* savingBox = new QGroupBox(tr("Saving"), generalTab);
-    auto* savingForm = new QFormLayout(savingBox);
+    auto* savingLayout = new QVBoxLayout(savingBox);
+    autoSaveEnabled_ = new QCheckBox(tr("Auto-save the document"), savingBox);
+    autoSaveEnabled_->setChecked(current.autoSaveEnabled);
+    autoSaveEnabled_->setObjectName(QStringLiteral("autoSaveEnabled"));
+    autoSaveEnabled_->setToolTip(tr("Writes a modified document to its own file while you work.\n"
+                                    "An untitled document is never written automatically."));
+    savingLayout->addWidget(autoSaveEnabled_);
+
+    // The interval is only a question while auto-save runs, so its row is hidden
+    // when the switch is off rather than sitting there disabled and confusing.
+    auto* savingForm = new QFormLayout;
     autoSave_ = new QComboBox(savingBox);
     for (const int minutes : kAutoSaveMinutes)
         autoSave_->addItem(tr("%1 min").arg(minutes), minutes);
@@ -83,9 +93,14 @@ PreferencesDialog::PreferencesDialog(const Settings& current, QWidget* parent)
     autoSave_->setCurrentIndex(chosenInterval >= 0 ? chosenInterval
                                                    : autoSave_->findData(kDefaultAutoSaveMinutes));
     autoSave_->setObjectName(QStringLiteral("autoSaveMinutes"));
-    autoSave_->setToolTip(tr("How often a document with unsaved changes is written to its own "
-                            "file.\nAn untitled document is never written automatically."));
-    savingForm->addRow(tr("Auto-save every:"), autoSave_);
+    autoSave_->setToolTip(tr("How often the document is written."));
+    savingForm->addRow(tr("Every:"), autoSave_);
+    savingLayout->addLayout(savingForm);
+    const auto showInterval = [savingForm, this](bool on) {
+        if (autoSave_) savingForm->setRowVisible(autoSave_, on);
+    };
+    showInterval(current.autoSaveEnabled);
+    connect(autoSaveEnabled_, &QCheckBox::toggled, this, showInterval);
     generalLayout->addWidget(savingBox);
 
     generalLayout->addStretch(1);
@@ -303,6 +318,7 @@ void PreferencesDialog::restoreDefaults()
     cursorDot_->setChecked(false);
     if (cues_) cues_->setCurrentIndex(0);
     if (chromeTranslucency_) chromeTranslucency_->setValue(kDefaultChromeTranslucency);
+    if (autoSaveEnabled_) autoSaveEnabled_->setChecked(true);
     if (autoSave_) autoSave_->setCurrentIndex(autoSave_->findData(kDefaultAutoSaveMinutes));
     if (language_)
         language_->setCurrentIndex(
@@ -331,6 +347,7 @@ PreferencesDialog::Settings PreferencesDialog::settings() const
     chosen.mutedSelection = cues_ && cues_->currentIndex() == 1;
     chosen.chromeTranslucency = chromeTranslucency_ ? chromeTranslucency_->value()
                                                     : kDefaultChromeTranslucency;
+    chosen.autoSaveEnabled = !autoSaveEnabled_ || autoSaveEnabled_->isChecked();
     chosen.autoSaveMinutes = autoSave_ && autoSave_->currentData().isValid()
                                  ? autoSave_->currentData().toInt()
                                  : kDefaultAutoSaveMinutes;

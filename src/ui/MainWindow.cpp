@@ -580,12 +580,15 @@ void MainWindow::applyAutoSaveInterval()
     // constructor applies the loaded value once it does.
     if (!autoSaveTimer_) return;
     autoSaveTimer_->stop();
-    if (autoSaveMinutes_ <= 0) return;
+    if (!autoSaveEnabled_ || autoSaveMinutes_ <= 0) return;
     autoSaveTimer_->start(autoSaveMinutes_ * 60 * 1000);
 }
 
 void MainWindow::autoSave()
 {
+    // Off means off: a timeout that arrives after the switch was turned off, or a
+    // slot called by hand, must not write.
+    if (!autoSaveEnabled_) return;
     // An untitled document has no file to save to, and Save As is a question only
     // the user can answer, so both are left to the next manual save.
     if (currentPath_.isEmpty() || viewport_ == nullptr) return;
@@ -658,9 +661,11 @@ void MainWindow::loadPreferences()
                    0, 100);
     applyChromeTranslucency();
 
-    // One of the intervals the dialog offers, or the shipped one: a settings file
-    // carrying a number the control no longer lists still starts on something it
-    // can show.
+    // The switch, and one of the intervals the dialog offers or the shipped one:
+    // a settings file carrying a number the control no longer lists still starts
+    // on something it can show.
+    autoSaveEnabled_ =
+        settings.value(QStringLiteral("document/autoSaveEnabled"), true).toBool();
     const int storedInterval = settings
                                    .value(QStringLiteral("document/autoSaveMinutes"),
                                           kDefaultAutoSaveMinutes)
@@ -696,6 +701,7 @@ void MainWindow::savePreferences() const
     settings.setValue(QStringLiteral("display/cursorDot"), cursorDotAct_->isChecked());
     settings.setValue(QStringLiteral("display/mutedSelection"), viewport_->mutedSelection());
     settings.setValue(QStringLiteral("display/chromeTranslucency"), chromeTranslucency_);
+    settings.setValue(QStringLiteral("document/autoSaveEnabled"), autoSaveEnabled_);
     settings.setValue(QStringLiteral("document/autoSaveMinutes"), autoSaveMinutes_);
     settings.setValue(QStringLiteral("ui/language"), language_);
 
@@ -767,6 +773,7 @@ void MainWindow::editPreferences()
     current.cursorDot = cursorDotAct_->isChecked();
     current.mutedSelection = viewport_->mutedSelection();
     current.chromeTranslucency = chromeTranslucency_;
+    current.autoSaveEnabled = autoSaveEnabled_;
     current.autoSaveMinutes = autoSaveMinutes_;
     current.language = language_;
     current.shortcuts = currentToolShortcuts();
@@ -788,6 +795,7 @@ void MainWindow::editPreferences()
     viewport_->setMutedSelection(chosen.mutedSelection);
     chromeTranslucency_ = chosen.chromeTranslucency;
     applyChromeTranslucency();
+    autoSaveEnabled_ = chosen.autoSaveEnabled;
     autoSaveMinutes_ = chosen.autoSaveMinutes;
     applyAutoSaveInterval();
     applyToolShortcuts(chosen.shortcuts);

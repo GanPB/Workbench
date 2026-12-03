@@ -301,12 +301,14 @@ const Entry kSpanish[] = {
     {"Restore Defaults", "Restaurar valores", nullptr},
     {"Language", "Idioma", nullptr},
     {"Saving", "Guardado", nullptr},
-    {"Auto-save every:", "Guardado automático cada:", nullptr},
-    {"How often a document with unsaved changes is written to its own file.\n"
+    {"Auto-save the document", "Guardado automático del documento", nullptr},
+    {"Writes a modified document to its own file while you work.\n"
      "An untitled document is never written automatically.",
-     "Cada cuánto se escribe en su propio archivo un documento con cambios sin guardar.\n"
+     "Escribe en su propio archivo un documento con cambios mientras trabajas.\n"
      "Un documento sin título nunca se escribe automáticamente.",
      nullptr},
+    {"Every:", "Cada:", nullptr},
+    {"How often the document is written.", "Cada cuánto se escribe el documento.", nullptr},
     {"Interface language:", "Idioma de la interfaz:", nullptr},
     {"The interface language changes the next time Workbench starts.",
      "El idioma de la interfaz cambia la próxima vez que se inicie Workbench.", nullptr},

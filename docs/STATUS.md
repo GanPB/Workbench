@@ -2,7 +2,7 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
-Last updated: 2026-12-03 (session 150: a push past several walls, and auto-save)
+Last updated: 2026-12-03 (session 151: auto-save has a switch)
 Current milestone: **M1–M6 — done**, feature-complete against the v1 scope in PROJECT_GUIDE §2
 The project is version **1.0.0** and has an install and packaging target. The Linux CI run is
 green (confirmed by the user).
@@ -35,6 +35,33 @@ would not). A per-corner check would be stricter.
 5. **Small move polish.** The status bar could show the height above (or depth below) the grid while
 a move is running, and a drag over the selection's own face lands within a few centimetres of a
 distant aim instead of exactly on it (session 117 limits).
+
+## Session 151 — auto-save can be turned off
+
+Session 150 shipped the interval list with nothing to stop it running: the user's list of intervals
+had no Off, and closing the window was the only way out. A switch is the honest place for that, so
+the interval is no longer asked to double as one.
+
+- **General -> Saving** now has **Auto-save the document** above the interval. The interval row is a
+  `QFormLayout` of its own, hidden while the switch is off (`setRowVisible`), so an off setting does
+  not leave a dead number on the page.
+- **`document/autoSaveEnabled`** (default true) joins `document/autoSaveMinutes`; the shell stops the
+  timer when it is off, and `autoSave()` returns before touching the file, so a timeout that lands
+  after the switch went off cannot write.
+- **Spanish** has the switch, its tooltip, the row's `Every:` label and the interval's tooltip; the
+  two strings the old label used are gone from the table.
+
+### Verification
+
+- Build clean, `ctest` 8/8. `ui_test`'s auto-save check runs on the default, which is on.
+
+### Limits
+
+- The dialog grows and shrinks when the box is toggled, because the hidden row's space is taken by
+  the layout; not seen on a display.
+- Turning auto-save off leaves whatever was last written marked as saved. Changes after that stay
+  unsaved until a manual save, which is what the `*` in the title bar says.
+- No test covers the switch itself: `ui_test` builds the window, not the Preferences dialog.
 
 ## Session 150 — a push past several walls, and auto-save
 

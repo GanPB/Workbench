@@ -196,6 +196,8 @@ private:
     /// Writes the open document to its own file every `autoSaveMinutes_`
     /// minutes; nullptr until the constructor has built it.
     QTimer* autoSaveTimer_ = nullptr;
-    /// Minutes between auto-saves, 0 for none. Read at start, set in Preferences.
+    /// Whether the auto-save timer runs, and how often. Read at start, both set
+    /// in Preferences; the timer is only started while it is enabled.
+    bool autoSaveEnabled_ = true;
     int autoSaveMinutes_ = kDefaultAutoSaveMinutes;
 };
