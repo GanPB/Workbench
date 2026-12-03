@@ -2,6 +2,15 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
+## Session 168 — prepare a development branch
+
+- Created local `dev` at the current `main` commit (`c257f54`). It has not been pushed.
+- Recommended keeping `main` as the stable, buildable source branch, with tests and CI intact;
+  GitHub Releases remain the user download surface. `projects/` and agent-only documents can be
+  excluded from a user-facing installer without removing them from the source branch.
+- No branch contents were removed or rewritten. Confirm the desired branch model before changing
+  remote branches or curating `main`.
+
 ## Session 167 — clarify the Windows release path
 
 - The release job is tag-triggered (`v*`); pushes to `main` run the installer job, which uploads a
@@ -99,7 +108,7 @@ Living handoff file. **Update this at the end of every work session.**
   the documented headless GL route could not be used. The Windows exit prompt has not yet been
   checked on the machine where the contrast issue was reported.
 
-Last updated: 2026-12-03 (session 167: clarify the Windows release path)
+Last updated: 2026-12-03 (session 168: prepare a development branch)
 Current milestone: **M1–M6 — done**, feature-complete against the v1 scope in PROJECT_GUIDE §2
 The project is version **1.0.0** and has an install and packaging target. The Linux CI run is
 green (confirmed by the user).
