@@ -885,6 +885,19 @@ void MainWindow::showEvent(QShowEvent* event)
 {
     QMainWindow::showEvent(event);
 
+    // The floating panels are children of the viewport, so their geometry is
+    // assigned by layoutSidePanels() rather than by the main window layout.
+    // During construction the viewport is hidden and isVisible() is false for
+    // its child panels; a resize is not guaranteed when the window first
+    // appears (notably when Windows restores a saved maximized state). Run the
+    // overlay layouts after the show event, when the final viewport geometry
+    // and child visibility are available.
+    QTimer::singleShot(0, this, [this] {
+        layoutToolPalette();
+        layoutSidePanels();
+        layoutAutoSaveToast();
+    });
+
     // The canvas starts with the keyboard. The tool keys and the measurements
     // box are viewport-scoped shortcuts, so until the viewport has focus the
     // single-letter tool shortcuts do nothing and the first click is needed to

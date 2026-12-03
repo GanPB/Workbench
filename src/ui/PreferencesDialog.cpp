@@ -11,6 +11,7 @@
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QFontMetrics>
+#include <QFrame>
 #include <QKeySequenceEdit>
 #include <QLabel>
 #include <QListWidget>
@@ -47,6 +48,9 @@ PreferencesDialog::PreferencesDialog(const Settings& current, QWidget* parent)
 {
     setWindowTitle(tr("Preferences"));
     setModal(true);
+    setObjectName(QStringLiteral("preferencesDialog"));
+    resize(780, 540);
+    setMinimumSize(700, 440);
     defaultShortcuts_ = current.defaultShortcuts;
 
     // --- General -------------------------------------------------------------
@@ -258,19 +262,21 @@ PreferencesDialog::PreferencesDialog(const Settings& current, QWidget* parent)
         "  border: none;"
         "  background: transparent;"
         "  outline: none;"
-        "  padding: 2px;"
+        "  padding: 4px;"
         "}"
         "QListWidget::item {"
-        "  padding: 6px 10px;"
-        "  border-radius: 6px;"
+        "  padding: 9px 12px;"
+        "  border-radius: 7px;"
         "  color: #333a46;"
+        "  border-left: 3px solid transparent;"
         "}"
         "QListWidget::item:hover {"
-        "  background: rgba(58, 96, 168, 24);"
+        "  background: #e8edf5;"
         "}"
         "QListWidget::item:selected {"
-        "  background: rgba(58, 96, 168, 64);"
-        "  color: #1f2430;"
+        "  background: #e5edf9;"
+        "  color: #263b5a;"
+        "  border-left: 3px solid #3a60a8;"
         "}"));
     pageList->addItem(tr("General"));
     pageList->addItem(tr("Camera"));
@@ -287,18 +293,30 @@ PreferencesDialog::PreferencesDialog(const Settings& current, QWidget* parent)
     pageList->setCurrentRow(0);
     connect(pageList, &QListWidget::currentRowChanged, pages, &QStackedWidget::setCurrentIndex);
 
-    // Wide enough for the longest page name, and no wider: the pages get the
-    // rest of the dialog.
+    // Give the page list a stable navigation column; the content gets the
+    // remaining width.
     int listWidth = 0;
     for (int row = 0; row < pageList->count(); ++row) {
         const QFontMetrics metrics(pageList->font());
         listWidth = std::max(listWidth, metrics.horizontalAdvance(pageList->item(row)->text()));
     }
-    pageList->setFixedWidth(listWidth + 34);
+    pageList->setFixedWidth(std::max(150, listWidth + 48));
 
     auto* body = new QHBoxLayout;
-    body->addWidget(pageList);
-    body->addWidget(pages, 1);
+    body->setSpacing(14);
+    auto* navigation = new QFrame(this);
+    navigation->setObjectName(QStringLiteral("preferencesNavigation"));
+    auto* navigationLayout = new QVBoxLayout(navigation);
+    navigationLayout->setContentsMargins(4, 6, 4, 6);
+    navigationLayout->addWidget(pageList);
+    body->addWidget(navigation);
+
+    auto* content = new QFrame(this);
+    content->setObjectName(QStringLiteral("preferencesContent"));
+    auto* contentLayout = new QVBoxLayout(content);
+    contentLayout->setContentsMargins(14, 10, 14, 10);
+    contentLayout->addWidget(pages, 1);
+    body->addWidget(content, 1);
 
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
     QPushButton* defaults = buttons->addButton(tr("Restore Defaults"),
@@ -308,11 +326,21 @@ PreferencesDialog::PreferencesDialog(const Settings& current, QWidget* parent)
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
 
     auto* layout = new QVBoxLayout(this);
+    layout->setContentsMargins(18, 18, 18, 14);
+    layout->setSpacing(12);
     layout->addLayout(body, 1);
+    auto* footerRule = new QFrame(this);
+    footerRule->setFrameShape(QFrame::HLine);
+    footerRule->setFrameShadow(QFrame::Plain);
+    footerRule->setStyleSheet(QStringLiteral("color: #e3e9f1;"));
+    layout->addWidget(footerRule);
     layout->addWidget(buttons);
-    // The page list takes a column of its own, so the pages need a little more
-    // room than they did when they filled the dialog on their own.
-    setMinimumWidth(560);
+
+    setStyleSheet(QStringLiteral(
+        "QFrame#preferencesNavigation { background: #f2f5fa; border: 1px solid #e1e7f0;"
+        " border-radius: 12px; }"
+        "QFrame#preferencesContent { background: #ffffff; border: 1px solid #e1e7f0;"
+        " border-radius: 12px; }"));
 }
 
 void PreferencesDialog::restoreDefaults()
