@@ -183,6 +183,14 @@ CPack stages `cmake --install`, whose install script calls `windeployqt` (throug
   an uninstaller; installs to `C:\Program Files\Workbench`;
 - `Workbench-1.0.0-win64.zip` — the same staged tree, for a machine that will not run an installer.
 
+There is no release page to download from, so without a Windows machine of your own the way to get
+one is the `installer` job in `.github/workflows/ci.yml`: it runs the same `cpack` on `windows-2022`
+on every push to `main` (and on demand — Actions tab, *build*, *Run workflow*), and uploads the two
+files as the `workbench-windows` artifact. The artifact is a ZIP because Actions always zips what
+it uploads; inside are the installer and the portable ZIP. That job is also the first place the
+NSIS configuration has ever run, so a failure there is expected to be informative rather than
+surprising.
+
 A test of the staged tree without installing it: find the `Workbench-1.0.0-win64` folder under
 `build-release\_CPack_Packages\...\NSIS\` and run its `bin\workbench.exe` with no Qt on `PATH`. If
 it starts, the deployment is complete; if it complains about a missing `Qt6Core.dll` or the
@@ -217,8 +225,8 @@ So the next session works from facts, not a guess:
    129, moved to `windows-2022` and Ninja in session 133; its next run is what proves items 1 to 3
    on MSVC.
 4. Optional: a hidden-window render check, with Mesa's `opengl32.dll` on the runner.
-5. Packaging: configured and ready to run (session 129); `cpack` on Windows builds the NSIS
-   installer once `makensis` is installed. This step is unproved until it runs on Windows.
+5. Packaging: configured (session 129) and now run by the `installer` CI job (session 140), which
+   uploads the NSIS installer and the ZIP together. Unproved until that job first passes.
 6. Cosmetic: native style, fonts and metrics on a real machine — `AppStyle` applies a stylesheet on
    top of the platform's own style, so nothing should look foreign, but that has not been seen.
 

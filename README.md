@@ -100,9 +100,11 @@ ctest --test-dir build -C Release --output-on-failure -E render_smoke
 With Ninja there is one configuration, so drop `-C Release` and add `-DCMAKE_BUILD_TYPE=` to the
 configure if you want another one.
 
-To build the installer, install [NSIS](https://nsis.sourceforge.io) (`choco install nsis`) and run
-`cpack` in the build directory: it produces `Workbench-1.0.0-win64.exe` and a `.zip`, with Qt's
-DLLs and platform plugin staged beside the program. The Windows CI job on GitHub Actions builds
+To build the installer yourself, install [NSIS](https://nsis.sourceforge.io) (`choco install nsis`)
+and run `cpack` in the build directory: it produces `Workbench-1.0.0-win64.exe` and a `.zip`, with
+Qt's DLLs and platform plugin staged beside the program. Or download the one CI builds — the
+`installer` job packages on every push to `main` and uploads the pair as the `workbench-windows`
+artifact on the run's page. The Windows CI job on GitHub Actions builds
 and tests every push. Details, known limits and what a first run should report are in
 [docs/WINDOWS.md](docs/WINDOWS.md).
 

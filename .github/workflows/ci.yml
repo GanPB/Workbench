@@ -3,6 +3,7 @@ name: build
 on:
   push:
   pull_request:
+  workflow_dispatch:
 
 jobs:
   linux:
@@ -71,3 +72,63 @@ jobs:
       # offscreen plugin cannot supply one on Windows (docs/WINDOWS.md item 5).
       - name: Test
         run: ctest --test-dir build --output-on-failure -E render_smoke
+
+  # The installable build: Release, then CPack, which stages `cmake --install`
+  # (running windeployqt on the way), wraps it in an NSIS installer and also
+  # writes a ZIP. Only main needs it, and it is not a check, so it stays out of
+  # the two test jobs. Run it by hand from the Actions tab when a branch needs an
+  # installer before it is merged.
+  installer:
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up MSVC
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Install Qt
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: '6.8.0'
+          arch: win64_msvc2022_64
+          cache: true
+
+      - name: Get GLM
+        run: git clone --depth 1 --branch 1.0.1 https://github.com/g-truc/glm.git glm
+
+      # Present on the image but not on PATH in a usable order for CPack, and a
+      # missing makensis is silent: if the installer cannot be built, cpack
+      # still succeeds having written only the ZIP. The artifact upload below
+      # is what turns that into a failure.
+      - name: Install NSIS
+        run: |
+          choco install nsis --no-progress -y
+          echo "C:\Program Files (x86)\NSIS\Bin" >> $env:GITHUB_PATH
+
+      - name: Configure
+        run: >
+          cmake -S . -B build-release -G Ninja -DCMAKE_BUILD_TYPE=Release
+          -DGLM_INCLUDE_DIR="${{ github.workspace }}/glm"
+
+      - name: Build
+        run: cmake --build build-release
+
+      # cpack writes beside itself, so it runs inside the build directory.
+      - name: Package
+        run: |
+          cd build-release
+          cpack
+
+      # The artifact is zipped by the runner, so the download holds the
+      # installer and the portable ZIP side by side.
+      - name: Upload the installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: workbench-windows
+          path: |
+            build-release/Workbench-*-win64.exe
+            build-release/Workbench-*-win64.zip
+          if-no-files-found: error

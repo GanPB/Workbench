@@ -2,7 +2,7 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
-Last updated: 2026-12-03 (session 139: the arc shows its third point, text takes a line)
+Last updated: 2026-12-03 (session 140: CI builds the Windows installer)
 Current milestone: **M1–M6 — done**, feature-complete against the v1 scope in PROJECT_GUIDE §2
 The project is version **1.0.0** and has an install and packaging target. The Linux CI run is
 green (confirmed by the user).
@@ -30,9 +30,53 @@ would not). A per-corner check would be stricter.
 5. **Small move polish.** The status bar could show the height above (or depth below) the grid while
 a move is running, and a drag over the selection's own face lands within a few centimetres of a
 distant aim instead of exactly on it (session 117 limits).
-6. **Prove the Windows installer.** It is configured (session 129) but has never been built: needs
-a Windows host, Qt, and NSIS. Until then the Windows build still stops on `M_PI`, which is the
-first thing `docs/WINDOWS.md` lists.
+6. **Prove the Windows installer.** It is configured (session 129) and CI now builds it (session
+140), but no run has produced one yet: the first green `installer` job is the proof. If CPack's
+NSIS step fails, its log is the whole diagnosis.
+
+## Session 140 — CI builds the Windows installer
+
+`cpack` cannot be reasoned into producing a Windows installer from Linux: `windeployqt` refuses to
+deploy when it is not on a Windows host (CMakeLists.txt passes `NO_UNSUPPORTED_PLATFORM_ERROR`, so a
+cross-build configures and quietly skips deployment). So an installer needs a Windows machine with
+Qt, MSVC and NSIS, and until now nothing in the workflow produced one — the `windows` job builds
+Debug, tests, and uploads nothing.
+
+`.github/workflows/ci.yml` gains an `installer` job that runs on `windows-2022`:
+
+- the same setup as the test job — MSVC through `ilammy/msvc-dev-cmd`, Qt 6.8.0 `msvc2022_64`,
+  GLM 1.0.1 cloned — but configured `-DCMAKE_BUILD_TYPE=Release` into `build-release`;
+- NSIS through chocolatey, with `C:\Program Files (x86)\NSIS\Bin` appended to `GITHUB_PATH` so
+  `makensis` is found;
+- `cpack` run *inside* `build-release`, because CPack writes its packages beside itself rather than
+  into the build directory it packages;
+- `actions/upload-artifact@v4` with `if-no-files-found: error`.
+
+The last point is the load-bearing one. Without a usable `makensis`, CPack does not fail: it skips
+the NSIS generator, writes the ZIP alone, and exits zero. A job that only ran `cpack` would look
+green while shipping no installer, so the upload is what makes the absence loud. The artifact is
+named `workbench-windows` and holds both files — Actions zips every upload, so the download is a ZIP
+containing the installer and the portable ZIP.
+
+The job runs on a push to `main` and on `workflow_dispatch`; it is not a check, so pull requests and
+side branches do not pay for a second Release build of the whole program.
+
+### Verification
+
+- The workflow file parses as YAML, and the new job's steps were read against the existing `windows`
+  job for the same environment assumptions (Ninja after `msvc-dev-cmd`, Qt found through
+  `install-qt-action`'s exported `CMAKE_PREFIX_PATH`, GLM passed as `-DGLM_INCLUDE_DIR`).
+- Nothing else changed: no C++ or CMake edit, so the eight tests are unaffected.
+
+### Limits
+
+- **The job has never run.** Its first execution on `windows-2022` is the real test of the NSIS
+  path, the `GITHUB_PATH` append and whether `cpack` finds the deployment script. Read the log of
+  the `Package` step first if the artifact is missing.
+- The installer itself remains unproved: the NSIS block, the shortcut syntax and the staged layout
+  (plugins under `bin/`) were written from Qt's and CPack's documentation in session 129 and have
+  still not been exercised on Windows.
+- The executable is unsigned, so downloading it prompts SmartScreen.
 
 ## Session 139 — the arc's third point, and text that takes a line
 
