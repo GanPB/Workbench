@@ -1010,6 +1010,25 @@ int main(int argc, char** argv)
                 ok = false;
             }
 
+            // The alternative pair swaps the palette's two colours: a dark
+            // selected face, which is as much contrast as the palette can make
+            // against the model, and a gold stipple.
+            meshRenderer.setCuePalette(CuePalette::Ink);
+            meshRenderer.setMesh(&gl, wb::triangulate(extruded.mesh()), {topFace});
+            renderFrame(gl, grid, extrudeCamera, &meshRenderer);
+            const QImage inkFrame = fbo.toImage().convertToFormat(QImage::Format_RGB32);
+            inkFrame.save(QStringLiteral("render_selection_ink.png"));
+            meshRenderer.setCuePalette(CuePalette::Gold);
+
+            const int darkSelection = luminance(inkFrame.pixel(topX, topY));
+            const int darkWall = luminance(inkFrame.pixel(sideX, sideY));
+            std::printf("render_smoke: dark selection %d, unselected %d\n", darkSelection,
+                        darkWall);
+            if (darkSelection >= darkWall - 40) {
+                std::printf("render_smoke: the dark selection pair is not dark\n");
+                ok = false;
+            }
+
             // Hover must not look like the selection: a stipple of dark ink on
             // the face's own shading, not a solid fill. The dots are a
             // screen-space pattern, so a small window over the face has both

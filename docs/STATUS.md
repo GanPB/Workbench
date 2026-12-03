@@ -2,11 +2,11 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
-Last updated: 2026-12-02 (session 122: the project is MIT-licensed)
+Last updated: 2026-12-02 (session 123: the two face cues are a setting, with an inverted pair)
 Current milestone: **M1–M6 — done**, feature-complete against the v1 scope in PROJECT_GUIDE §2
 Next milestone: close the remaining 1.0 gates below, then reusable component instances
 
-## Candidate next steps (for the session after 122)
+## Candidate next steps (for the session after 123)
 
 Cheapest useful things first; nothing here is a commitment, and none of it needs a design session.
 
@@ -31,6 +31,47 @@ Cheapest useful things first; nothing here is a commitment, and none of it needs
 7. **Small move polish.** The status bar could show the height above (or depth below) the grid while
    a move is running, and a drag over the selection's own face lands within a few centimetres of a
    distant aim instead of exactly on it (session 117 limits).
+
+## Session 123 — the cue pair is a setting
+
+Preferences → Display now has **Face highlight**, the pair of palette colours the two face cues
+use:
+
+- **Gold selection, dark hover** (default): the gold fill leaves the black edges on a selected
+  face readable.
+- **Dark selection, gold hover**: the dark fill is the strongest contrast the palette can make
+  against the model, which is what makes a selection visible to someone who cannot separate the
+  gold from the grey. The edges over a selected face then read faintly: in the frame the selected
+  top's outline all but disappears into the fill.
+
+Mechanically it is two `uniform vec3` values (`uSelectedColor`, `uHoverColor`) set in
+`MeshRenderer::draw` from `MeshRenderer::CuePalette`, so the renderer still receives only
+colours and changing the setting rebuilds nothing. `Viewport::darkSelection`/
+`setDarkSelection` forwards it, and the shell stores it as `display/darkSelection` beside
+`display/xray`. Like the three toggles next to it, the setting has no menu item: it lives on the
+Display page only. No geometry code moved.
+
+### Verification
+
+```
+cmake --build build        -> succeeds, no compiler warnings
+ctest --output-on-failure  -> 6/6 passed
+./build/render_smoke       -> PASS
+   "selected face warmth 118, unselected -6"   (gold pair)
+   "dark selection 61, unselected 178"         (inverted pair)
+   "hovered face ink dots 48 of 289 px"
+   "hi-dpi stipple 45 dots, 117 px changed"
+```
+
+`render_selection_ink.png` was looked at: the selected top is a dark plum face whose edges are
+much fainter than under the gold fill, which is the trade this pair makes.
+
+### Limits
+
+- The combo row was compiled and reviewed, not seen in a running dialog: there is still no way
+  to drive a pointer here (session 120 limits), so its layout and tooltip are unchecked visually.
+- These two pairs are the whole palette's usable range; the three remaining colours sit too close
+  in luminance to the model to read as a state at either dot or fill size.
 
 ## Session 122 — the project has a licence
 

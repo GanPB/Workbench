@@ -83,6 +83,15 @@ public:
     bool xray() const { return xray_; }
     void setXray(bool on);
 
+    /// Which palette colours fill the two face cues. `dark` fills a selected
+    /// face with the palette's dark slate instead of its gold: the strongest
+    /// contrast against the model, at the cost of the edges drawn over it.
+    bool darkSelection() const { return meshRenderer_.cuePalette() == CuePalette::Ink; }
+    void setDarkSelection(bool dark)
+    {
+        meshRenderer_.setCuePalette(dark ? CuePalette::Ink : CuePalette::Gold);
+    }
+
     /// Dotted alignment lines while the line tool draws. Off by default: they
     /// are a reading aid, and some users find them distracting.
     bool referenceLines() const { return referenceLines_; }

@@ -40,6 +40,8 @@ uniform vec3 uBaseColor;
 uniform vec3 uKeyDirection;
 uniform float uAlpha;
 uniform float uDotScale;
+uniform vec3 uSelectedColor;
+uniform vec3 uHoverColor;
 
 void main()
 {
@@ -54,19 +56,19 @@ void main()
     vec3 base = vColor.a > 0.5 ? vColor.rgb : uBaseColor;
     vec3 color = base * shade;
 
-    // Selection is a solid fill in the palette's gold (#D7B65B), which is warm
-    // enough to stay clear of the model's own grey without hiding the black
-    // edges drawn over it. Hover is a stipple in the palette's dark slate
-    // (#413C58): "a click would take this" has to read as ink on the face
-    // rather than as the fill that means "this is held". The dots are placed
-    // in screen space, so they keep the same size and spacing at every zoom.
+    // Selection is a solid fill. Hover is a stipple: "a click would take this"
+    // has to read as ink on the face rather than as the fill that means "this is
+    // held". The dots are placed in screen space, so they keep the same size
+    // and spacing at every zoom. The two colours are the project palette's
+    // (#D7B65B and #413C58); which one carries the fill is the CuePalette the
+    // user picked.
     if (vMark > 1.5) {
-        color = vec3(0.843, 0.714, 0.357) * (0.65 + 0.35 * shade);
+        color = uSelectedColor * (0.65 + 0.35 * shade);
     } else if (vMark > 0.5) {
         float pitch = max(uDotScale, 1.0);
         vec2 cell = (mod(gl_FragCoord.xy, 8.0 * pitch) - 4.0 * pitch) / pitch;
         float dots = 1.0 - smoothstep(1.1, 2.1, length(cell));
-        vec3 ink = vec3(0.255, 0.235, 0.345) * (0.70 + 0.30 * shade);
+        vec3 ink = uHoverColor * (0.70 + 0.30 * shade);
         color = mix(color, ink, 0.10 + 0.90 * dots);
     }
 
@@ -302,6 +304,17 @@ void MeshRenderer::draw(QOpenGLFunctions_3_3_Core* gl, const glm::mat4& viewProj
         solidProgram_.setUniformValue("uKeyDirection", QVector3D(0.35f, -0.55f, 0.76f));
         solidProgram_.setUniformValue("uAlpha", xray_ ? 0.25f : 1.0f);
         solidProgram_.setUniformValue("uDotScale", pixelScale_);
+
+        // The palette's two cue colours. The alternative pair swaps which one
+        // fills a selected face: the dark fill is the strongest contrast against
+        // the model, and the gold hover keeps the stipple visible.
+        const bool inkSelected = cuePalette_ == CuePalette::Ink;
+        solidProgram_.setUniformValue(
+            "uSelectedColor",
+            inkSelected ? QVector3D(0.255f, 0.235f, 0.345f) : QVector3D(0.843f, 0.714f, 0.357f));
+        solidProgram_.setUniformValue(
+            "uHoverColor",
+            inkSelected ? QVector3D(0.843f, 0.714f, 0.357f) : QVector3D(0.255f, 0.235f, 0.345f));
 
         gl->glBindVertexArray(solidVao_);
         gl->glDrawArrays(GL_TRIANGLES, 0, solidVertexCount_);

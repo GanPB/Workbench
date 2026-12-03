@@ -574,6 +574,11 @@ void MainWindow::loadPreferences()
     cursorDotAct_->setChecked(
         settings.value(QStringLiteral("display/cursorDot"), false).toBool());
 
+    // The two face cues are a pair from the project palette; the inverted pair
+    // is for anyone who cannot separate the gold from the model's grey.
+    viewport_->setDarkSelection(
+        settings.value(QStringLiteral("display/darkSelection"), false).toBool());
+
     // Tool keys: one setting per tool, by name. A tool with no saved key keeps
     // its built-in one, so an old settings file still gets a working palette.
     toolShortcuts_.clear();
@@ -598,6 +603,7 @@ void MainWindow::savePreferences() const
     settings.setValue(QStringLiteral("display/xray"), xrayAct_->isChecked());
     settings.setValue(QStringLiteral("display/referenceLines"), referenceLinesAct_->isChecked());
     settings.setValue(QStringLiteral("display/cursorDot"), cursorDotAct_->isChecked());
+    settings.setValue(QStringLiteral("display/darkSelection"), viewport_->darkSelection());
 
     for (const ToolEntry& entry : kTools) {
         if (!entry.implemented) continue;
@@ -663,6 +669,7 @@ void MainWindow::editPreferences()
     current.xray = xrayAct_->isChecked();
     current.referenceLines = referenceLinesAct_->isChecked();
     current.cursorDot = cursorDotAct_->isChecked();
+    current.darkSelection = viewport_->darkSelection();
     current.shortcuts = currentToolShortcuts();
     current.defaultShortcuts = defaultToolShortcuts();
 
@@ -679,6 +686,7 @@ void MainWindow::editPreferences()
     xrayAct_->setChecked(chosen.xray);
     referenceLinesAct_->setChecked(chosen.referenceLines);
     cursorDotAct_->setChecked(chosen.cursorDot);
+    viewport_->setDarkSelection(chosen.darkSelection);
     applyToolShortcuts(chosen.shortcuts);
 
     savePreferences();

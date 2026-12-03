@@ -10,6 +10,19 @@
 
 class QOpenGLFunctions_3_3_Core;
 
+/// Which of the project palette's two cue colours fills a selected face. Both
+/// pairs use `#D7B65B` and `#413C58`; they differ in which one carries the
+/// fill, so someone who cannot separate the gold from the model's grey has an
+/// alternative that puts the strongest contrast on the selection instead.
+enum class CuePalette {
+    /// Gold selection, dark hover. The default: the fill is warm and the black
+    /// edges drawn over a selected face stay readable.
+    Gold,
+    /// Dark selection, gold hover. The strongest contrast against the model,
+    /// at the cost of the edges drawn over a selected face.
+    Ink,
+};
+
 /// Draws a triangulated mesh as flat-shaded faces plus its edges.
 ///
 /// The edge pass is what makes the result read as a model rather than a blob:
@@ -34,6 +47,9 @@ public:
     /// whole wireframe of the model is visible.
     void setXray(bool on) { xray_ = on; }
     bool xray() const { return xray_; }
+
+    void setCuePalette(CuePalette palette) { cuePalette_ = palette; }
+    CuePalette cuePalette() const { return cuePalette_; }
 
     /// Device pixels per logical pixel of the surface. The hover stipple is
     /// drawn in screen space, so its grid is divided by this to keep the dots
@@ -75,4 +91,5 @@ private:
 
     bool xray_ = false;
     float pixelScale_ = 1.0f;
+    CuePalette cuePalette_ = CuePalette::Gold;
 };

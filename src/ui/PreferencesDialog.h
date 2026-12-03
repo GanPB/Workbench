@@ -8,6 +8,7 @@
 #include "render/Camera.h"
 
 class QCheckBox;
+class QComboBox;
 class QDoubleSpinBox;
 class QKeySequenceEdit;
 
@@ -32,6 +33,10 @@ public:
         bool xray = false;
         bool referenceLines = false;
         bool cursorDot = false;
+        /// Whether a selected face takes the palette's dark fill instead of its
+        /// gold. The default keeps the gold, which leaves the edges on a
+        /// selected face readable.
+        bool darkSelection = false;
         /// Tool name and key sequence in palette order. `shortcuts` is what the
         /// dialog shows and returns; `defaultShortcuts` is what Restore Defaults
         /// puts back. Both are built by the shell, which owns the tool list.
@@ -54,6 +59,7 @@ private:
     QCheckBox* xray_ = nullptr;
     QCheckBox* referenceLines_ = nullptr;
     QCheckBox* cursorDot_ = nullptr;
+    QComboBox* cues_ = nullptr;
     QVector<QPair<QString, QKeySequenceEdit*>> shortcutEdits_;
     /// The built-in key per tool, kept so Restore Defaults can put them back.
     QVector<QPair<QString, QString>> defaultShortcuts_;

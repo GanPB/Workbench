@@ -1,6 +1,7 @@
 #include "PreferencesDialog.h"
 
 #include <QCheckBox>
+#include <QComboBox>
 #include <QDialogButtonBox>
 #include <QDoubleSpinBox>
 #include <QFormLayout>
@@ -97,6 +98,22 @@ PreferencesDialog::PreferencesDialog(const Settings& current, QWidget* parent)
     displayBoxLayout->addWidget(xray_);
     displayBoxLayout->addWidget(referenceLines_);
     displayBoxLayout->addWidget(cursorDot_);
+
+    // The two face cues are a pair from the project palette. Only which colour
+    // carries the fill changes, so the two states always differ in hue and in
+    // treatment; the second pair puts the darkest colour on the selection.
+    auto* cuesRow = new QHBoxLayout;
+    cuesRow->addWidget(new QLabel(tr("Face highlight:"), displayBox));
+    cues_ = new QComboBox(displayBox);
+    cues_->addItem(tr("Gold selection, dark hover"));
+    cues_->addItem(tr("Dark selection, gold hover"));
+    cues_->setCurrentIndex(current.darkSelection ? 1 : 0);
+    cues_->setObjectName(QStringLiteral("cuePalette"));
+    cues_->setToolTip(tr("Which palette colour fills a selected face. The dark fill is the "
+                       "strongest contrast\nagainst the model, but the edges drawn over a "
+                       "selected face read less clearly under it."));
+    cuesRow->addWidget(cues_, 1);
+    displayBoxLayout->addLayout(cuesRow);
 
     auto* displayNote = new QLabel(
         tr("These are saved with the camera speeds and key bindings when you press OK."),
@@ -221,6 +238,7 @@ void PreferencesDialog::restoreDefaults()
     xray_->setChecked(false);
     referenceLines_->setChecked(false);
     cursorDot_->setChecked(false);
+    if (cues_) cues_->setCurrentIndex(0);
 
     // The shell passes the built-in keys, so the dialog does not carry a second
     // copy of the tool list that could drift from the palette.
@@ -242,6 +260,7 @@ PreferencesDialog::Settings PreferencesDialog::settings() const
     chosen.xray = xray_->isChecked();
     chosen.referenceLines = referenceLines_->isChecked();
     chosen.cursorDot = cursorDot_->isChecked();
+    chosen.darkSelection = cues_ && cues_->currentIndex() == 1;
     for (const auto& entry : shortcutEdits_) {
         chosen.shortcuts.append(
             {entry.first, entry.second->keySequence().toString(QKeySequence::PortableText)});
