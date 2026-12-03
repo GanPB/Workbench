@@ -72,6 +72,7 @@ server: `xvfb-run -a ctest --test-dir build --output-on-failure`.
 - [User Guide](docs/USER_GUIDE.md)
 - [Project Guide](docs/PROJECT_GUIDE.md)
 - [Project Status](docs/STATUS.md)
+- [Windows port](docs/WINDOWS.md)
 
 ## License
 

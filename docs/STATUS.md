@@ -2,13 +2,18 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
-Last updated: 2026-12-02 (session 126: the CI failure is a missing display)
+Last updated: 2026-12-02 (session 127: Windows is answerable, on paper)
 Current milestone: **M1–M6 — done**, feature-complete against the v1 scope in PROJECT_GUIDE §2
 Next milestone: close the remaining 1.0 gates below, then reusable component instances
 
 ## Candidate next steps (for the session after 126)
 
 Cheapest useful things first; nothing here is a commitment, and none of it needs a design session.
+
+**Active thread: Windows.** The user is trying a Windows build. `docs/WINDOWS.md` has the two
+certain faults (`M_PI` in the kernel and the tools, narrow document paths in `document_io`), the
+build recipe, the reasons the render check stays on Linux, and the list of what that build should
+report. Start from what it says rather than from this list.
 
 1. **Use it on a real display again.** Session 108's first 1.0 gate. The window was driven on this
    machine in session 116 (`DISPLAY=:1`, `xdotool`), but the free move and the meet-a-step push
@@ -31,6 +36,41 @@ Cheapest useful things first; nothing here is a commitment, and none of it needs
 7. **Small move polish.** The status bar could show the height above (or depth below) the grid while
    a move is running, and a drag over the selection's own face lands within a few centimetres of a
    distant aim instead of exactly on it (session 117 limits).
+
+## Session 127 — Windows, on paper
+
+Asked how hard a Windows port would be, after the CI question. No code changed: the answer is
+`docs/WINDOWS.md`, a handoff with the faults, the recipe and what the first Windows build should
+report back, so the next session starts from facts instead of re-deriving them.
+
+- The structure is already portable: no platform `#ifdef` anywhere in 31k lines, no POSIX include,
+  no GNU extension (`-Wpedantic` is clean), no resource files, every path and setting through Qt, and
+  an MSVC branch already present in the CMake warnings function.
+- Two faults are certain from reading the code. `src/kernel/mesh.cpp:2294` and
+  `src/tools/tools.cpp:2836` use `M_PI`, which MSVC does not define, so the build stops twice;
+  `src/render/Camera.cpp:11` already shows the fix. `saveDocumentFile`/`loadDocumentFile` open a
+  narrow path, so on Windows a document under a name with an accent does not open at all.
+- The expensive part is the render check, not the program: Qt's offscreen plugin has no GL context
+  factory on Windows (the fact behind session 126's `xvfb-run`), and a runner has no GL 3.3 either,
+  so `render_smoke` stays a Linux check and Windows CI would run the six headless tests.
+- Nothing was compiled on Windows; the document says that in its own Limits, and predicts the
+  first error rather than confirming it.
+
+### Verification
+
+```
+cmake --build build        -> no work to do (documentation only)
+ctest --output-on-failure  -> 7/7 passed
+```
+
+Only documentation changed, so the Linux build and the test result are unchanged from session 126.
+
+### Limits
+
+- No Windows machine and no Windows toolchain, so the `M_PI` error, the accent-path failure and the
+  GL fallback are read off the code and the CRT's behaviour, not observed.
+- Whether `qt_add_executable` produces a GUI-subsystem executable with the `WinMain` entry point, or
+  opens a console window, is unconfirmed; the first Windows run should check it.
 
 ## Session 126 — the CI failure is a missing display
 
