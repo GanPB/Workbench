@@ -2,7 +2,7 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
-Last updated: 2026-12-03 (session 152: a move says the height it will land at)
+Last updated: 2026-12-03 (session 153: a recovery copy, and the release path)
 Current milestone: **M1–M6 — done**, feature-complete against the v1 scope in PROJECT_GUIDE §2
 The project is version **1.0.0** and has an install and packaging target. The Linux CI run is
 green (confirmed by the user).
@@ -19,22 +19,93 @@ build should report. The user built and installed the Windows package and it wor
 reading before touching the Windows path.
 
 1. **A blend where two fillets meet.** The largest remaining modelling gap: a rounded corner shares
-a face instead of being a rounded patch.
+a face instead of being a rounded patch. Read in session 153: `filletEdge` builds its strip from
+the two faces' offset boundaries and a cap at each end, and refuses with `RoundedCorner` when a
+corner of the edge already carries a fillet, because the existing strip's walls stop at the first
+arc's segments rather than running to the corner. A blend needs a patch between two arcs and the
+two offsets, i.e. a new construction with its own corner cases — not a change to the refusal.
 2. **Use it on a real display again.** The window was driven here in session 116, but the free
 move, the meet-a-step push and now the push past a step and the scale handles are pinned only by
 tests. Worth a pass over the move's feel, Ctrl under the grid, and the past-a-step result in a real
 frame.
 3. **A push where a step's own wall meets the floor's corner.** Session 150 dissolves any number of
 walls that fold at the same height, so a recess floor rises above the walls around it. The floor
-between two raised *steps* is still refused: each of its corners is shared with the step's
-perpendicular wall, which the push meets at a corner rather than along an edge, and cutting that
-wall before the push is a second split the collapse does not build.
+between two raised *steps* is still refused. Session 153 traced the refusal instead of guessing, in two experiments, and both are recorded here
+because they decided the shape of the work. **(1)** With the guard in `collapseThroughWalls` turned
+into a print, the collapse itself goes through — not one of its returns fails — and the push dies one
+step later: the taller step's wall reaches `extrudeFacePastSingleWall`, whose meeting stage
+(`extrudeFaceMeet`) returns `-1` on the surface the collapse has just produced. **(2)** Allowing the
+one-corner face to follow, and letting a failed single-wall splice fall through to the collapse,
+*does* build the push: 22 faces, closed, `validate` passes, cap at 2.0 m. But the volume comes out
+7.23 where the push should add 1.2 m³ to 5.82 — and the extra 0.21 is visible in the face dump as
+the left step's top bent into a ramp from 1.5 to 1.8, because the first collapse had welded the
+strip's corners onto that step's top corners and the second rise then dragged them up with it.
+
+So the guard is neither the obstacle nor the answer, and the face dump says what the answer is. After
+the first wall folds, the strip's edge *is* the lower step's top edge — one shared vertex. The
+second rise must therefore **re-create the wall it just consumed**: the strip has to extrude its own
+side faces from that welded edge (1.5 → 2.0 at x = 0.7) instead of dragging the shared corner up,
+which is a continuation the collapse does not have — it only knows how to move the whole loop. Two
+constructions, in the order they have to happen:
+
+1. A welded corner belongs to the still face. A later pass gives the moving face its own vertex
+   there (splitting the corner, which means splitting the edges around it too, so the neighbouring
+   loops each gain a vertex), then
+2. extrudes the strip's side wall from the still edge rather than from the moved corner.
+
+And one decision on top: whether the outer wall ends up split at the moving corner (top edge
+straight) or bent into a trapezoid (surface still planar, outline unchanged). Both experiments were
+reverted; the kernel and `kernel_test` carry no diff from this session.
 4. **A recess in a shape the ray guard misjudges.** The depth guard casts from the face centre, so a
 strongly non-convex solid can refuse a recess that would fit (or, in principle, accept one that
 would not). A per-corner check would be stricter.
 5. **Small move polish.** A drag over the selection's own face lands within a few centimetres of a
 distant aim instead of exactly on it (session 117 limits). The height readout went in at session
 152, so what is left is that one precision case.
+
+## Session 153 — a recovery copy, and the release path
+
+Two of the four open items, both on the release list rather than in the geometry.
+
+- **The auto-save keeps the version it overwrites.** `MainWindow::keepPreviousVersion` copies the
+document to `<name>.bak` before a background write replaces it: one file, replaced on each tick, so
+the last write is never the only copy. Manual saves do not do this — a backup beside every Save is
+not what Save means, and the user chose the save. `ui_test` asserts the copy exists after the
+auto-save and still holds the document as it was before the write.
+- **The release job checks the tag against the project version.** `project(Workbench VERSION ...)`
+names the artefacts, so a `v1.1.0` tag on a tree still at 1.0.0 would have published
+`Workbench-1.0.0-win64.exe` under the wrong name and nobody would see it until they downloaded it.
+The `release` job now checks out and fails before publishing when the two disagree.
+- **`docs/RELEASING.md`**: what a release is (one annotated tag on `main`), what to run first, the
+local packaging dry run, what the two jobs do, and the four known gaps — unsigned binaries, no
+macOS build, no checksums, and an installer no run has ever installed on a clean machine. It is in
+the install rules, so it ships with the tarball and the installer.
+
+### Verification
+
+- Build clean, `ctest` 8/8, with the new backup assertions in `ui_test`.
+- The tag check was run against this tree: `v1.0.0` passes, `v1.1.0` is refused.
+- `cpack` dry run in the build tree wrote `Workbench-1.0.0-Linux.tar.gz` holding `bin/workbench` and
+the documents, so the install rules and the version stamping are exercised. The Windows half of
+the packaging (`windeployqt`, NSIS) cannot run here.
+
+### Limits
+
+- The backup is never read back automatically: there is no recovery prompt, so getting the file
+  back is the user renaming it. A restore-on-start prompt would need its own design.
+- The `.bak` file appears beside a document that the user never asked to have a backup of. It is
+  written only while auto-save is on.
+- The release job itself has still never run: that needs a tag push.
+
+### Not done in this session
+
+- The two geometry items (a fillet-fillet blend; the push where a step's own wall meets the floor's
+  corner) were read and probed, and their candidate entries rewritten with what the code does, but
+  neither was changed. For the push, two experiments (both above, under candidate item 3) show that
+  the guard is not the obstacle, and that relaxing it builds a closed, valid — but 0.21 m³ wrong —
+  solid: the fix is vertex splitting between a welded corner and the face that pinned it. Both
+  experiments were reverted; kernel and `kernel_test` carry no diff, and nothing in this session
+  added a refusal or changed a kernel path.
 
 ## Session 152 — a move says the height it will land at
 

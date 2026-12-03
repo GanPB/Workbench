@@ -1,0 +1,74 @@
+# Releasing Workbench
+
+A release is one git tag. `.github/workflows/ci.yml` builds the Windows installer
+and publishes it under the tag's name, so the tag is the whole interface — but it
+only works if the version in the project and the tag agree, and if the packaging
+path was exercised first.
+
+## What a release is
+
+- `project(Workbench VERSION X.Y.Z ...)` in `CMakeLists.txt` is the version. It
+  names the artefacts (`Workbench-X.Y.Z-win64.exe`), and the release job refuses a
+  tag that does not match it.
+- The tag is `vX.Y.Z`, annotated, on `main`.
+- Nothing else is stamped: the binary carries no version string, and About reads
+  the same number from the project.
+
+## Before the tag
+
+1. Bump the version in `CMakeLists.txt` if this release is not the same number.
+2. Run the checks the CI jobs run, on the tree that will be tagged:
+
+   ```bash
+   cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug
+   cmake --build build
+   cd build && ctest --output-on-failure
+   ```
+
+3. Exercise the packaging path locally. Linux writes a tarball; Windows writes
+   the NSIS installer and a ZIP, and needs `makensis` on `PATH`
+   (`choco install nsis`).
+
+   ```bash
+   cmake -S . -B build-release -G Ninja -DCMAKE_BUILD_TYPE=Release
+   cmake --build build-release
+   cd build-release && cpack
+   ```
+
+   A Linux `cpack` here proves the install rules and the version stamping, not
+   the Windows deploy script, which only runs there.
+4. Update `docs/STATUS.md` so the tag has a written account of what it contains.
+
+## The tag
+
+```bash
+git tag -a vX.Y.Z -m "Workbench X.Y.Z"
+git push origin vX.Y.Z
+```
+
+Two jobs run: `installer` (Release build, CPack, artefacts) and then `release`,
+which downloads the artefacts and creates a GitHub Release with generated notes.
+The `installer` job runs on every push to `main` too, but its artefacts expire —
+the release job exists to make them permanent, which is why nothing on the
+Releases page existed before the first tag.
+
+If the release job fails on the version check, the tag is wrong: delete it
+locally and remotely, fix `CMakeLists.txt`, tag again. The `installer` artefact
+from the failed run stays on that run's page for a while, so a wrong first tag
+costs nothing but the run.
+
+## Known gaps
+
+- **The binaries are unsigned.** Windows SmartScreen shows a warning on first
+  run for anyone who downloads the installer, and there is no code-signing
+  certificate in the pipeline. The download page has to say so.
+- **macOS is not built.** The project is Qt and would configure on a Mac, but no
+  CI job tries it and no bundle is produced; `CPACK_GENERATOR` falls through to
+  `TGZ` there.
+- **No checksums are published.** The release holds the installer and the ZIP
+  only; a `sha256sum` file beside them would be one more step in the release
+  job.
+- **The NSIS installer is not verified after it is built.** The job fails when
+  the artefacts it uploads are missing, which catches a silent `makensis`
+  failure, but no run has installed the result and launched it on a clean
+  machine.

@@ -8,6 +8,7 @@
 #include <QComboBox>
 #include <QDebug>
 #include <QEvent>
+#include <QFile>
 #include <QFileDialog>
 #include <QFrame>
 #include <QGraphicsDropShadowEffect>
@@ -594,6 +595,10 @@ void MainWindow::autoSave()
     if (currentPath_.isEmpty() || viewport_ == nullptr) return;
     if (!isModified()) return;
 
+    // The write below replaces the only copy of the work, so the version it is
+    // about to replace is kept first.
+    keepPreviousVersion(currentPath_);
+
     // Straight to the file rather than through saveDocument: that one asks for a
     // path and puts a dialog up when the write fails, and a background save must
     // not take the canvas away. A failure here leaves the document marked
@@ -606,6 +611,18 @@ void MainWindow::autoSave()
     noteRecentProject(currentPath_);
     capturePreview();
     showStatusMessage(tr("Auto-saved %1").arg(QFileInfo(currentPath_).fileName()), 2000);
+}
+
+void MainWindow::keepPreviousVersion(const QString& path)
+{
+    // One file, replaced on every tick: the state before the last background
+    // write, which is all a recovery copy is for. Manual saves do not go through
+    // here — the user chose those, and a folder of backups beside a document is
+    // not what a Save does.
+    if (path.isEmpty() || !QFileInfo::exists(path)) return;
+    const QString backup = path + QStringLiteral(".bak");
+    if (QFileInfo::exists(backup) && !QFile::remove(backup)) return;
+    QFile::copy(path, backup);
 }
 
 void MainWindow::applyChromeTranslucency()

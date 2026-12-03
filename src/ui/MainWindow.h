@@ -109,6 +109,10 @@ private:
     void applyChromeTranslucency();
     /// Starts, restarts or stops the auto-save timer to match the preference.
     void applyAutoSaveInterval();
+    /// Keeps the version an auto-save is about to overwrite beside the document,
+    /// as `<name>.bak`, so the background write is never the only copy of the
+    /// work. Best effort: a folder that refuses the copy simply has no backup.
+    void keepPreviousVersion(const QString& path);
     /// Applies tool keys to the palette actions and keeps their tooltips in
     /// step. `shortcuts` is (tool name, key sequence) in palette order.
     void applyToolShortcuts(const QVector<QPair<QString, QString>>& shortcuts);

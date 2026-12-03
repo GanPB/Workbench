@@ -3,6 +3,7 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QCoreApplication>
+#include <QFileInfo>
 #include <QKeyEvent>
 #include <QLineEdit>
 #include <QMetaObject>
@@ -197,6 +198,17 @@ int main(int argc, char** argv)
     check(reloaded.texts().size() == 1 &&
               !reloaded.texts().empty() && reloaded.texts().front().text == std::string("Sign"),
           "the auto-save wrote the label that was on the canvas");
+
+    // The auto-save replaced the document's only copy, so the version it
+    // overwrote is kept beside it. The file was an empty document when it was
+    // written, so the backup must still be that, while the document holds the
+    // label.
+    const QString backup = path + QStringLiteral(".bak");
+    check(QFileInfo::exists(backup), "the auto-save keeps the version it overwrote");
+    wb::Document previous;
+    check(wb::loadDocumentFile(previous, backup.toStdString(), &reloadError),
+          "the copy beside the document can be read back");
+    check(previous.texts().empty(), "the copy is the document as it was before the write");
 
     // Auto-save can be switched off, and an off switch must not leave an interval
     // to choose on the page: the row goes with it.

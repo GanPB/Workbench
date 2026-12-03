@@ -121,6 +121,7 @@ install(FILES
     docs/PROJECT_GUIDE.md
     docs/STATUS.md
     docs/WINDOWS.md
+    docs/RELEASING.md
     DESTINATION ${CMAKE_INSTALL_DOCDIR}/docs
 )
 
