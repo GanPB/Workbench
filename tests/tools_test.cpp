@@ -4999,6 +4999,34 @@ void typedArcBulge()
     check(document.looseEdges().empty(), "undo removes the arc");
 }
 
+/// The point the bulge was clicked or typed at is a vertex of the chain, not
+/// merely near one. Half a circle rounded to an odd number of segments misses
+/// its apex, and the same arc was sampled differently on GCC and MSVC.
+void theArcPassesThroughItsBulgePoint()
+{
+    wb::Document document;
+    Camera camera = testCamera();
+
+    wb::ArcTool arc(document);
+    arc.activate();
+    check(!arc.click(queryAt(camera, document, wb::Vec3(-1.0, 0.0, 0.0))),
+          "the arc start is placed");
+    check(!arc.click(queryAt(camera, document, wb::Vec3(1.0, 0.0, 0.0))),
+          "the arc end is placed");
+    // Deliberately off the chord's midpoint: no round number of evenly spaced
+    // samples lands here by luck.
+    check(arc.click(queryAt(camera, document, wb::Vec3(0.6, 0.7, 0.0))),
+          "the third click commits the arc through the bulge point");
+
+    bool atBulgePoint = false;
+    for (const wb::Segment& segment : document.looseEdges()) {
+        for (const wb::Vec3& point : {segment.a, segment.b}) {
+            if (near(point.x, 0.6, 1e-6) && near(point.y, 0.7, 1e-6)) atBulgePoint = true;
+        }
+    }
+    check(atBulgePoint, "the arc passes through the bulge point that was clicked");
+}
+
 /// A push/pull the kernel refuses says why, the way a refused fillet does.
 void aRefusedPushSaysWhy()
 {
@@ -5309,6 +5337,7 @@ int main()
     aCameraMoveDoesNotChangeALiveDrag();
     drawnLinesTransformWithTheSelection();
     typedArcBulge();
+    theArcPassesThroughItsBulgePoint();
     aPushLeavesTheSelectionOnItsOwnFace();
 
     if (g_failures == 0) {

@@ -1978,9 +1978,37 @@ std::vector<Vec3> sampleArc(const Vec3& a, const Vec3& b, const Vec3& bulge)
     const double sweep = bulgeOffset <= ccw + 1e-9 ? ccw : ccw - kTwoPi;
 
     const int segments = std::max(6, static_cast<int>(std::ceil(std::abs(sweep) / kTwoPi * 24.0)));
-    points.reserve(static_cast<std::size_t>(segments) + 1);
-    for (int i = 0; i <= segments; ++i) {
-        const double angle = angleA + sweep * static_cast<double>(i) / segments;
+
+    // The bulge point becomes a vertex of the chain. Even spacing alone can
+    // leave the nearest sample a few degrees off it — half a circle rounded to
+    // 13 segments misses its apex by 14 degrees — so the curve would not pass
+    // through the distance that was clicked or typed, and whether it did
+    // depended on which way the segment count rounded.
+    std::vector<double> fractions;
+    fractions.reserve(static_cast<std::size_t>(segments) + 2);
+    for (int i = 0; i <= segments; ++i)
+        fractions.push_back(static_cast<double>(i) / segments);
+
+    double bulgeFraction = angleC - angleA;
+    if (sweep < 0.0) {
+        while (bulgeFraction > 0.0) bulgeFraction -= kTwoPi;
+    } else {
+        while (bulgeFraction < 0.0) bulgeFraction += kTwoPi;
+    }
+    bulgeFraction /= sweep;
+    if (bulgeFraction > 0.0 && bulgeFraction < 1.0) {
+        fractions.push_back(bulgeFraction);
+        std::sort(fractions.begin(), fractions.end());
+        fractions.erase(std::unique(fractions.begin(), fractions.end(),
+                                    [](double left, double right) {
+                                        return right - left < 1e-9;
+                                    }),
+                        fractions.end());
+    }
+
+    points.reserve(fractions.size());
+    for (double fraction : fractions) {
+        const double angle = angleA + sweep * fraction;
         points.push_back(a + u * (centre.x + radius * std::cos(angle)) +
                          v * (centre.y + radius * std::sin(angle)));
     }
@@ -2067,7 +2095,12 @@ Vec3 ArcTool::bulgePoint(double bulge) const
     const Vec3 middle = (start_ + end_) * 0.5;
     // Type a positive distance and the arc bulges the way the cursor is
     // already pointing, so typing does not flip the curve under the pointer.
-    if (glm::dot(cursor_ - middle, perpendicular) < 0.0) perpendicular = -perpendicular;
+    // A cursor on the chord itself decides nothing: that dot product is then
+    // zero, and the sign of a rounded zero is noise, so the plane's own
+    // perpendicular wins. Without the dead band the same typed bulge curved up
+    // on GCC and down on MSVC.
+    const double side = glm::dot(cursor_ - middle, perpendicular);
+    if (side < 0.0 && std::abs(side) > kWeldTolerance) perpendicular = -perpendicular;
     return middle + perpendicular * bulge;
 }
 
