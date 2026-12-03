@@ -2,7 +2,7 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
-Last updated: 2026-12-03 (session 134: Lucide icons, and refusals in red)
+Last updated: 2026-12-03 (session 135: the startup crash from the alert label)
 Current milestone: **M1–M6 — done**, feature-complete against the v1 scope in PROJECT_GUIDE §2
 The project is version **1.0.0** and has an install and packaging target. The Linux CI run is
 green (confirmed by the user).
@@ -33,6 +33,61 @@ distant aim instead of exactly on it (session 117 limits).
 6. **Prove the Windows installer.** It is configured (session 129) but has never been built: needs
 a Windows host, Qt, and NSIS. Until then the Windows build still stops on `M_PI`, which is the
 first thing `docs/WINDOWS.md` lists.
+
+## Session 135 — the window crashed on every start
+
+Reported: the program crashes when opening a project, old or new. It was not the project: every
+launch segfaulted (exit 139) before a file was read, with or without one on the command line.
+
+### Cause
+
+The status-bar refusals from session 134 are written into `alertLabel_`, which was created near the
+**end** of the `MainWindow` constructor. `loadPreferences()` runs earlier and sets the X-ray,
+reference-lines and cursor-dot actions; their `toggled` handlers report the new state through
+`showStatusMessage`, which hid and showed that label. gdb:
+
+```
+QWidget::hide()
+MainWindow::showStatusMessage (MainWindow.cpp:1503)  <- alertLabel_ null
+MainWindow::createMenus()::<lambda(bool)> (MainWindow.cpp:602)
+QAction::setChecked(bool)
+MainWindow::loadPreferences (MainWindow.cpp:651)
+MainWindow::MainWindow (MainWindow.cpp:360)
+main (main.cpp:74)
+```
+
+Before session 134 the same handlers called `statusBar()->showMessage`, which creates the bar lazily
+and needed nothing else, so the ordering had never mattered.
+
+### Fix
+
+The status bar, `modeLabel_` and `alertLabel_` are now built at the very start of the constructor,
+before the actions and the preference load, so a message raised while the window is still being
+built has somewhere to go. No null check in `showStatusMessage`: the label is part of the window's
+fixed furniture, and moving it to where that is true is the fix rather than a guard that would hide
+the same mistake next time.
+
+### Verification
+
+```
+cmake --build build        -> succeeds, no warnings
+ctest --output-on-failure  -> 7/7 passed
+./build/workbench build/probe/live.wb  -> window up, project loaded (8 faces, 18 edges,
+                                          12 vertices, 4000 x 4000 x 3000 mm)
+./build/workbench projects/1.wb        -> no crash; the version 3 file is refused as before
+```
+
+### Limits
+
+- The crash was reproduced and fixed on this machine only, at the startup path that calls
+  `openProject`. Opening from the start window's cards or the File menu goes through the same
+  function, but neither was clicked (pointer input still does not reach the window here).
+- **No test builds the window.** `ctest` links the kernel, tools, io, units, language, camera and a
+  `Viewport`, so a constructor ordering fault like this one reaches a user before it reaches CI. A
+  headless `MainWindow` construction test would have caught it.
+- A saved display toggle still announces itself ("X-ray on") for two seconds at startup, because
+  loading the preferences sets the action. That is older than this fix and was left alone; it is
+  the reason the handlers fire during construction at all.
 
 ## Session 134 — Lucide on the bar, and refusals that show
 

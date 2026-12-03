@@ -353,17 +353,9 @@ MainWindow::MainWindow(QWidget* parent)
 {
     setWindowTitle(tr("Workbench"));
 
-    viewport_ = new Viewport;
-
-    createActions();
-    createMenus();
-    loadPreferences();
-    createMainToolBar();
-    createToolBar();
-    createBottomBar();
-    createSidePanels();
-    layoutSidePanels();
-
+    // The status bar and its two labels come first: loading the preferences
+    // below sets the display toggles, and their handlers report the new state,
+    // so a message can arrive before the rest of the window exists.
     modeLabel_ = new QLabel(this);
     statusBar()->addPermanentWidget(modeLabel_);
 
@@ -375,6 +367,18 @@ MainWindow::MainWindow(QWidget* parent)
                                               " padding-left: 8px;"));
     alertLabel_->hide();
     statusBar()->addWidget(alertLabel_, 0);
+
+    viewport_ = new Viewport;
+
+    createActions();
+    createMenus();
+    loadPreferences();
+    createMainToolBar();
+    createToolBar();
+    createBottomBar();
+    createSidePanels();
+    layoutSidePanels();
+
     refreshStatus();
 
     connect(viewport_, &Viewport::viewChanged, this, &MainWindow::refreshStatus);
