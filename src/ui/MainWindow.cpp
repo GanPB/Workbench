@@ -1079,6 +1079,18 @@ void MainWindow::createBottomBar()
     connect(propertiesPanel_, &PropertiesPanel::collapseRequested, this, [this] {
         setPropertiesVisible(false);
     });
+    connect(propertiesPanel_, &PropertiesPanel::labelTextEdited, this,
+            [this](int index, const QString& text) {
+                const QString value = text.trimmed();
+                if (value.isEmpty() ||
+                    !viewport_->document().setText(index, value.toStdString())) {
+                    refreshProperties();
+                    return;
+                }
+                viewport_->refreshView();
+                refreshProperties();
+                updateWindowTitle();
+            });
     outer->addWidget(viewport_, 1);
     outer->addWidget(bar);
 

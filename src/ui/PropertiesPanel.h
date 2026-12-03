@@ -1,17 +1,18 @@
 #pragma once
 
 #include <QWidget>
+#include <QString>
 
 class QLabel;
+class QLineEdit;
 
 namespace wb {
 class Document;
 enum class Unit;
 }
 
-/// Read-only information about the document and the current selection: what the
-/// model holds overall, and what the selected entity measures. Nothing here
-/// edits anything; it is the panel you look at to know what you are holding.
+/// Information about the document and current selection, with editable text
+/// properties for a single selected annotation.
 class PropertiesPanel : public QWidget {
     Q_OBJECT
 
@@ -22,10 +23,14 @@ public:
 
 signals:
     void collapseRequested();
+    void labelTextEdited(int index, const QString& text);
 
 private:
     QLabel* summary_ = nullptr;
     QLabel* details_ = nullptr;
+    QLabel* labelTextKey_ = nullptr;
+    QLineEdit* labelTextEditor_ = nullptr;
+    int editingLabel_ = -1;
 
     QLabel* facesValue_ = nullptr;
     QLabel* edgesValue_ = nullptr;

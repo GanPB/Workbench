@@ -521,20 +521,61 @@ void Viewport::paintGL()
             const double length = glm::length(span);
             if (length <= wb::kGeometryEpsilon) return;
             const wb::Vec3 unit = span / length;
+            wb::Vec3 worldStart = guide.a - unit * reach;
+            wb::Vec3 worldEnd = guide.b + unit * reach;
+            const wb::Vec3 eye = camera_.eye();
+            const wb::Vec3 forward = glm::normalize(camera_.target() - eye);
+            const double nearDepth = std::max(1e-3, camera_.distance() * 0.05);
+            double startDepth = glm::dot(worldStart - eye, forward);
+            double endDepth = glm::dot(worldEnd - eye, forward);
+            if (startDepth <= nearDepth && endDepth <= nearDepth) return;
+            if (startDepth <= nearDepth) {
+                const double t = (nearDepth - startDepth) / (endDepth - startDepth);
+                worldStart += (worldEnd - worldStart) * t;
+                startDepth = nearDepth;
+            }
+            if (endDepth <= nearDepth) {
+                const double t = (nearDepth - endDepth) / (startDepth - endDepth);
+                worldEnd += (worldStart - worldEnd) * t;
+            }
             glm::dvec2 start;
             glm::dvec2 end;
-            if (!camera_.project(guide.a - unit * reach, start) ||
-                !camera_.project(guide.b + unit * reach, end))
+            if (!camera_.project(worldStart, start) || !camera_.project(worldEnd, end))
                 return;
+            const QPointF screenStart(start.x * scaleX, start.y * scaleY);
+            const QPointF screenEnd(end.x * scaleX, end.y * scaleY);
+            const QPointF screenSpan = screenEnd - screenStart;
+            const double screenLength = std::hypot(screenSpan.x(), screenSpan.y());
+            if (screenLength <= 1e-6) return;
+            const QPointF direction = screenSpan / screenLength;
+            const QPointF centre = (screenStart + screenEnd) * 0.5;
+            const double screenReach = std::hypot(width(), height()) + 8.0;
             QPen pen(colour, penWidth);
             pen.setCapStyle(Qt::RoundCap);
             painter.setPen(pen);
             painter.setBrush(Qt::NoBrush);
-            painter.drawLine(QPointF(start.x * scaleX, start.y * scaleY),
-                             QPointF(end.x * scaleX, end.y * scaleY));
+            painter.drawLine(centre - direction * screenReach,
+                             centre + direction * screenReach);
+
+            // Also mark the measured span itself. The screen-space extension
+            // identifies the infinite guide, while this brighter segment makes
+            // the selected endpoints unmistakable beside its length label.
+            glm::dvec2 measuredStart;
+            glm::dvec2 measuredEnd;
+            if (camera_.project(guide.a, measuredStart) && camera_.project(guide.b, measuredEnd)) {
+                const QPointF first(measuredStart.x * scaleX, measuredStart.y * scaleY);
+                const QPointF second(measuredEnd.x * scaleX, measuredEnd.y * scaleY);
+                QPen measuredPen(colour, penWidth + 1.2);
+                measuredPen.setCapStyle(Qt::RoundCap);
+                painter.setPen(measuredPen);
+                painter.drawLine(first, second);
+                painter.setBrush(colour);
+                painter.drawEllipse(first, penWidth + 1.0, penWidth + 1.0);
+                painter.drawEllipse(second, penWidth + 1.0, penWidth + 1.0);
+            }
         };
 
-        for (int index : pickedGuides) paintGuide(index, QColor(24, 104, 196, 235), 2.4);
+        for (int index : pickedGuides) paintGuide(index, QColor(16, 92, 198, 255), 3.2);
         if (hoveredGuide >= 0 && std::find(pickedGuides.begin(), pickedGuides.end(),
                                            hoveredGuide) == pickedGuides.end())
             paintGuide(hoveredGuide, QColor(24, 104, 196, 120), 1.8);
@@ -557,6 +598,8 @@ void Viewport::paintGL()
             const QPointF point(projected.x * scaleX, projected.y * scaleY);
             const QString label = QString::fromStdString(textLabel.text);
             const QFontMetrics metrics(painter.font());
+            const bool selected =
+                std::find(selectedTexts.begin(), selectedTexts.end(), index) != selectedTexts.end();
             const QRectF box = metrics.boundingRect(label)
                                    .translated(point.x() + 12.0, point.y() - 10.0)
                                    .adjusted(-4.0, -2.0, 4.0, 2.0);
@@ -578,6 +621,15 @@ void Viewport::paintGL()
                     painter.setPen(QPen(QColor(60, 68, 82), 1.0));
                     painter.setBrush(QColor(255, 255, 255, 220));
                     painter.drawEllipse(start, 2.5, 2.5);
+                    if (selected) {
+                        QPen leaderSelection(QColor(24, 104, 196, 245), 2.8);
+                        leaderSelection.setCapStyle(Qt::RoundCap);
+                        painter.setPen(leaderSelection);
+                        painter.drawLine(start, point);
+                        painter.setPen(QPen(QColor(24, 104, 196, 245), 1.8));
+                        painter.setBrush(QColor(255, 255, 255, 230));
+                        painter.drawEllipse(start, 4.0, 4.0);
+                    }
                 }
             } else {
                 painter.setPen(QPen(QColor(60, 68, 82), 1.0));
@@ -593,8 +645,7 @@ void Viewport::paintGL()
 
             // The selection ring is the only feedback a label has: it has no
             // shaded face to tint, so the box itself says it is picked.
-            if (std::find(selectedTexts.begin(), selectedTexts.end(), index) !=
-                selectedTexts.end()) {
+            if (selected) {
                 painter.setPen(QPen(QColor(37, 99, 235), 1.6));
                 painter.setBrush(Qt::NoBrush);
                 painter.drawRoundedRect(box.adjusted(-3.0, -3.0, 3.0, 3.0), 5.0, 5.0);

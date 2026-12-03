@@ -5,6 +5,8 @@
 #include <QGridLayout>
 #include <QHBoxLayout>
 #include <QLabel>
+#include <QLineEdit>
+#include <QSignalBlocker>
 #include <QToolButton>
 #include <QStringList>
 #include <QVBoxLayout>
@@ -216,7 +218,10 @@ PropertiesPanel::PropertiesPanel(QWidget* parent)
         "QLabel#propertiesValue { color: #273449; font-size: 12px; }"
         "QLabel#propertiesHint { color: #7a8798; font-size: 11px; }"
         "QToolButton { border: none; color: #526176; font-size: 16px; padding: 1px 6px; }"
-        "QToolButton:hover { background: #dce6f5; border-radius: 4px; }"));
+        "QToolButton:hover { background: #dce6f5; border-radius: 4px; }"
+        "QLineEdit#selectedLabelText { background: #ffffff; color: #273449;"
+        " border: 1px solid #cfd9e6; border-radius: 6px; padding: 3px 6px; }"
+        "QLineEdit#selectedLabelText:focus { border: 1px solid #3a60a8; }"));
 
     auto* layout = new QVBoxLayout(this);
     layout->setContentsMargins(14, 12, 14, 14);
@@ -264,6 +269,20 @@ PropertiesPanel::PropertiesPanel(QWidget* parent)
     details_->setWordWrap(true);
     layout->addWidget(details_);
 
+    labelTextKey_ = new QLabel(tr("Label text"), this);
+    labelTextKey_->setObjectName(QStringLiteral("propertiesKey"));
+    labelTextEditor_ = new QLineEdit(this);
+    labelTextEditor_->setObjectName(QStringLiteral("selectedLabelText"));
+    labelTextEditor_->setToolTip(tr("Edit the selected text label"));
+    labelTextKey_->hide();
+    labelTextEditor_->hide();
+    layout->addWidget(labelTextKey_);
+    layout->addWidget(labelTextEditor_);
+    connect(labelTextEditor_, &QLineEdit::editingFinished, this, [this] {
+        if (editingLabel_ >= 0)
+            emit labelTextEdited(editingLabel_, labelTextEditor_->text());
+    });
+
     rule();
     heading(tr("MODEL"));
 
@@ -309,6 +328,25 @@ void PropertiesPanel::setDocument(const wb::Document& document, wb::Unit unit)
     const wb::Selection& selection = document.selection();
     const wb::Mesh& mesh = document.mesh();
 
+    const std::size_t otherSelectionCount = selection.faces.size() + selection.edges.size() +
+                                           selection.vertices.size() + selection.points.size() +
+                                           selection.segments.size() + selection.guides.size();
+    editingLabel_ = -1;
+    if (otherSelectionCount == 0 && selection.texts.size() == 1) {
+        const int index = selection.texts.front();
+        if (index >= 0 && index < static_cast<int>(document.texts().size())) {
+            editingLabel_ = index;
+            const QSignalBlocker blocker(labelTextEditor_);
+            labelTextEditor_->setText(QString::fromStdString(document.texts()[index].text));
+            labelTextKey_->show();
+            labelTextEditor_->show();
+        }
+    }
+    if (editingLabel_ < 0) {
+        labelTextKey_->hide();
+        labelTextEditor_->hide();
+    }
+
     // --- what the model holds ------------------------------------------------
     facesValue_->setText(QString::number(mesh.faceCount()));
     edgesValue_->setText(QString::number(mesh.edgeCount()));
@@ -341,7 +379,8 @@ void PropertiesPanel::setDocument(const wb::Document& document, wb::Unit unit)
     // --- what is selected ----------------------------------------------------
     const std::size_t total = selection.faces.size() + selection.edges.size() +
                               selection.vertices.size() + selection.points.size() +
-                              selection.segments.size() + selection.guides.size();
+                              selection.segments.size() + selection.guides.size() +
+                              selection.texts.size();
 
     if (total == 0) {
         summary_->setText(tr("Nothing selected"));
@@ -361,6 +400,7 @@ void PropertiesPanel::setDocument(const wb::Document& document, wb::Unit unit)
     addPart(selection.points.size(), tr("point"), tr("points"));
     addPart(selection.segments.size(), tr("drawn line"), tr("drawn lines"));
     addPart(selection.guides.size(), tr("guide"), tr("guides"));
+    addPart(selection.texts.size(), tr("text label"), tr("text labels"));
     summary_->setText(parts.join(QStringLiteral(", ")));
 
     QStringList lines;

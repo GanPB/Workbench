@@ -2,6 +2,25 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
+## Session 159 — ruler highlights and text label properties
+
+- A selected tape-measure guide now highlights the measured endpoint-to-endpoint span in a bright,
+  thick selection colour, in addition to its extended guide line. This keeps the selected segment
+  visible next to its measurement label.
+- Text labels now count as selected in the Properties summary. Selecting one label shows its text
+  in an editable field; committing the field uses `Document::setText`, so edits are undoable and
+  refresh the canvas and modified state. The new strings have Spanish entries.
+- **Verification:** `cmake --build build` succeeds. Tests were not run.
+
+## Session 158 — selecting annotations highlights their lines
+
+- Selected text annotations now draw the leader in the selection blue as well as outlining the
+  text box; the leader's anchor marker receives the same highlight.
+- Tape-measure guides already had a selection overlay, but it projected long world-space endpoints
+  directly and skipped the highlight if an endpoint was behind the camera. The overlay now clips
+  that line to a safe positive camera depth and extends its screen-space projection across the view.
+- **Verification:** `cmake --build build` succeeds. Tests were not run.
+
 ## Session 157 — anchored cursor fallbacks stay near their starting point
 
 - Text placement now captures a camera-facing plane through the first point and uses the shared
@@ -41,7 +60,7 @@ Living handoff file. **Update this at the end of every work session.**
   the documented headless GL route could not be used. The Windows exit prompt has not yet been
   checked on the machine where the contrast issue was reported.
 
-Last updated: 2026-12-03 (session 157: anchored cursor fallbacks stay near their starting point)
+Last updated: 2026-12-03 (session 159: ruler highlights and text label properties)
 Current milestone: **M1–M6 — done**, feature-complete against the v1 scope in PROJECT_GUIDE §2
 The project is version **1.0.0** and has an install and packaging target. The Linux CI run is
 green (confirmed by the user).
