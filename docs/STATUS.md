@@ -53,8 +53,18 @@ constructions, in the order they have to happen:
    loops each gain a vertex), then
 2. extrudes the strip's side wall from the still edge rather than from the moved corner.
 
-And one decision on top: whether the outer wall ends up split at the moving corner (top edge
-straight) or bent into a trapezoid (surface still planar, outline unchanged). Both experiments were
+A third experiment (session 153) tested the shortest continuation on offer — meet the lower wall, then
+`extrudeFaceStep` the rest — and it fails the same way from the other side: the meet is correct
+(volume 6.42, cap at 1.5), and the step then lifts the lower step's top with it (7.72 instead of
+7.02, the step's face centre at 2.0). So the chain cannot be built from the pieces that exist,
+because the corner that has to stay and the corner that has to rise are the *same vertex*.
+
+The construction the case wants, written down before the next attempt: the face's own side walls
+have to be built from each neighbour's top edge up to the new height, and the perimeter faces the
+corner sits on (the outer wall columns here) split at exactly those heights, so the pin stays put
+and only what is above it moves. That split is the missing operation — everything else the kernel
+already does. Whether the outer wall is split (top edge straight) or bent into a trapezoid is then a
+consequence of where the split is put, not a separate design choice. All three experiments were
 reverted; the kernel and `kernel_test` carry no diff from this session.
 4. **A recess in a shape the ray guard misjudges.** The depth guard casts from the face centre, so a
 strongly non-convex solid can refuse a recess that would fit (or, in principle, accept one that
