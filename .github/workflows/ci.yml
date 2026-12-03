@@ -34,9 +34,19 @@ jobs:
         run: xvfb-run -a -s "-screen 0 1280x800x24" ctest --test-dir build --output-on-failure
 
   windows:
-    runs-on: windows-latest
+    runs-on: windows-2022
     steps:
       - uses: actions/checkout@v4
+
+      # Ninja with the compiler on PATH, as docs/WINDOWS.md recommends. Asking
+      # CMake for the Visual Studio generator instead makes it search for a VS
+      # instance itself, and on this image that search finds none. Run before Qt
+      # is installed, so Qt's bin directory is not at the mercy of the vcvars
+      # environment this step exports.
+      - name: Set up MSVC
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
 
       - name: Install Qt
         uses: jurplel/install-qt-action@v4
@@ -49,16 +59,15 @@ jobs:
       - name: Get GLM
         run: git clone --depth 1 --branch 1.0.1 https://github.com/g-truc/glm.git glm
 
-      # The Visual Studio generator finds MSVC without a developer prompt.
       - name: Configure
         run: >
-          cmake -S . -B build -G "Visual Studio 17 2022" -A x64
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug
           -DGLM_INCLUDE_DIR="${{ github.workspace }}/glm"
 
       - name: Build
-        run: cmake --build build --config Debug
+        run: cmake --build build
 
       # render_smoke needs a GL 3.3 context, which a runner does not have; Qt's
-      # offscreen plugin cannot supply one on Windows (docs/WINDOWS.md item 4).
+      # offscreen plugin cannot supply one on Windows (docs/WINDOWS.md item 5).
       - name: Test
-        run: ctest --test-dir build -C Debug --output-on-failure -E render_smoke
+        run: ctest --test-dir build --output-on-failure -E render_smoke

@@ -5,11 +5,13 @@ was read from the code on this Linux machine (GCC 16.2.1, CMake 4.5.1, Qt 6.12.1
 prediction with a reason, not a result. The first Windows build will confirm or refute it; write down
 what it says.
 
-State: configured, not yet run. There is a `windows-latest` CI job (session 129) that builds with
-MSVC and runs the six headless tests, the two `M_PI` sites are fixed, the path fault below is
-fixed, the sources now compile as UTF-8 (session 131), and the installer is configured — but none of
-it has been executed on Windows. `main` runs on Linux; the program has never been built anywhere
-else.
+State: configured, not yet built. There is a `windows-2022` CI job that builds with MSVC and runs
+the six headless tests; its first run (session 133) stopped at configure because the Visual Studio
+generator could not find a Visual Studio installation on the image, so the job now uses Ninja with
+the compiler put on `PATH` by `ilammy/msvc-dev-cmd`. The two `M_PI` sites are fixed, the path fault
+below is fixed, the sources now compile as UTF-8 (session 131), and the installer is configured —
+but no MSVC compile has succeeded yet. `main` runs on Linux; the program has never been built
+anywhere else.
 
 ## Why it is close
 
@@ -112,7 +114,7 @@ need `xvfb-run` (session 126). On Windows that plugin is raster-only, so context
 the test stops at `render_smoke: FAIL - could not create a GL context`.
 
 A hidden `QWindow` under the normal `windows` platform would give it a context, but a
-`windows-latest` runner has GDI's OpenGL 1.1, so a real 3.3 context still would not exist there. The
+`windows-2022` runner has GDI's OpenGL 1.1, so a real 3.3 context still would not exist there. The
 usual workaround is dropping Mesa's `opengl32.dll` (mesa-dist-win) beside the binary — workable but
 fragile, and a build artefact that must be fetched.
 
@@ -144,7 +146,9 @@ cmake --build build
 build\workbench.exe
 ```
 
-Without that prompt, `-G "Visual Studio 17 2022" -A x64` also works and does not need Ninja.
+On a machine with Visual Studio 2022 installed, `-G "Visual Studio 17 2022" -A x64` also works and
+needs no developer prompt. Do not use it in CI: the hosted image refused it (session 133), and the
+workflow sets up MSVC and configures with Ninja instead, the same as the recipe above.
 
 The two `M_PI` errors from item 1 are fixed, so the build should get past them; item 2 is a
 run-time path problem, not a compile error, and the next compile error (if any) should be reported.
@@ -208,8 +212,9 @@ So the next session works from facts, not a guess:
 1. `M_PI` -> fixed in session 129, not yet compiled on Windows.
 2. `document_io` on UTF-8 paths -> fixed in session 129; the sources compile as UTF-8 on MSVC
    (`/utf-8`) since session 131.
-3. A `windows-latest` CI job that configures, builds and runs `ctest -E render_smoke` -> added in
-   session 129; its first run is what proves items 1 to 3 on MSVC.
+3. A Windows CI job that configures, builds and runs `ctest -E render_smoke` -> added in session
+   129, moved to `windows-2022` and Ninja in session 133; its next run is what proves items 1 to 3
+   on MSVC.
 4. Optional: a hidden-window render check, with Mesa's `opengl32.dll` on the runner.
 5. Packaging: configured and ready to run (session 129); `cpack` on Windows builds the NSIS
    installer once `makensis` is installed. This step is unproved until it runs on Windows.
