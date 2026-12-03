@@ -1121,6 +1121,7 @@ void MainWindow::createBottomBar()
     auto* unitsLabel = new QLabel(tr("Units:"), bar);
 
     units_ = new QComboBox(bar);
+    styleComboBoxPopup(units_);
     units_->addItem(tr("Millimeters"), static_cast<int>(wb::Unit::Millimeter));
     units_->addItem(tr("Meters"), static_cast<int>(wb::Unit::Meter));
     units_->addItem(tr("Inches"), static_cast<int>(wb::Unit::Inch));
