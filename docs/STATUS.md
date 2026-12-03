@@ -2,11 +2,11 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
-Last updated: 2026-12-02 (session 125: the interface can be Spanish)
+Last updated: 2026-12-02 (session 126: the CI failure is a missing display)
 Current milestone: **M1–M6 — done**, feature-complete against the v1 scope in PROJECT_GUIDE §2
 Next milestone: close the remaining 1.0 gates below, then reusable component instances
 
-## Candidate next steps (for the session after 125)
+## Candidate next steps (for the session after 126)
 
 Cheapest useful things first; nothing here is a commitment, and none of it needs a design session.
 
@@ -15,8 +15,8 @@ Cheapest useful things first; nothing here is a commitment, and none of it needs
    changed afterwards and are pinned only by tests. Worth a pass over: the move's feel, Ctrl going
    under the grid, and the step push in a real frame.
 2. **Release surface.** The licence is in (session 122); what is left is the `install()`/CPack
-   target and a version that is no longer 0.1.0. `main` is one commit ahead of `origin/main`, so
-   this branch's CI has not run yet. Paperwork, not modelling.
+   target and a version that is no longer 0.1.0. Paperwork, not modelling. The red run is
+   session 126's open question: the `xvfb-run` fix needs a push before it is proved.
 3. **A push that sweeps a wall past a neighbouring face.** The first item under `Next up`: a wall
    that lands flat on a step now meets it, but a push *past* the step has no split, so it is still
    refused.
@@ -31,6 +31,47 @@ Cheapest useful things first; nothing here is a commitment, and none of it needs
 7. **Small move polish.** The status bar could show the height above (or depth below) the grid while
    a move is running, and a drag over the selection's own face lands within a few centimetres of a
    distant aim instead of exactly on it (session 117 limits).
+
+## Session 126 — the CI failure is a missing display
+
+Every push turned the `build` workflow red. The repository is private, `gh` is not installed here
+and no token is stored, so the run's log could not be read: this is read from the workflow file
+and from Qt, then reproduced on this machine, not quoted from a log.
+
+- Configure and build hold up on a fresh checkout: a detached worktree of `HEAD` in /tmp
+  configures, compiles and links every target with no warnings.
+- The test step was the failure. Qt's offscreen plugin creates its GL context through GLX on a
+  desktop build, which opens an X connection; a runner has no display, so `QOpenGLContext::create`
+  returns false and `render_smoke` stops at "could not create a GL context".
+- Reproduced here: with `DISPLAY=:1` the same test passes on the Intel GL driver, and with the
+  display removed it prints exactly that message and exits 1. It was never the pixel checks; this
+  machine only made them pass because there is a display for GLX to use.
+- The workflow installs `xvfb` and runs `ctest` under
+  `xvfb-run -a -s "-screen 0 1280x800x24"`. `QT_QPA_PLATFORM=offscreen` and the test property
+  are unchanged, so still no window, no window manager, and no live widget context. Not one
+  tolerance in the test was widened.
+- Session 125's Spanish work is committed (`7b46967`) after this build and 7/7 tests passed again.
+
+### Verification
+
+```
+cmake --build build                          -> succeeds, no compiler warnings
+ctest --output-on-failure                    -> 7/7 passed
+LIBGL_ALWAYS_SOFTWARE=1 QT_QPA_PLATFORM=offscreen ./build/render_smoke  -> PASS (llvmpipe)
+QT_QPA_PLATFORM=offscreen ./build/render_smoke, DISPLAY unset           -> FAIL - could not create a GL context
+fresh checkout of HEAD in /tmp               -> configures, builds, links
+```
+
+### Limits
+
+- **Not verified against GitHub.** The run log needs a repository token, and the fix can only be
+  proved by the next push; the diagnosis is inferred and reproduced locally, not seen in the run.
+- `xvfb-run` is not installed here and `sudo` needs a password, so the wrapped command was not run
+  on this machine. What is proved is that the test needs a display, which is what the wrapper
+  supplies.
+- If the red run is the *build* step after all, the difference left is the toolchain: GCC 13/14 and
+  Qt 6.4 on ubuntu-24.04 against GCC 16 and Qt 6.12 here. Nothing in the code uses an API newer
+  than Qt 6.4 or C++20, so the log is still what would settle that.
 
 ## Session 125 — the interface speaks Spanish
 

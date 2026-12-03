@@ -16,7 +16,7 @@ jobs:
           sudo apt-get install -y \
             build-essential cmake ninja-build \
             qt6-base-dev libglm-dev \
-            libgl-dev libgl1-mesa-dri libegl1-mesa-dev
+            libgl-dev libgl1-mesa-dri libegl1-mesa-dev xvfb
 
       - name: Configure
         run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug
@@ -24,7 +24,11 @@ jobs:
       - name: Build
         run: cmake --build build
 
+      # Qt's offscreen plugin creates its GL context through GLX on a desktop
+      # build, so it needs an X display even though it never shows a window.
+      # There is none on a runner, and the render test stops with "could not
+      # create a GL context" without one.
       - name: Test
         env:
           LIBGL_ALWAYS_SOFTWARE: "1"
-        run: ctest --test-dir build --output-on-failure
+        run: xvfb-run -a -s "-screen 0 1280x800x24" ctest --test-dir build --output-on-failure

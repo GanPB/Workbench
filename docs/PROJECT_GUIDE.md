@@ -352,7 +352,9 @@ Not yet implemented (deliberately, with selection):
 
 - **Headless GL harness** (`tests/render_smoke.cpp`): creates an offscreen context, renders with
   the *real* `Camera` and `Grid`, projects known world points and samples those pixels. Extend it
-  with every new rendering feature. Runs without a display server.
+  with every new rendering feature. Runs without a display server, but not without an X
+  connection: Qt's offscreen plugin creates the context through GLX on a desktop build, so CI runs
+  the suite under `xvfb-run`.
 - **Kernel unit tests** (M2): every topology operation gets a test; `split` then `heal` must be an
   identity on a closed box. Randomized/property-style tests once the kernel exists.
 - **Manual**: the app needs a display server; visual polish (feel of orbit/zoom, inference
@@ -360,8 +362,9 @@ Not yet implemented (deliberately, with selection):
 
 **Environment note:** this development machine has a Wayland session with Xwayland (`DISPLAY=:1`),
 so the app's window can be launched and inspected; the offscreen harness remains the check for CI
-and for sessions without a display. `QOpenGLWidget` still gets no surface under Qt's `offscreen`
-platform, so tests must keep away from a live widget context. See `docs/STATUS.md`.
+and for sessions without a display, with CI supplying the X connection it needs through
+`xvfb-run`. `QOpenGLWidget` still gets no surface under Qt's `offscreen` platform, so tests must
+keep away from a live widget context. See `docs/STATUS.md`.
 
 ## 12. Milestones
 

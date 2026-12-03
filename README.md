@@ -63,7 +63,9 @@ ctest --test-dir build --output-on-failure
 ```
 
 The render smoke test needs an offscreen OpenGL context; Mesa's llvmpipe is enough, and
-`LIBGL_ALWAYS_SOFTWARE=1` helps on machines without a GPU.
+`LIBGL_ALWAYS_SOFTWARE=1` helps on machines without a GPU. On a machine with no display Qt's
+offscreen plugin still opens an X connection for that context, so run the suite under a virtual X
+server: `xvfb-run -a ctest --test-dir build --output-on-failure`.
 
 ## Documentation
 
