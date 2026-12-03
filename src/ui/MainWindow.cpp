@@ -352,6 +352,10 @@ MainWindow::MainWindow(QWidget* parent)
     connect(viewport_, &Viewport::measurementReset, this, [this] {
         if (measurements_) measurements_->clear();
     });
+    connect(viewport_, &Viewport::measurementHintChanged, this, [this](const QString& hint) {
+        if (measurements_ && measurements_->text().isEmpty())
+            measurements_->setPlaceholderText(hint);
+    });
 
     // Deferred: a modal dialog must not open from inside initializeGL.
     connect(viewport_, &Viewport::initializationFailed, this, [this](const QString& reason) {

@@ -151,6 +151,9 @@ signals:
     /// Emitted when a tool action starts over (click, cancel, undo, tool change),
     /// so the measurements box does not carry a stale value into the next one.
     void measurementReset();
+    /// Live dimensions shown in the measurements field while a rectangle is
+    /// being drawn. This remains a placeholder so typed input stays editable.
+    void measurementHintChanged(const QString& hint);
 
     /// Emitted after the document changed and the render buffers were rebuilt.
     void documentChanged();
@@ -300,6 +303,9 @@ private:
     QPoint lastMouse_;
     QPointF cursorPosition_;
     bool hasCursor_ = false;
+    bool rectangleMeasurementPreview_ = false;
+    double rectanglePreviewWidth_ = 0.0;
+    double rectanglePreviewDepth_ = 0.0;
     bool orbiting_ = false;
     bool panning_ = false;
 

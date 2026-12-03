@@ -403,9 +403,12 @@ void Viewport::paintGL()
         QPainter painter(this);
         painter.setRenderHint(QPainter::Antialiasing, true);
         const QFontMetrics metrics(painter.font());
-        const QRectF box = metrics.boundingRect(text).translated(point.x() + 10.0,
-                                                                point.y() - 12.0)
-                               .adjusted(-5.0, -3.0, 5.0, 3.0);
+        QRectF box = metrics.boundingRect(text).adjusted(-5.0, -3.0, 5.0, 3.0);
+        box.moveTopLeft(QPointF(point.x() + 14.0, point.y() - box.height() * 0.5));
+        // Keep the complete readout visible when the cursor is near an editor
+        // edge, while preserving its usual position just to the cursor's right.
+        box.moveLeft(std::clamp(box.left(), 4.0, std::max(4.0, width() - box.width() - 4.0)));
+        box.moveTop(std::clamp(box.top(), 4.0, std::max(4.0, height() - box.height() - 4.0)));
         painter.setPen(QPen(ink, 1.0));
         painter.setBrush(QColor(24, 29, 38, 220));
         painter.drawRoundedRect(box, 3.0, 3.0);
@@ -627,6 +630,22 @@ void Viewport::paintGL()
         painter.drawText(box.adjusted(0.0, 0.0, 0.0, -7.0), Qt::AlignHCenter | Qt::AlignBottom,
                          hint);
     }
+
+    // Keep the active rectangle dimensions above the model and annotations so
+    // they read as cursor feedback rather than as another piece of geometry.
+    if (tool_ == ToolKind::Rectangle && rectangleTool_.hasCorner()) {
+        const double width = rectangleMeasurementPreview_ ? rectanglePreviewWidth_
+                                                          : rectangleTool_.width();
+        const double depth = rectangleMeasurementPreview_ ? rectanglePreviewDepth_
+                                                          : rectangleTool_.depth();
+        const QString size = QStringLiteral("%1 × %2")
+                                 .arg(QString::fromStdString(
+                                          wb::formatLength(width, unit_)),
+                                      QString::fromStdString(
+                                          wb::formatLength(depth, unit_)));
+        drawCursorLabel(cursorPosition_, size,
+                        QColor::fromRgbF(kInk[0], kInk[1], kInk[2]));
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -780,6 +799,7 @@ const std::vector<wb::Vec3>& Viewport::activePreview() const
 void Viewport::resetToolActions()
 {
     emit measurementReset();
+    rectangleMeasurementPreview_ = false;
     // A scale handle drag is part of a tool action; abandoning the action must
     // also drop the drag, or the next mouse move keeps feeding a dead handle.
     draggingScaleHandle_ = false;
@@ -1630,6 +1650,15 @@ QString promptText(const wb::Prompt& prompt)
 
 void Viewport::emitToolStatus()
 {
+    if (tool_ == ToolKind::Rectangle && rectangleTool_.hasCorner()) {
+        emit measurementHintChanged(
+            QStringLiteral("%1 × %2")
+                .arg(QString::fromStdString(wb::formatLength(rectangleTool_.width(), unit_)),
+                     QString::fromStdString(wb::formatLength(rectangleTool_.depth(), unit_))));
+    } else {
+        emit measurementHintChanged(tr("type 20,20"));
+    }
+
     if (tool_ == ToolKind::None) {
         emit toolStatusChanged(tr("Middle-drag to orbit  ·  Shift+middle-drag to pan  ·  "
                                   "Wheel to zoom"),
@@ -1698,6 +1727,11 @@ void Viewport::emitToolStatus()
 bool Viewport::previewMeasurement(const QString& text)
 {
     if (tool_ == ToolKind::None) return false;
+    if (text.trimmed().isEmpty()) {
+        rectangleMeasurementPreview_ = false;
+        refreshHoverAtCursor();
+        return false;
+    }
 
     // Angles and scale factors are plain numbers, not project lengths, so they
     // are parsed before the unit-aware path (a 0.5 scale factor is legitimate
@@ -1762,6 +1796,11 @@ bool Viewport::previewMeasurement(const QString& text)
             // One number is a square; two are width then depth.
             const double depth = values.size() == 2 ? values[1] : values.front();
             previewed = rectangleTool_.previewSize(values.front(), depth);
+            if (previewed) {
+                rectangleMeasurementPreview_ = true;
+                rectanglePreviewWidth_ = values.front();
+                rectanglePreviewDepth_ = depth;
+            }
             break;
         }
         case ToolKind::Circle:

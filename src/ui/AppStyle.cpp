@@ -19,7 +19,11 @@ QString appStyleSheet(int chromeTranslucency)
 
     return QStringLiteral(
         // --- Windows, menus, status bar, tooltips ---------------------------
-        "QMainWindow, QDialog { background: #eef1f6; }"
+        "QMainWindow, QDialog { background: #eef1f6; color: #273449; }"
+        // QMessageBox can inherit a high-contrast/platform text colour while
+        // the stylesheet supplies its light dialog surface (notably on Windows).
+        "QMessageBox { background: #eef1f6; color: #273449; }"
+        "QMessageBox QLabel { color: #273449; background: transparent; }"
         "QMenuBar { background: #ffffff; color: #273449; border-bottom: 1px solid #e6ecf4; }"
         "QMenuBar::item { background: transparent; padding: 4px 10px; border-radius: 4px; }"
         "QMenuBar::item:selected { background: #dce6f5; }"

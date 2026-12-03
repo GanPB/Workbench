@@ -2,7 +2,23 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
-Last updated: 2026-12-03 (session 154: a guide can be picked and deleted)
+## Session 155 — rectangle dimensions and readable save prompt
+
+- The rectangle tool now shows its live width and depth beside the cursor, formatted in the
+  current project unit like the line and push/pull readouts. The measurements field also shows
+  those live dimensions as its placeholder while the opposite corner is being positioned, keeping
+  the field empty and ready for exact typed values. The canvas label is drawn last, above model
+  annotations, and kept inside the viewport when the cursor is near an edge. As valid dimensions
+  are typed, the same label switches to those values while the rectangle preview updates.
+- The application stylesheet now gives dialog and `QMessageBox` labels explicit dark foreground
+  colours on the light surface. This addresses the Windows exit prompt where platform palette
+  text appeared white on white.
+- **Verification:** `cmake --build build` succeeds. The final `ctest` run passed 7/8; only
+  `render_smoke` failed because no GL context was available. `xvfb-run` is not installed here, so
+  the documented headless GL route could not be used. The Windows exit prompt has not yet been
+  checked on the machine where the contrast issue was reported.
+
+Last updated: 2026-12-03 (session 155: rectangle dimensions and readable save prompt)
 Current milestone: **M1–M6 — done**, feature-complete against the v1 scope in PROJECT_GUIDE §2
 The project is version **1.0.0** and has an install and packaging target. The Linux CI run is
 green (confirmed by the user).
