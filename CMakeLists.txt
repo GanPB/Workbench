@@ -86,6 +86,12 @@ set(WORKBENCH_SOURCES
 qt_add_executable(workbench ${WORKBENCH_SOURCES})
 workbench_warnings(workbench)
 
+# Mark the GUI target as a Windows application rather than a console
+# application, so launching the installed program does not open a terminal.
+if (WIN32)
+    set_target_properties(workbench PROPERTIES WIN32_EXECUTABLE TRUE)
+endif()
+
 target_include_directories(workbench PRIVATE src)
 target_compile_definitions(workbench PRIVATE WORKBENCH_VERSION="${PROJECT_VERSION}")
 
