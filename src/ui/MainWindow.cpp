@@ -281,19 +281,22 @@ QIcon commandIcon(CommandIcon which)
             painter.drawPath(wb::lucidePath(wb::LucideGlyph::Save));
             break;
         case CommandIcon::SaveAs: {
-            // Lucide has no Save As, so it is its save outline drawn smaller in
-            // the upper left with Lucide's pencil over the corner that leaves
-            // free. The white stroke first keeps the pencil clear of the floppy
-            // where the two cross.
+            // Lucide has no Save As, so it is its save outline with Lucide's
+            // pencil in the lower right corner, where the floppy has only its
+            // edge. The floppy is drawn at its full size, not shrunk to make
+            // room: beside Save it has to read as the same icon rather than a
+            // smaller one, so it is only nudged up and left by half a unit and
+            // the pencil sits over the corner. The white stroke first keeps the
+            // pencil clear where the two cross.
             painter.save();
-            painter.scale(0.78, 0.78);
+            painter.translate(-0.5, -0.5);
             painter.drawPath(wb::lucidePath(wb::LucideGlyph::Save));
             painter.restore();
 
             const QPainterPath pencil = wb::lucidePath(wb::LucideGlyph::Pencil);
             painter.save();
-            painter.translate(11.8, 11.8);
-            painter.scale(0.55, 0.55);
+            painter.translate(12.4, 12.4);
+            painter.scale(0.46, 0.46);
             painter.setPen(QPen(Qt::white, 4.0, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
             painter.drawPath(pencil);
             painter.setPen(QPen(ink, 2.0, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
