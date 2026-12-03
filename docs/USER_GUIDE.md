@@ -293,7 +293,9 @@ that is itself part of an opening's boundary is still refused.
   no key to hold for that.
 - The ground is the limit. The drag stops with the selection's lowest point on the grid and keeps
   following the pointer at that height. Hold **Ctrl** to take it below the ground, which is the only
-  thing Ctrl does for a move now; the status bar says how far below it has gone.
+  thing Ctrl does for a move now. Either way the status bar reports the height the selection will
+  land at — *lands 20 cm above the ground*, or below it once Ctrl allows the drop — so the height is
+  readable before the click, not after it.
 - Real geometry still wins: a vertex, midpoint, edge, face, point or guide on another object within
   reach under the cursor is the landing point, at its own height, so a selection can be set down
   exactly on another object or on a shelf without typing a distance.

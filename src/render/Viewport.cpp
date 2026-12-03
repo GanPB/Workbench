@@ -1632,12 +1632,24 @@ void Viewport::emitToolStatus()
     }
 
     // Nothing on screen tells a selection under the floor from one standing on
-    // it: both look like an object. Say how far below the ground it is, so a
-    // Ctrl move under it is deliberate rather than a surprise.
+    // it: both look like an object. Say how far its lowest point is from the
+    // ground — and while a move is running, that is where it is about to land,
+    // which is the number worth reading before the click.
+    const bool moving = tool_ == ToolKind::Move && moveTool_.hasBase();
     double lowest = 0.0;
-    if (document_.selectionLowestZ(&lowest) && lowest < -1e-9) {
-        status += tr("  ·  selection is %1 below the ground")
-                      .arg(QString::fromStdString(wb::formatLength(-lowest, unit_)));
+    if (moving) {
+        lowest = moveTool_.landingLowestZ();
+    } else if (!document_.selectionLowestZ(&lowest)) {
+        lowest = 0.0;
+    }
+    if (lowest < -1e-9) {
+        const QString depth =
+            QString::fromStdString(wb::formatLength(-lowest, unit_));
+        status += moving ? tr("  ·  lands %1 below the ground").arg(depth)
+                         : tr("  ·  selection is %1 below the ground").arg(depth);
+    } else if (moving && lowest > 1e-9) {
+        status += tr("  ·  lands %1 above the ground")
+                      .arg(QString::fromStdString(wb::formatLength(lowest, unit_)));
     }
     emit toolStatusChanged(status, prompt.alert);
 }

@@ -35,6 +35,8 @@ const Entry kSpanish[] = {
      "  ·  eje %1 bloqueado; pulsa la flecha otra vez para soltarlo", nullptr},
     {"  ·  selection is %1 below the ground", "  ·  la selección está %1 por debajo del suelo",
      nullptr},
+    {"  ·  lands %1 above the ground", "  ·  aterriza %1 por encima del suelo", nullptr},
+    {"  ·  lands %1 below the ground", "  ·  aterriza %1 por debajo del suelo", nullptr},
     {"red (X)", "rojo (X)", nullptr},
     {"green (Y)", "verde (Y)", nullptr},
     {"blue (Z)", "azul (Z)", nullptr},

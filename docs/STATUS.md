@@ -2,7 +2,7 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
-Last updated: 2026-12-03 (session 151: auto-save has a switch)
+Last updated: 2026-12-03 (session 152: a move says the height it will land at)
 Current milestone: **M1–M6 — done**, feature-complete against the v1 scope in PROJECT_GUIDE §2
 The project is version **1.0.0** and has an install and packaging target. The Linux CI run is
 green (confirmed by the user).
@@ -32,9 +32,40 @@ wall before the push is a second split the collapse does not build.
 4. **A recess in a shape the ray guard misjudges.** The depth guard casts from the face centre, so a
 strongly non-convex solid can refuse a recess that would fit (or, in principle, accept one that
 would not). A per-corner check would be stricter.
-5. **Small move polish.** The status bar could show the height above (or depth below) the grid while
-a move is running, and a drag over the selection's own face lands within a few centimetres of a
-distant aim instead of exactly on it (session 117 limits).
+5. **Small move polish.** A drag over the selection's own face lands within a few centimetres of a
+distant aim instead of exactly on it (session 117 limits). The height readout went in at session
+152, so what is left is that one precision case.
+
+## Session 152 — a move says the height it will land at
+
+While a move ran, the status bar already said the distance dragged and the prompt, and the only
+height feedback was *selection is N below the ground* — which describes where the selection stands
+now, not where it is about to land. With the pointer on the grid and the selection a metre up,
+nothing said the drop would stop at the ground until it stopped.
+
+- **`MoveTool::landingLowestZ()`** answers the selection's lowest point at the current target, which
+  is the same number the tool already uses to stop a Ctrl-less drag at the floor. No new state: it
+  reads `selectionLowestZ_` and the live `target_`.
+- **The status line** uses it while a move has a base, and replaces the resting-selection sentence for
+  the length of the gesture so the two never appear together: `lands 50 cm above the ground`, or
+  `lands 20 cm below the ground` once Ctrl allows it under the grid.
+- **Spanish** has both sentences.
+
+### Verification
+
+- Build clean, `ctest` 8/8.
+- `tools_test::moveFollowsThePointerInHeight` now requires the readout to start at the plate's own
+  height, to drop with the drag without ever going under the ground while Ctrl is off, to sit
+  exactly on the ground where the floor rule clamps the drag, and to go negative once Ctrl takes the
+  move under it.
+
+### Limits
+
+- Not seen on a display: the sentence is one more fragment on a line that already carries the prompt
+  and the inference label, so its length at a narrow window is unjudged.
+- The number is the selection's lowest point, not its base or centre, because that is the number the
+  floor rule uses. A selection that already sits below the grid therefore starts the readout negative
+  rather than at zero.
 
 ## Session 151 — auto-save can be turned off
 

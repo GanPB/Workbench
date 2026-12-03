@@ -430,6 +430,12 @@ public:
     int hoveredSegment() const { return hoveredSegment_; }
     SelectionKind hoveredKind() const { return hoveredKind_; }
     double distance() const { return glm::length(target_ - base_); }
+    /// How far the selection's lowest point would sit from the ground at the
+    /// current target: negative once Ctrl has taken it under the grid. This is
+    /// the number the floor rule already uses, so the status bar can say the
+    /// height before the click instead of after it. Only meaningful while a move
+    /// is running.
+    double landingLowestZ() const { return selectionLowestZ_ + (target_ - base_).z; }
 
     void hover(const InferQuery& query);
     bool click(const InferQuery& query);

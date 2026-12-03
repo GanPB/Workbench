@@ -1136,12 +1136,18 @@ void moveFollowsThePointerInHeight()
         check(!tool.click(queryAt(camera, document, wb::Vec3(2.0, 2.0, 1.0))),
               "the first move click only sets the base point");
         check(tool.hasBase(), "the ground-plane move holds its base point");
+        check(near(tool.landingLowestZ(), 1.0, 1e-9),
+              "the height readout starts at the plate's own height, got " +
+                  std::to_string(tool.landingLowestZ()));
 
         const wb::InferQuery below = queryAt(camera, document, wb::Vec3(2.0, 2.0, 0.0));
         tool.hover(below);
         check(tool.snap().point.z < 0.5,
               "the plate follows the cursor down, got z " +
                   std::to_string(tool.snap().point.z));
+        check(tool.landingLowestZ() >= -1e-9 && tool.landingLowestZ() < 1.0,
+              "the readout drops with the drag and stays on the ground, got " +
+                  std::to_string(tool.landingLowestZ()));
 
         check(tool.click(below), "the free move commits");
         double lowest = 10.0;
@@ -1202,12 +1208,18 @@ void moveFollowsThePointerInHeight()
         check(near(tool.snap().point.z, 0.0, 1e-9),
               "without Ctrl the ground stops the plate, got z " +
                   std::to_string(tool.snap().point.z));
+        check(near(tool.landingLowestZ(), 0.0, 1e-9),
+              "the readout says it lands on the ground, got " +
+                  std::to_string(tool.landingLowestZ()));
 
         tool.setAllowBelowGround(true);
         tool.hover(down);
         check(tool.snap().point.z < 0.5,
               "Ctrl takes the move under the grid, got z " +
                   std::to_string(tool.snap().point.z));
+        check(tool.landingLowestZ() < 0.0,
+              "the readout goes below the ground with Ctrl, got " +
+                  std::to_string(tool.landingLowestZ()));
         check(tool.click(down), "the move under the grid commits");
 
         double highest = -10.0;
