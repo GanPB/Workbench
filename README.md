@@ -70,3 +70,7 @@ The render smoke test needs an offscreen OpenGL context; Mesa's llvmpipe is enou
 - [User Guide](docs/USER_GUIDE.md)
 - [Project Guide](docs/PROJECT_GUIDE.md)
 - [Project Status](docs/STATUS.md)
+
+## License
+
+MIT — see [LICENSE](LICENSE).

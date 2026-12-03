@@ -2,11 +2,11 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
-Last updated: 2026-12-02 (session 121: selected faces are the palette's gold, hovered faces its dark slate stipple)
+Last updated: 2026-12-02 (session 122: the project is MIT-licensed)
 Current milestone: **M1–M6 — done**, feature-complete against the v1 scope in PROJECT_GUIDE §2
 Next milestone: close the remaining 1.0 gates below, then reusable component instances
 
-## Candidate next steps (for the session after 121)
+## Candidate next steps (for the session after 122)
 
 Cheapest useful things first; nothing here is a commitment, and none of it needs a design session.
 
@@ -14,9 +14,9 @@ Cheapest useful things first; nothing here is a commitment, and none of it needs
    machine in session 116 (`DISPLAY=:1`, `xdotool`), but the free move and the meet-a-step push
    changed afterwards and are pinned only by tests. Worth a pass over: the move's feel, Ctrl going
    under the grid, and the step push in a real frame.
-2. **Release surface.** No LICENSE, no `install()`/CPack target, version still 0.1.0. `main` is
-   now level with `origin/main`, so CI can run on this branch for the first time. Paperwork, not
-   modelling.
+2. **Release surface.** The licence is in (session 122); what is left is the `install()`/CPack
+   target and a version that is no longer 0.1.0. `main` is one commit ahead of `origin/main`, so
+   this branch's CI has not run yet. Paperwork, not modelling.
 3. **A push that sweeps a wall past a neighbouring face.** The first item under `Next up`: a wall
    that lands flat on a step now meets it, but a push *past* the step has no split, so it is still
    refused.
@@ -31,6 +31,22 @@ Cheapest useful things first; nothing here is a commitment, and none of it needs
 7. **Small move polish.** The status bar could show the height above (or depth below) the grid while
    a move is running, and a drag over the selection's own face lands within a few centimetres of a
    distant aim instead of exactly on it (session 117 limits).
+
+## Session 122 — the project has a licence
+
+Added `LICENSE`, the standard MIT text, copyright 2026 GanPB, and a one-line **License** section in
+the README pointing at it. Nothing in the tree mentioned a licence before this, so the first half of
+session 108's third gate was open: without one, nobody could legally redistribute a build.
+
+Still open from that gate: no `install()`/CPack target, and `CMakeLists.txt` still declares version
+0.1.0.
+
+### Verification
+
+```
+ctest --output-on-failure  -> 6/6 passed (no code changed)
+git status                 -> LICENSE added, README and this file modified
+```
 
 ## Session 121 — the palette's colours for both cues
 
