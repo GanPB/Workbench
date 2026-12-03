@@ -2,7 +2,7 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
-Last updated: 2026-12-02 (session 129: the Windows installer is configured)
+Last updated: 2026-12-02 (session 130: the quit prompt's buttons are plain text)
 Current milestone: **M1–M6 — done**, feature-complete against the v1 scope in PROJECT_GUIDE §2
 The project is version **1.0.0** and has an install and packaging target. The Linux CI run is
 green (confirmed by the user).
@@ -33,6 +33,36 @@ distant aim instead of exactly on it (session 117 limits).
 6. **Prove the Windows installer.** It is configured (session 129) but has never been built: needs
 a Windows host, Qt, and NSIS. Until then the Windows build still stops on `M_PI`, which is the
 first thing `docs/WINDOWS.md` lists.
+
+## Session 130 — the quit prompt's buttons carry no icons
+
+Reported: quitting shows Save, Discard and Cancel with icons. `MainWindow::maybeSave` used
+`QMessageBox::warning` with the standard buttons, and the platform style decorates those. The box is
+now built explicitly and the three buttons are added by text with their roles — Accept, Destructive
+and Reject — so no style can put an icon on them. The roles keep the platform's button order, the
+default (Save) and Escape (Cancel); `clickedButton()` replaces the standard-button return value.
+
+The labels still go through `tr()`; the Spanish table gained "Save" -> "Guardar" and
+"Discard" -> "Descartar" ("Cancel" was already translated), so this prompt now follows the
+interface language, which the standard-button text did not.
+
+### Verification
+
+```
+cmake --build build        -> succeeds, no warnings
+ctest --output-on-failure  -> 7/7 passed
+```
+
+A throwaway offscreen probe in `build/probe` built the same box: every button reports a null icon,
+clicking the default answers Save, and clicking the Cancel pointer answers Cancel.
+
+### Limits
+
+- Not seen on the display that reported the icons (no display server here). The offscreen style did
+  not draw icons on the standard buttons even before the change, so the probe shows that the new
+  buttons have no icon to draw and that the roles work, not that the old ones looked as reported.
+- Three plain buttons replace the platform's standard ones, so their metrics follow the app
+  stylesheet rather than the native dialog; that is the same styling every other button gets.
 
 ## Session 129 — a Windows installer, configured
 

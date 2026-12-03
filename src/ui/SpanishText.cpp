@@ -129,6 +129,8 @@ const Entry kSpanish[] = {
     {"&Open…", "&Abrir…", nullptr},
     {"Open a Workbench document.", "Abrir un documento de Workbench.", nullptr},
     {"&Save", "&Guardar", nullptr},
+    {"Save", "Guardar", nullptr},
+    {"Discard", "Descartar", nullptr},
     {"Save the document.", "Guardar el documento.", nullptr},
     {"E&xit", "&Salir", nullptr},
     {"&Perspective", "&Perspectiva", nullptr},

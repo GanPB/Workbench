@@ -1,5 +1,6 @@
 #include "MainWindow.h"
 
+#include <QAbstractButton>
 #include <QAction>
 #include <QActionGroup>
 #include <QCloseEvent>
@@ -25,6 +26,7 @@
 #include <QPainterPath>
 #include <QPixmap>
 #include <QPolygonF>
+#include <QPushButton>
 #include <QSettings>
 #include <QShowEvent>
 #include <QStatusBar>
@@ -1281,11 +1283,20 @@ bool MainWindow::maybeSave()
 {
     if (!isModified()) return true;
 
-    const QMessageBox::StandardButton answer = QMessageBox::warning(
-        this, tr("Workbench"), tr("This model has unsaved changes."),
-        QMessageBox::Save | QMessageBox::Discard | QMessageBox::Cancel, QMessageBox::Save);
-    if (answer == QMessageBox::Cancel) return false;
-    if (answer == QMessageBox::Discard) return true;
+    // Plain text buttons with the roles of the standard three. The standard
+    // buttons take an icon from the platform style; this is a plain choice, so
+    // the words carry it. The roles keep the platform's button order, the
+    // default and Escape, and tr() keeps them in the interface language.
+    QMessageBox box(QMessageBox::Warning, tr("Workbench"),
+                    tr("This model has unsaved changes."), QMessageBox::NoButton, this);
+    QAbstractButton* save = box.addButton(tr("Save"), QMessageBox::AcceptRole);
+    QAbstractButton* discard = box.addButton(tr("Discard"), QMessageBox::DestructiveRole);
+    QAbstractButton* cancel = box.addButton(tr("Cancel"), QMessageBox::RejectRole);
+    box.setDefaultButton(qobject_cast<QPushButton*>(save));
+
+    box.exec();
+    if (box.clickedButton() == cancel || box.clickedButton() == nullptr) return false;
+    if (box.clickedButton() == discard) return true;
     return saveDocument();
 }
 
