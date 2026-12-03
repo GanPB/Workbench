@@ -6,7 +6,7 @@ prediction with a reason, not a result. The first Windows build will confirm or 
 what it says.
 
 State: configured, not yet built. There is a `windows-2022` CI job that builds with MSVC and runs
-the six headless tests; its first run (session 133) stopped at configure because the Visual Studio
+the seven headless tests; its first run (session 133) stopped at configure because the Visual Studio
 generator could not find a Visual Studio installation on the image, so the job now uses Ninja with
 the compiler put on `PATH` by `ilammy/msvc-dev-cmd`. The two `M_PI` sites are fixed, the path fault
 below is fixed, the sources now compile as UTF-8 (session 131), and the installer is configured —
@@ -118,7 +118,7 @@ A hidden `QWindow` under the normal `windows` platform would give it a context, 
 usual workaround is dropping Mesa's `opengl32.dll` (mesa-dist-win) beside the binary — workable but
 fragile, and a build artefact that must be fetched.
 
-Recommendation: the Windows CI job builds and runs the six headless tests, and leaves `render_smoke`
+Recommendation: the Windows CI job builds and runs the seven headless tests, and leaves `render_smoke`
 to Linux. That still verifies the kernel, tools, inference, units, the language table, the camera maths
 and the file format on Windows. Add the hidden-window path only if a render check on Windows is
 wanted for its own sake.
@@ -160,8 +160,9 @@ cd build
 ctest --output-on-failure -E render_smoke
 ```
 
-The six that remain — `camera_test`, `kernel_test`, `tools_test`, `io_test`, `language_test`,
-`units_test` — need no window and no GL context, so they should run on a plain runner.
+The seven that remain — `camera_test`, `kernel_test`, `tools_test`, `io_test`, `language_test`,
+`units_test` and `ui_test` (which builds the window but never shows it, so it needs no GL context) —
+should run on a plain runner.
 
 ## Building the installer
 
@@ -198,7 +199,7 @@ So the next session works from facts, not a guess:
 - the first error the build stops on (the `M_PI`, path and encoding faults are fixed);
 - whether the menu items show `…` and `—` and the Spanish interface shows its accents, which is
   what `/utf-8` is there for;
-- which of the seven tests ran, and their output;
+- which of the eight tests ran, and their output;
 - from a real GPU machine, the `render_smoke: GL … | …` line, or that it fails with `could not
   create a GL context`;
 - whether saving and loading a document whose path has an accent works, which is what item 2's

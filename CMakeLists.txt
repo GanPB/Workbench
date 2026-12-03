@@ -306,5 +306,33 @@ if (BUILD_TESTING)
     workbench_warnings(units_test)
 
     add_test(NAME units_test COMMAND units_test)
+
+    # The shell itself: building MainWindow and opening a document. The viewport
+    # only makes its GL context when the window is shown, so this needs no
+    # display, and it is the one check that runs the window's own wiring — a
+    # status message raised while the preferences load once reached a label that
+    # did not exist yet, and every start crashed (docs/STATUS.md, session 135).
+    set(WORKBENCH_SHELL_SOURCES ${WORKBENCH_SOURCES})
+    list(REMOVE_ITEM WORKBENCH_SHELL_SOURCES src/main.cpp)
+    add_executable(ui_test tests/ui_test.cpp ${WORKBENCH_SHELL_SOURCES})
+    target_include_directories(ui_test PRIVATE src)
+    target_compile_definitions(ui_test PRIVATE WORKBENCH_VERSION="${PROJECT_VERSION}")
+    target_link_libraries(ui_test PRIVATE
+        Qt6::Widgets
+        Qt6::OpenGL
+        Qt6::OpenGLWidgets
+        OpenGL::GL
+    )
+    workbench_warnings(ui_test)
+    if (glm_FOUND)
+        target_link_libraries(ui_test PRIVATE glm::glm)
+    else()
+        target_include_directories(ui_test PRIVATE ${GLM_INCLUDE_DIR})
+    endif()
+
+    add_test(NAME ui_test COMMAND ui_test)
+    set_tests_properties(ui_test PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+    )
 endif()
 

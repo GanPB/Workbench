@@ -25,9 +25,10 @@ cmake --build build
 cd build && ctest --output-on-failure   # headless render check
 ```
 
-`ctest` runs seven checks: `render_smoke` (real GL context on an offscreen surface, draws the grid
+`ctest` runs eight checks: `render_smoke` (real GL context on an offscreen surface, draws the grid
 and axes into an FBO and samples the projected pixels), `camera_test`, `kernel_test`, `tools_test`,
-`io_test`, `language_test` and `units_test`. Everything works with no display server except
+`io_test`, `language_test`, `units_test` and `ui_test` (builds the main window and opens a document;
+needs no display, but it is the only check that runs the shell's own wiring). Everything works with no display server except
 `render_smoke`: Qt's offscreen plugin creates its GL context through GLX on a desktop build, so it
 needs an X connection, which CI supplies with `xvfb-run -a`. Extend `render_smoke` whenever you
 add rendering. `language_test` holds the interface's Spanish table to the

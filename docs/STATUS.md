@@ -2,7 +2,7 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
-Last updated: 2026-12-03 (session 135: the startup crash from the alert label)
+Last updated: 2026-12-03 (session 137: a test that builds the window)
 Current milestone: **M1–M6 — done**, feature-complete against the v1 scope in PROJECT_GUIDE §2
 The project is version **1.0.0** and has an install and packaging target. The Linux CI run is
 green (confirmed by the user).
@@ -33,6 +33,102 @@ distant aim instead of exactly on it (session 117 limits).
 6. **Prove the Windows installer.** It is configured (session 129) but has never been built: needs
 a Windows host, Qt, and NSIS. Until then the Windows build still stops on `M_PI`, which is the
 first thing `docs/WINDOWS.md` lists.
+
+## Session 137 — a test that builds the window
+
+Session 135's crash reached a user because nothing in the suite ever built `MainWindow`. There is
+now a `ui_test`:
+
+- **`tests/ui_test.cpp`** starts a `QApplication` under `QT_QPA_PLATFORM=offscreen`, points
+  `QSettings` at a `QTemporaryDir` so the machine's real preferences are untouched, and constructs
+  the window. Building it is the check: the preference load raises a status message, and that is the
+  path that crashed.
+- It then asserts the pieces: a viewport, a status bar, the `mainToolBar` with exactly five
+  commands (save, save as, undo, redo, zoom extents), and an icon on each of them.
+- Finally it writes an empty document with `wb::saveDocumentFile` and opens it through
+  `MainWindow::openProject` — the path the crash was first reported against — and checks the
+  document that arrives.
+- **CMake**: the target is `WORKBENCH_SOURCES` minus `src/main.cpp`, so it links the real window,
+  viewport, panels and tool palette rather than a stand-in. It carries the same warning flags, the
+  version define and the Qt/GLM libraries as the program.
+
+`ctest` is eight checks now; `AGENTS.md` and `docs/WINDOWS.md` say so, and the Windows job picks the
+new test up automatically because it only excludes `render_smoke`.
+
+### Verification
+
+```
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug -> configures
+cmake --build build        -> succeeds, no warnings
+./build/ui_test            -> all checks passed
+ctest --output-on-failure  -> 8/8 passed
+```
+
+### Limits
+
+- The window is built, never shown, so no GL context exists: nothing about rendering, hovering or
+  the tool palette's layout is covered, and a fault that only appears once the window maps would
+  still get through.
+- It does not prove it would have caught session 135's crash — that would mean putting the fault
+  back to watch it fail.
+- `ui_test` has not run on Windows yet; the offscreen platform there is raster-only, which this test
+  does not need, but the next CI run is the first evidence.
+
+## Session 136 — the arc's typed apex was not a vertex
+
+With the Windows job finally compiling (Ninja), one check failed there:
+
+```
+tools_test: FAIL - the typed bulge puts the arc peak one metre off the chord
+```
+
+### Cause
+
+`sampleArc` spaced its points evenly over the sweep, `ceil(|sweep| / 2pi * 24)` of them. For half
+a circle that value sits on 12.0, and which side of 12 the rounding lands on is compiler noise. At
+13 samples there is no point at 90 degrees: the nearest are 14 degrees away, so the arc misses the
+"one metre" apex by about 3 cm of height and 24 cm sideways. Reproduced on Linux by raising the
+density to 25 — the same check fails with the same sentence.
+
+### Fix
+
+The bulge point is now inserted into the chain as a sample of its own: its angle becomes a fraction
+of the sweep, that fraction is sorted in with the even ones and near-duplicates are dropped within
+1e-9, so the arc passes through the exact point that was clicked or typed whatever the spacing does.
+
+`bulgePoint` had the same fragility one layer up: it picks the side of the chord from the sign of
+`dot(cursor - middle, perpendicular)`, which is zero when the cursor is on the chord, so a rounded
+zero decided the direction. It now flips only when the cursor is more than `kWeldTolerance` to that
+side.
+
+New `tools_test::theArcPassesThroughItsBulgePoint` clicks an off-centre bulge (0.6, 0.7 off a chord
+from -1 to 1, where no even sample count lands by luck) and requires a vertex exactly there.
+
+### The Save As icon
+
+Reported as looking a size smaller than Save. It was: the floppy was drawn at 0.78 to make room for
+the pencil. It is now Save's own glyph at full size, nudged half a unit up and left, with the pencil
+over the corner it has not covered.
+
+### Verification
+
+```
+cmake --build build        -> succeeds, no warnings
+ctest --output-on-failure  -> 7/7 passed
+./build/tools_test         -> all checks passed
+```
+
+Then the Windows condition was forced on Linux: raising the sample density to 25 (13 samples for a
+half circle) used to fail the apex check and now passes, with and without the new test.
+
+### Limits
+
+- The Windows failure was reproduced by forcing the odd sample count, not by running MSVC; the next
+  Windows job is the proof. The message and the mechanism match, which is as close as this machine
+  gets.
+- The `bulgePoint` dead band is preventative: the reported failure is explained by the spacing
+  alone.
+- The icons were not looked at this session (the user checks visuals); the build is the only check.
 
 ## Session 135 — the window crashed on every start
 
