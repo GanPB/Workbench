@@ -18,14 +18,12 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QMenu>
-#include <QFont>
 #include <QIcon>
 #include <QMenuBar>
 #include <QMessageBox>
 #include <QPainter>
 #include <QPainterPath>
 #include <QPixmap>
-#include <QPolygonF>
 #include <QPushButton>
 #include <QSettings>
 #include <QShowEvent>
@@ -80,10 +78,32 @@ const ToolEntry kTools[] = {
     {"Text", "", true, ToolKind::Text, "X"},
 };
 
-/// Icons drawn from simple geometry rather than loaded from files, so the tool
-/// bar looks the same on every system and needs no resource bundle.
+/// The palette's icons: Lucide's outlines, drawn in their own 24 x 24 space the
+/// way the command bar's are, so the two bars share one icon family and neither
+/// needs a resource bundle.
 QIcon toolIcon(ToolKind kind)
 {
+    wb::LucideGlyph glyph = wb::LucideGlyph::MousePointer;
+    switch (kind) {
+        case ToolKind::Select:
+        case ToolKind::None:
+            break;
+        case ToolKind::Eraser: glyph = wb::LucideGlyph::Eraser; break;
+        case ToolKind::Line: glyph = wb::LucideGlyph::Slash; break;
+        case ToolKind::Rectangle: glyph = wb::LucideGlyph::Square; break;
+        case ToolKind::Circle: glyph = wb::LucideGlyph::Circle; break;
+        case ToolKind::Arc: glyph = wb::LucideGlyph::Spline; break;
+        case ToolKind::Polygon: glyph = wb::LucideGlyph::Hexagon; break;
+        case ToolKind::PushPull: glyph = wb::LucideGlyph::ArrowUpFromLine; break;
+        case ToolKind::Move: glyph = wb::LucideGlyph::Move; break;
+        case ToolKind::Rotate: glyph = wb::LucideGlyph::RotateCw; break;
+        case ToolKind::Scale: glyph = wb::LucideGlyph::Scaling; break;
+        case ToolKind::TapeMeasure: glyph = wb::LucideGlyph::Ruler; break;
+        case ToolKind::Offset: glyph = wb::LucideGlyph::Copy; break;
+        case ToolKind::Fillet: glyph = wb::LucideGlyph::CornerDownRight; break;
+        case ToolKind::Text: glyph = wb::LucideGlyph::Type; break;
+    }
+
     constexpr int logical = 24;
     QPixmap pixmap(logical * 2, logical * 2);
     pixmap.setDevicePixelRatio(2.0);
@@ -92,137 +112,9 @@ QIcon toolIcon(ToolKind kind)
     QPainter painter(&pixmap);
     painter.setRenderHint(QPainter::Antialiasing, true);
     const QColor ink(52, 58, 70);
-    painter.setPen(QPen(ink, 1.7, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+    painter.setPen(QPen(ink, 2.0, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
     painter.setBrush(Qt::NoBrush);
-
-    switch (kind) {
-        case ToolKind::Select: {
-            QPainterPath arrow;
-            arrow.moveTo(6, 3);
-            arrow.lineTo(6, 19);
-            arrow.lineTo(10, 15);
-            arrow.lineTo(13, 22);
-            arrow.lineTo(16, 20.5);
-            arrow.lineTo(13, 13.5);
-            arrow.lineTo(18, 13.5);
-            arrow.closeSubpath();
-            painter.setBrush(ink);
-            painter.drawPath(arrow);
-            break;
-        }
-        case ToolKind::Eraser:
-            painter.save();
-            painter.translate(12, 11);
-            painter.rotate(-35);
-            painter.drawRoundedRect(QRectF(-7, -4, 14, 8), 1.5, 1.5);
-            painter.restore();
-            painter.drawLine(4, 20, 20, 20);
-            break;
-        case ToolKind::Line:
-            painter.drawLine(4, 19, 20, 5);
-            painter.setBrush(ink);
-            painter.drawEllipse(QPointF(4, 19), 1.8, 1.8);
-            painter.drawEllipse(QPointF(20, 5), 1.8, 1.8);
-            break;
-        case ToolKind::Rectangle:
-            painter.drawRect(4, 6, 16, 12);
-            break;
-        case ToolKind::Circle:
-            painter.drawEllipse(QPointF(12, 12), 8, 8);
-            break;
-        case ToolKind::Arc: {
-            QPainterPath arc;
-            arc.moveTo(4, 19);
-            arc.cubicTo(4, 6, 20, 6, 20, 19);
-            painter.drawPath(arc);
-            painter.setBrush(ink);
-            painter.drawEllipse(QPointF(4, 19), 1.6, 1.6);
-            painter.drawEllipse(QPointF(20, 19), 1.6, 1.6);
-            break;
-        }
-        case ToolKind::Polygon: {
-            QPolygonF polygon;
-            for (int i = 0; i < 6; ++i) {
-                const double angle = 3.14159265358979323846 / 3.0 * i - 1.57079632679489661923;
-                polygon << QPointF(12.0 + 8.0 * std::cos(angle), 12.0 + 8.0 * std::sin(angle));
-            }
-            painter.drawPolygon(polygon);
-            break;
-        }
-        case ToolKind::PushPull:
-            painter.drawRect(4, 12, 8, 8);
-            painter.drawLine(12, 12, 19, 5);
-            painter.setBrush(ink);
-            {
-                QPainterPath head;
-                head.moveTo(20, 4);
-                head.lineTo(14, 5);
-                head.lineTo(19, 10);
-                head.closeSubpath();
-                painter.drawPath(head);
-            }
-            break;
-        case ToolKind::Move:
-            painter.drawLine(12, 4, 12, 20);
-            painter.drawLine(4, 12, 20, 12);
-            painter.drawLine(12, 4, 9, 7);
-            painter.drawLine(12, 4, 15, 7);
-            painter.drawLine(12, 20, 9, 17);
-            painter.drawLine(12, 20, 15, 17);
-            painter.drawLine(4, 12, 7, 9);
-            painter.drawLine(4, 12, 7, 15);
-            painter.drawLine(20, 12, 17, 9);
-            painter.drawLine(20, 12, 17, 15);
-            break;
-        case ToolKind::Rotate:
-            painter.drawArc(QRectF(4, 4, 16, 16), 30 * 16, 280 * 16);
-            painter.setBrush(ink);
-            {
-                QPainterPath head;
-                head.moveTo(20, 9);
-                head.lineTo(15, 8);
-                head.lineTo(18, 13);
-                head.closeSubpath();
-                painter.drawPath(head);
-            }
-            break;
-        case ToolKind::Scale:
-            painter.drawRect(3, 13, 8, 8);
-            painter.drawRect(11, 3, 10, 10);
-            painter.drawLine(12, 12, 19, 5);
-            painter.drawLine(19, 5, 15, 5);
-            painter.drawLine(19, 5, 19, 9);
-            break;
-        case ToolKind::TapeMeasure:
-            painter.drawRect(3, 8, 18, 7);
-            for (int x = 6; x <= 18; x += 3) painter.drawLine(x, 8, x, 11);
-            break;
-        case ToolKind::Offset:
-            painter.drawRect(3, 3, 18, 18);
-            painter.drawRect(7, 7, 10, 10);
-            break;
-        case ToolKind::Fillet: {
-            QPainterPath path;
-            path.moveTo(4, 20);
-            path.lineTo(12, 20);
-            path.arcTo(QRectF(4, 4, 16, 16), 270, 90);
-            path.lineTo(20, 4);
-            painter.drawPath(path);
-            break;
-        }
-        case ToolKind::Text: {
-            QFont font = painter.font();
-            font.setBold(true);
-            font.setPixelSize(17);
-            painter.setFont(font);
-            painter.drawText(QRectF(0, 0, 24, 24), Qt::AlignCenter, QStringLiteral("A"));
-            break;
-        }
-        case ToolKind::None:
-            painter.drawRect(5, 5, 14, 14);
-            break;
-    }
-
+    painter.drawPath(wb::lucidePath(glyph));
     painter.end();
     return QIcon(pixmap);
 }

@@ -109,8 +109,8 @@ until there is something to undo.
 ## Tools
 
 The tools live on a rounded panel with a light background that floats over the canvas on the left,
-centred vertically so there is clear space under the menu bar. Buttons are icons only; hover one to
-see the tool's name and shortcut. When the window is short, the panel folds the tools into two or
+centred vertically so there is clear space under the menu bar. Buttons are icons only, from the same
+[Lucide](https://lucide.dev) set as the command bar; hover one to see the tool's name and shortcut. When the window is short, the panel folds the tools into two or
 more columns rather than hiding the ones at the bottom. The following shortcuts also select tools:
 
 | Tool | Shortcut | Use |

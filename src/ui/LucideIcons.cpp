@@ -325,6 +325,79 @@ const char* const kScanData[] = {
     "M7 21H5a2 2 0 0 1-2-2v-2",
 };
 
+const char* const kMousePointerData[] = {
+    "M4.037 4.688a.495.495 0 0 1 .651-.651l16 6.5a.5.5 0 0 1-.063.947l-6.124 1.58a2 2 0 0 "
+    "0-1.438 1.435l-1.579 6.126a.5.5 0 0 1-.947.063z",
+};
+const char* const kEraserData[] = {
+    "m7 21-4.3-4.3c-1-1-1-2.5 0-3.4l9.6-9.6c1-1 2.5-1 3.4 0l5.6 5.6c1 1 1 2.5 0 3.4L13 21",
+    "M22 21H7",
+    "m5 11 9 9",
+};
+const char* const kSlashData[] = {
+    "M22 2 2 22",
+};
+// Lucide draws `square` as a rect and `circle` as a circle; the paths below are
+// the same geometry.
+const char* const kSquareData[] = {
+    "M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z",
+};
+const char* const kCircleData[] = {
+    "M12 2a10 10 0 1 0 0 20 10 10 0 1 0 0-20",
+};
+const char* const kSplineData[] = {
+    "M5 17A12 12 0 0 1 17 5",
+};
+const char* const kHexagonData[] = {
+    "M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 "
+    "4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z",
+};
+const char* const kArrowUpFromLineData[] = {
+    "m18 9-6-6-6 6",
+    "M12 3v14",
+    "M5 21h14",
+};
+const char* const kMoveData[] = {
+    "M12 2v20",
+    "m15 19-3 3-3-3",
+    "m19 9 3 3-3 3",
+    "M2 12h20",
+    "m5 9-3 3 3 3",
+    "m9 5 3-3 3 3",
+};
+const char* const kRotateCwData[] = {
+    "M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8",
+    "M21 3v5h-5",
+};
+const char* const kScalingData[] = {
+    "M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7",
+    "M14 15H9v-5",
+    "M16 3h5v5",
+    "M21 3 9 15",
+};
+const char* const kRulerData[] = {
+    "M21.3 15.3a2.4 2.4 0 0 1 0 3.4l-2.6 2.6a2.4 2.4 0 0 1-3.4 0L2.7 8.7a2.41 2.41 0 0 1 "
+    "0-3.4l2.6-2.6a2.41 2.41 0 0 1 3.4 0Z",
+    "m14.5 12.5 2-2",
+    "m11.5 9.5 2-2",
+    "m8.5 6.5 2-2",
+    "m17.5 15.5 2-2",
+};
+// `copy` is a rect plus one path in Lucide; the rect is written as a path here.
+const char* const kCopyData[] = {
+    "M10 8h10a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H10a2 2 0 0 1-2-2V10a2 2 0 0 1 2-2z",
+    "M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2",
+};
+const char* const kCornerDownRightData[] = {
+    "M4 4v7a4 4 0 0 0 4 4h12",
+};
+// `type` is a polyline and two lines in Lucide, written as paths here.
+const char* const kTypeData[] = {
+    "M4 7V4h16v3",
+    "M9 20h6",
+    "M12 4v20",
+};
+
 }  // namespace
 
 QPainterPath lucidePath(LucideGlyph glyph)
@@ -349,6 +422,66 @@ QPainterPath lucidePath(LucideGlyph glyph)
         case LucideGlyph::Scan:
             data = kScanData;
             count = static_cast<int>(sizeof(kScanData) / sizeof(kScanData[0]));
+            break;
+        case LucideGlyph::MousePointer:
+            data = kMousePointerData;
+            count = static_cast<int>(sizeof(kMousePointerData) / sizeof(kMousePointerData[0]));
+            break;
+        case LucideGlyph::Eraser:
+            data = kEraserData;
+            count = static_cast<int>(sizeof(kEraserData) / sizeof(kEraserData[0]));
+            break;
+        case LucideGlyph::Slash:
+            data = kSlashData;
+            count = static_cast<int>(sizeof(kSlashData) / sizeof(kSlashData[0]));
+            break;
+        case LucideGlyph::Square:
+            data = kSquareData;
+            count = static_cast<int>(sizeof(kSquareData) / sizeof(kSquareData[0]));
+            break;
+        case LucideGlyph::Circle:
+            data = kCircleData;
+            count = static_cast<int>(sizeof(kCircleData) / sizeof(kCircleData[0]));
+            break;
+        case LucideGlyph::Spline:
+            data = kSplineData;
+            count = static_cast<int>(sizeof(kSplineData) / sizeof(kSplineData[0]));
+            break;
+        case LucideGlyph::Hexagon:
+            data = kHexagonData;
+            count = static_cast<int>(sizeof(kHexagonData) / sizeof(kHexagonData[0]));
+            break;
+        case LucideGlyph::ArrowUpFromLine:
+            data = kArrowUpFromLineData;
+            count = static_cast<int>(sizeof(kArrowUpFromLineData) / sizeof(kArrowUpFromLineData[0]));
+            break;
+        case LucideGlyph::Move:
+            data = kMoveData;
+            count = static_cast<int>(sizeof(kMoveData) / sizeof(kMoveData[0]));
+            break;
+        case LucideGlyph::RotateCw:
+            data = kRotateCwData;
+            count = static_cast<int>(sizeof(kRotateCwData) / sizeof(kRotateCwData[0]));
+            break;
+        case LucideGlyph::Scaling:
+            data = kScalingData;
+            count = static_cast<int>(sizeof(kScalingData) / sizeof(kScalingData[0]));
+            break;
+        case LucideGlyph::Ruler:
+            data = kRulerData;
+            count = static_cast<int>(sizeof(kRulerData) / sizeof(kRulerData[0]));
+            break;
+        case LucideGlyph::Copy:
+            data = kCopyData;
+            count = static_cast<int>(sizeof(kCopyData) / sizeof(kCopyData[0]));
+            break;
+        case LucideGlyph::CornerDownRight:
+            data = kCornerDownRightData;
+            count = static_cast<int>(sizeof(kCornerDownRightData) / sizeof(kCornerDownRightData[0]));
+            break;
+        case LucideGlyph::Type:
+            data = kTypeData;
+            count = static_cast<int>(sizeof(kTypeData) / sizeof(kTypeData[0]));
             break;
     }
 

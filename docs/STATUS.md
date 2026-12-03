@@ -2,7 +2,7 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
-Last updated: 2026-12-03 (session 137: a test that builds the window)
+Last updated: 2026-12-03 (session 138: the tool palette takes the same icons)
 Current milestone: **M1–M6 — done**, feature-complete against the v1 scope in PROJECT_GUIDE §2
 The project is version **1.0.0** and has an install and packaging target. The Linux CI run is
 green (confirmed by the user).
@@ -33,6 +33,42 @@ distant aim instead of exactly on it (session 117 limits).
 6. **Prove the Windows installer.** It is configured (session 129) but has never been built: needs
 a Windows host, Qt, and NSIS. Until then the Windows build still stops on `M_PI`, which is the
 first thing `docs/WINDOWS.md` lists.
+
+## Session 138 — the tool palette takes Lucide too
+
+The command bar was one icon family and the palette was another: fifteen glyphs
+hand-drawn in `toolIcon` against Lucide on the bar. The palette now uses Lucide's outlines, so the two
+bars match and the hand-drawn geometry is gone.
+
+- **`ui/LucideIcons`** gained fifteen glyphs: `mouse-pointer-2`, `eraser`, `slash`, `square`,
+  `circle`, `spline`, `hexagon`, `arrow-up-from-line`, `move`, `rotate-cw`, `scaling`, `ruler`,
+  `copy`, `corner-down-right`, `type`. Four of those Lucide draws with SVG primitives rather than a
+  path (a rect, a circle, a polyline and two lines), so their equivalent path data was written out
+  from the same geometry and says so at the definition.
+- **The mapping** is the part to argue with: Select is the pointer, Line is `slash`, Push/Pull is an
+  arrow leaving a line (the extrusion idea), Offset is `copy` (a square offset from another), Fillet
+  is `corner-down-right` (a rounded corner), Text is `type`. Everything else is the obvious icon.
+- **`toolIcon`** is now a `ToolKind` → glyph switch and a single `drawPath`: the 140 lines of
+  hand-built geometry and the now-unused `QFont` and `QPolygonF` includes are gone. Pen, size and
+  the 2x pixmap are the same as the command bar's, so a stroke is a stroke on both bars.
+
+### Verification
+
+```
+cmake --build build        -> succeeds, no warnings
+./build/ui_test            -> all checks passed
+ctest --output-on-failure  -> 8/8 passed
+```
+
+### Limits
+
+- Not looked at: the user checks the visuals, so the mapping is judged from the icon names, not from
+  a frame. `slash` for Line and `arrow-up-from-line` for Push/Pull are the two most likely to want a
+  different glyph.
+- The palette draws icons at 22 px, so Lucide's 2-unit stroke on a 24 grid lands at about 1.8 px
+  there and 1.7 px in the command bar — slightly lighter than the hand-drawn 1.7 px strokes were on
+  solid shapes.
+- Nothing tests the icons; `ui_test` checks the command bar's only.
 
 ## Session 137 — a test that builds the window
 
