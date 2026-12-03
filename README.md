@@ -144,5 +144,4 @@ server: `xvfb-run -a ctest --test-dir build --output-on-failure`.
 
 ## License
 
-MIT — see [LICENSE](LICENSE). The command bar's icons are from [Lucide](https://lucide.dev), which is
-ISC-licensed; their notice is at the top of `src/ui/LucideIcons.cpp`.
+MIT — see [LICENSE](LICENSE).

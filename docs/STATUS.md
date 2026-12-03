@@ -2,6 +2,11 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
+## Session 165 — simplify the README license note
+
+- Removed the Lucide attribution from the README license section, leaving the MIT license link.
+- **Verification:** `git diff --check` passes. No build or tests were needed for this documentation-only edit.
+
 ## Session 161 — auto-save notification has a preference switch
 
 - General → Saving now has **Show auto-save notification**, enabled by default. The setting is
@@ -78,7 +83,7 @@ Living handoff file. **Update this at the end of every work session.**
   the documented headless GL route could not be used. The Windows exit prompt has not yet been
   checked on the machine where the contrast issue was reported.
 
-Last updated: 2026-12-03 (session 164: correct anchored-tool regression tests)
+Last updated: 2026-12-03 (session 165: simplify the README license note)
 Current milestone: **M1–M6 — done**, feature-complete against the v1 scope in PROJECT_GUIDE §2
 The project is version **1.0.0** and has an install and packaging target. The Linux CI run is
 green (confirmed by the user).
