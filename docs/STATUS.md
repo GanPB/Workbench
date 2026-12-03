@@ -2,6 +2,13 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
+## Session 173 — make combo-box options readable on Windows
+
+- Assigned each combo box an explicit light closed-field palette and a dedicated popup list with
+  dark option text and readable hover/selection colours, avoiding Windows' native combo palette.
+- **Verification:** `cmake --build build` succeeds on Linux. The Windows popup still needs visual
+  confirmation.
+
 ## Session 172 — simplify downloads and audit dialog contrast
 
 - Replaced the long README build and Windows packaging walkthrough with a concise Windows/Linux
@@ -148,7 +155,7 @@ Living handoff file. **Update this at the end of every work session.**
   the documented headless GL route could not be used. The Windows exit prompt has not yet been
   checked on the machine where the contrast issue was reported.
 
-Last updated: 2026-12-03 (session 172: simplify downloads and audit dialog contrast)
+Last updated: 2026-12-03 (session 173: make combo-box options readable on Windows)
 Current milestone: **M1–M6 — done**, feature-complete against the v1 scope in PROJECT_GUIDE §2
 The project is version **1.0.1** and has an install and packaging target. The Linux CI run is
 green (confirmed by the user).

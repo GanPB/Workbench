@@ -59,6 +59,7 @@ PreferencesDialog::PreferencesDialog(const Settings& current, QWidget* parent)
     auto* languageBox = new QGroupBox(tr("Language"), generalTab);
     auto* languageForm = new QFormLayout(languageBox);
     language_ = new QComboBox(languageBox);
+    styleComboBoxPopup(language_);
     // Every language is listed by its own name: someone who cannot read the
     // current interface still has to be able to find theirs in the list.
     for (const wb::Language language : wb::availableLanguages())
@@ -98,6 +99,7 @@ PreferencesDialog::PreferencesDialog(const Settings& current, QWidget* parent)
     // when the switch is off rather than sitting there disabled and confusing.
     auto* savingForm = new QFormLayout;
     autoSave_ = new QComboBox(savingBox);
+    styleComboBoxPopup(autoSave_);
     for (const int minutes : kAutoSaveMinutes)
         autoSave_->addItem(tr("%1 min").arg(minutes), minutes);
     const int chosenInterval = autoSave_->findData(current.autoSaveMinutes);
@@ -175,6 +177,7 @@ PreferencesDialog::PreferencesDialog(const Settings& current, QWidget* parent)
     auto* cuesRow = new QHBoxLayout;
     cuesRow->addWidget(new QLabel(tr("Face highlight:"), displayBox));
     cues_ = new QComboBox(displayBox);
+    styleComboBoxPopup(cues_);
     cues_->addItem(tr("Cyan selection, teal hover"));
     cues_->addItem(tr("Teal selection, cyan hover"));
     cues_->setCurrentIndex(current.mutedSelection ? 1 : 0);

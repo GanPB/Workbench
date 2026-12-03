@@ -1,6 +1,10 @@
 #include "AppStyle.h"
 
 #include <QApplication>
+#include <QColor>
+#include <QComboBox>
+#include <QListView>
+#include <QPalette>
 #include <QString>
 
 #include <algorithm>
@@ -111,4 +115,40 @@ QString appStyleSheet(int chromeTranslucency)
 void applyAppStyle(QApplication& app, int chromeTranslucency)
 {
     app.setStyleSheet(appStyleSheet(chromeTranslucency));
+}
+
+void styleComboBoxPopup(QComboBox* combo)
+{
+    if (!combo) return;
+
+    auto* view = new QListView(combo);
+    QPalette comboPalette = combo->palette();
+    for (const QPalette::ColorGroup group : {QPalette::Active, QPalette::Inactive,
+                                              QPalette::Disabled}) {
+        comboPalette.setColor(group, QPalette::Base, QColor(255, 255, 255));
+        comboPalette.setColor(group, QPalette::Window, QColor(255, 255, 255));
+        comboPalette.setColor(group, QPalette::Button, QColor(255, 255, 255));
+        comboPalette.setColor(group, QPalette::Text, QColor(39, 52, 73));
+        comboPalette.setColor(group, QPalette::WindowText, QColor(39, 52, 73));
+        comboPalette.setColor(group, QPalette::ButtonText, QColor(39, 52, 73));
+    }
+    combo->setPalette(comboPalette);
+
+    QPalette palette = view->palette();
+    for (const QPalette::ColorGroup group : {QPalette::Active, QPalette::Inactive,
+                                              QPalette::Disabled}) {
+        palette.setColor(group, QPalette::Base, QColor(255, 255, 255));
+        palette.setColor(group, QPalette::Window, QColor(255, 255, 255));
+        palette.setColor(group, QPalette::Text, QColor(39, 52, 73));
+        palette.setColor(group, QPalette::WindowText, QColor(39, 52, 73));
+        palette.setColor(group, QPalette::Highlight, QColor(58, 96, 168));
+        palette.setColor(group, QPalette::HighlightedText, QColor(255, 255, 255));
+    }
+    view->setPalette(palette);
+    view->setStyleSheet(QStringLiteral(
+        "QListView { background: #ffffff; color: #273449; outline: none; }"
+        "QListView::item { color: #273449; padding: 4px 8px; min-height: 22px; }"
+        "QListView::item:hover { background: #e8edf5; color: #273449; }"
+        "QListView::item:selected { background: #3a60a8; color: #ffffff; }"));
+    combo->setView(view);
 }
