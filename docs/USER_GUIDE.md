@@ -407,7 +407,10 @@ While you move between the clicks the line follows the cursor as a dotted guide,
 click; when it lands, a box opens there — type the label and press Enter, or Escape, and it appears,
 joined to the point by that line. Clicking the same point twice leaves the label on it with no line,
 and typing into the Measurements box
-places it on the point as well. Labels are screen-facing, so they stay readable at any orbit or zoom.
+places it on the point as well. A label can be picked with the Select tool — its box or its dotted
+leader — and Delete removes it. Double-click one, or choose Edit Label from its right-click menu, to
+rewrite it in place: the field opens over the label carrying its text, and Enter puts the new text
+there. Labels are screen-facing, so they stay readable at any orbit or zoom.
 The single-letter tool shortcuts work as usual with the Text tool selected — they stand down only
 while the label's box is open, so the label can contain any letter. Switching tools with a box open
 puts what you typed, then leaves the box behind.

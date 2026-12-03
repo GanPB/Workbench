@@ -3,7 +3,6 @@
 #include <QColorDialog>
 #include <QContextMenuEvent>
 #include <QDebug>
-#include <QInputDialog>
 #include <QLineEdit>
 #include <QKeyEvent>
 #include <QLineF>
@@ -1920,7 +1919,7 @@ bool Viewport::submitMeasurement(const QString& text, QString* error)
     return true;
 }
 
-void Viewport::beginTextEditor()
+void Viewport::beginTextEditor(int index)
 {
     if (!textEditor_) {
         textEditor_ = new QLineEdit(this);
@@ -1932,15 +1931,25 @@ void Viewport::beginTextEditor()
         connect(textEditor_, &QLineEdit::returnPressed, this, [this] { commitTextEditor(); });
     }
 
-    textEditor_->clear();
+    const bool editing = index >= 0 && index < static_cast<int>(document_.texts().size());
+    editingText_ = editing ? index : -1;
+    wb::Vec3 placePoint = textTool_.labelPosition();
+    if (editing) {
+        // Rewriting a label: the field opens over the text itself and carries it,
+        // so the label is changed where it stands instead of in a dialog.
+        placePoint = document_.texts()[index].position;
+        textEditor_->setText(QString::fromStdString(document_.texts()[index].text));
+        textEditor_->selectAll();
+    } else {
+        textEditor_->clear();
+    }
 
     // The box sits where the label will be written, so it lands at the end of the
     // line that was just drawn rather than somewhere unrelated.
     QPointF place(cursorPosition_);
     const glm::dvec2 viewport = camera_.viewportSize();
     glm::dvec2 projected(0.0, 0.0);
-    if (viewport.x > 0.0 && viewport.y > 0.0 &&
-        camera_.project(textTool_.labelPosition(), projected)) {
+    if (viewport.x > 0.0 && viewport.y > 0.0 && camera_.project(placePoint, projected)) {
         place = QPointF(projected.x * width() / viewport.x, projected.y * height() / viewport.y);
     }
 
@@ -1964,7 +1973,15 @@ void Viewport::commitTextEditor()
     const QString text = textEditor_->text().trimmed();
     textEditor_->hide();
     emit textEntryChanged(false);
-    if (!text.isEmpty() && textTool_.setText(text.toStdString())) rebuildModel();
+    if (editingText_ >= 0) {
+        // An existing label is rewritten in place. Empty text leaves it as it was:
+        // deleting is a separate action, not a slip in the field.
+        const int index = editingText_;
+        editingText_ = -1;
+        if (!text.isEmpty() && document_.setText(index, text.toStdString())) rebuildModel();
+    } else if (!text.isEmpty() && textTool_.setText(text.toStdString())) {
+        rebuildModel();
+    }
     textTool_.clearPending();
     updateHighlight();
     updateOverlay();
@@ -2457,18 +2474,8 @@ void Viewport::contextMenuEvent(QContextMenuEvent* event)
     }
     if (labelHit >= 0) {
         QAction* editLabel = menu.addAction(tr("Edit Label…"));
-        connect(editLabel, &QAction::triggered, this, [this, labelHit] {
-            bool accepted = false;
-            const QString previous =
-                QString::fromStdString(document_.texts()[labelHit].text);
-            const QString text = QInputDialog::getText(this, tr("Edit Label"), tr("Label:"),
-                                                       QLineEdit::Normal, previous, &accepted);
-            if (!accepted || text.trimmed().isEmpty()) return;
-            // Rebuild rather than only repainting the overlay: the document
-            // revision changed, and the shell needs documentChanged to refresh
-            // the title and the undo action.
-            if (document_.setText(labelHit, text.trimmed().toStdString())) rebuildModel();
-        });
+        connect(editLabel, &QAction::triggered, this,
+                [this, labelHit] { beginTextEditor(labelHit); });
         QAction* deleteLabel = menu.addAction(tr("Delete Label"));
         connect(deleteLabel, &QAction::triggered, this, [this, labelHit] {
             if (document_.eraseText(labelHit)) rebuildModel();
@@ -2595,16 +2602,11 @@ void Viewport::mouseDoubleClickEvent(QMouseEvent* event)
     // tools use it as a shortcut for "frame this face".
     if (event->button() == Qt::LeftButton &&
         (tool_ == ToolKind::None || tool_ == ToolKind::Select)) {
-        // A label sits on top of the face it annotates, so edit it first.
+        // A label sits on top of the face it annotates, so edit it first: the
+        // same field the label was typed into opens over it, carrying the text.
         const int labelHit = textLabelAt(event->position());
         if (labelHit >= 0) {
-            bool accepted = false;
-            const QString previous = QString::fromStdString(document_.texts()[labelHit].text);
-            const QString text = QInputDialog::getText(this, tr("Edit Label"), tr("Label:"),
-                                                       QLineEdit::Normal, previous, &accepted);
-            if (accepted && !text.trimmed().isEmpty() &&
-                document_.setText(labelHit, text.trimmed().toStdString()))
-                rebuildModel();
+            beginTextEditor(labelHit);
             event->accept();
             return;
         }

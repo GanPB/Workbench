@@ -230,8 +230,10 @@ private:
     void applyBoxSelect(const QPointF& to);
     /// Index of the text label whose screen box contains `position`, or -1.
     int textLabelAt(const QPointF& position) const;
-    /// Opens the box the label is typed into, at the end of the drag.
-    void beginTextEditor();
+    /// Opens the box the label is typed into, over the point it will sit at.
+    /// With an index it rewrites that label instead: the same field, opened over
+    /// the label itself and carrying its text.
+    void beginTextEditor(int index = -1);
     /// Takes what is in the box: places the label, or forgets the drag when it is
     /// empty. Enter, Escape and losing focus all come through here.
     void commitTextEditor();
@@ -316,6 +318,8 @@ private:
     /// The label being typed, in a box over the viewport. Null until the first
     /// text is drawn.
     QLineEdit* textEditor_ = nullptr;
+    /// The label the field is rewriting, or -1 when it is for a new label.
+    int editingText_ = -1;
     /// The second text click has landed: the box for the label opens when the
     /// button comes back up.
     bool textAwaitingEditor_ = false;

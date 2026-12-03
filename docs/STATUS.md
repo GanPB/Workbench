@@ -2,7 +2,7 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
-Last updated: 2026-12-03 (session 146: a label can be picked and deleted)
+Last updated: 2026-12-03 (session 147: a label is rewritten in place)
 Current milestone: **M1–M6 — done**, feature-complete against the v1 scope in PROJECT_GUIDE §2
 The project is version **1.0.0** and has an install and packaging target. The Linux CI run is
 green (confirmed by the user).
@@ -33,6 +33,37 @@ distant aim instead of exactly on it (session 117 limits).
 6. **Prove the Windows installer.** It is configured (session 129) and CI now builds it (session
 140), but no run has produced one yet: the first green `installer` job is the proof. If CPack's
 NSIS step fails, its log is the whole diagnosis.
+
+## Session 147 — a label is rewritten in place
+
+Editing a label went through `QInputDialog::getText` — a modal window with its own fonts, over the
+canvas, for one line of text. The field the label was typed into was already there and already
+styled, so it now serves both: `beginTextEditor(int index = -1)` opens it for a new label as before,
+and with an index it opens **over** the label, carrying its text and with the text selected, so a
+double-click rewrites a label where it stands.
+
+- **`editingText_`** holds the label being rewritten, or -1 for a new one. `commitTextEditor` then
+  calls `Document::setText` instead of `TextTool::setText`, so the rewrite is one undo step and the
+  label keeps its leader and its place; empty text leaves the label alone rather than deleting it.
+- **Both ways in** use it: the double-click on the canvas, and *Edit Label…* in the right-click menu,
+  which used the same dialog.
+- **The keyboard.** The field already emits `textEntryChanged`, so the tool keys stand down while a
+  label is being rewritten — the same rule as when it is typed.
+
+### Verification
+
+- Build clean, `ctest` 8/8.
+- `ui_test` places a label, deletes it and undoes, then double-clicks it through the real viewport:
+  the field is shown, carries the label's text, and Enter with new text rewrites the label and
+  closes the field.
+
+### Limits
+
+- The field's box is centred on the label's model point, while the drawn label offsets its text to
+  the right of that point, so the field sits slightly left of the text it is replacing.
+- Editing from the right-click menu leaves the label unselected until it is clicked; nothing picks
+  it as a side effect of the edit.
+- No screenshots (the user's instruction), so the field's look over a label is unjudged.
 
 ## Session 146 — a label can be picked and deleted
 

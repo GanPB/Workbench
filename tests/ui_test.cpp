@@ -164,6 +164,23 @@ int main(int argc, char** argv)
     check(viewport->undo(), "the delete is one undo step");
     check(viewport->document().texts().size() == 1, "undo brings the label back");
 
+    // Rewriting a label happens in the same field, over the label, not in a
+    // dialog: a double-click opens it carrying the current text.
+    QMouseEvent doubleClick(QEvent::MouseButtonDblClick, secondAt, secondAt, Qt::LeftButton,
+                            Qt::LeftButton, Qt::NoModifier);
+    QCoreApplication::sendEvent(viewport, &doubleClick);
+    if (editor) {
+        check(!editor->isHidden(), "double-clicking a label opens the field over it");
+        check(editor->text() == QStringLiteral("Plate"), "the field carries the label's text");
+        editor->setText(QStringLiteral("Sign"));
+        QKeyEvent commitEdit(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier);
+        QCoreApplication::sendEvent(editor, &commitEdit);
+        check(viewport->document().texts().size() == 1 &&
+                  viewport->document().texts().front().text == std::string("Sign"),
+              "Enter rewrites the label in place");
+        check(editor->isHidden(), "and the field closes");
+    }
+
     if (failures == 0) std::printf("ui_test: all checks passed\n");
     return failures == 0 ? 0 : 1;
 }
