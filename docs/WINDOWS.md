@@ -7,8 +7,9 @@ what it says.
 
 State: configured, not yet run. There is a `windows-latest` CI job (session 129) that builds with
 MSVC and runs the six headless tests, the two `M_PI` sites are fixed, the path fault below is
-fixed, and the installer is configured — but none of it has been executed on Windows. `main` runs
-on Linux; the program has never been built anywhere else.
+fixed, the sources now compile as UTF-8 (session 131), and the installer is configured — but none of
+it has been executed on Windows. `main` runs on Linux; the program has never been built anywhere
+else.
 
 ## Why it is close
 
@@ -74,7 +75,23 @@ every platform. `saveDocument`/`loadDocument` are untouched. New `io_test::accen
 saves and loads `workbench-café.wb` in the temp directory, so the fault is pinned on every platform;
 on Linux it would have passed either way, on Windows it is the regression test.
 
-### 3. OpenGL 3.3 needs a real driver, and 4x MSAA is only a request
+### 3. MSVC reads the sources in the system code page (fixed in session 131, not yet compiled on Windows)
+
+The sources are UTF-8 without a byte-order mark, and they are full of non-ASCII characters: the
+Spanish table, `…` and `—` in every menu item, `·` in the status bar, `°` after an angle, `×` between
+the model's dimensions, `²` after a square metre, `“ ”` around a component name, and accents in the
+comments. MSVC assumes the system code page for a BOM-less file and writes narrow string literals
+back out in it, so on a Western Windows install `tr("Save &As…")` would reach the window with the
+ellipsis mangled, and every Spanish label built by `QString::fromUtf8` would decode the wrong bytes.
+`workbench_warnings` now passes `/utf-8` alongside `/W4 /permissive-`, which sets both the source and
+the execution character set to UTF-8. Every target goes through that function, tests included.
+
+This is a display fault, not a build error, so unlike items 1 and 2 it would not have stopped the
+first Windows build, and the tests would not have caught it either: `language_test` asks for a
+source string and gets it back from a table of source strings, so both sides are the same literal
+mangled the same way and still match. Only a look at the window shows it.
+
+### 4. OpenGL 3.3 needs a real driver, and 4x MSAA is only a request
 
 `src/main.cpp:17-32` asks for OpenGL 3.3 core, a 24-bit depth buffer, an 8-bit stencil and
 `setSamples(4)`. On a machine with a vendor driver this is ordinary. In a VM or an RDP session,
@@ -86,7 +103,7 @@ retry without samples when the first creation fails would be the fallback; it do
 `render_smoke` prints the context it actually got (`render_smoke: GL <version> | <renderer>`); the
 app prints nothing, so on a suspect machine the check is whether the grid and axes appear at all.
 
-### 4. The render check cannot run on Windows as written
+### 5. The render check cannot run on Windows as written
 
 `tests/render_smoke.cpp` creates a `QOffscreenSurface` and a `QOpenGLContext` under
 `QT_QPA_PLATFORM=offscreen` (the ctest `ENVIRONMENT` property, `CMakeLists.txt:129`). Qt's offscreen
@@ -104,7 +121,7 @@ to Linux. That still verifies the kernel, tools, inference, units, the language 
 and the file format on Windows. Add the hidden-window path only if a render check on Windows is
 wanted for its own sake.
 
-### 5. Dependencies and packaging
+### 6. Dependencies and packaging
 
 - Qt 6.4 or newer, MSVC 2022 (desktop C++ workload), CMake 3.21 or newer, Ninja, GLM.
   `CMakeLists.txt:11` refuses older Qt at configure time.
@@ -174,12 +191,14 @@ executable on Linux is not supported by that command (CMakeLists.txt passes
 
 So the next session works from facts, not a guess:
 
-- the first error the build stops on (the `M_PI` and path faults are fixed);
+- the first error the build stops on (the `M_PI`, path and encoding faults are fixed);
+- whether the menu items show `…` and `—` and the Spanish interface shows its accents, which is
+  what `/utf-8` is there for;
 - which of the seven tests ran, and their output;
 - from a real GPU machine, the `render_smoke: GL … | …` line, or that it fails with `could not
   create a GL context`;
-- whether saving and loading a document whose path has an accent fails (expected to, until item 2 is
-  fixed) and what the message says;
+- whether saving and loading a document whose path has an accent works, which is what item 2's
+  `io_test::accentedPathRoundTrips` is for;
 - whether the window draws the grid and axes, and whether the 4x MSAA request was granted;
 - anything the window shows that the Linux build does not: menu metrics, fonts, the tool palette
   width, the status bar.
@@ -187,9 +206,10 @@ So the next session works from facts, not a guess:
 ## Order to work in
 
 1. `M_PI` -> fixed in session 129, not yet compiled on Windows.
-2. `document_io` on UTF-8 paths -> fixed in session 129.
+2. `document_io` on UTF-8 paths -> fixed in session 129; the sources compile as UTF-8 on MSVC
+   (`/utf-8`) since session 131.
 3. A `windows-latest` CI job that configures, builds and runs `ctest -E render_smoke` -> added in
-   session 129; its first run is what proves items 1 and 2 on MSVC.
+   session 129; its first run is what proves items 1 to 3 on MSVC.
 4. Optional: a hidden-window render check, with Mesa's `opengl32.dll` on the runner.
 5. Packaging: configured and ready to run (session 129); `cpack` on Windows builds the NSIS
    installer once `makensis` is installed. This step is unproved until it runs on Windows.

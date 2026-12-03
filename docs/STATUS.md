@@ -2,7 +2,7 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
-Last updated: 2026-12-02 (session 130: the quit prompt's buttons are plain text)
+Last updated: 2026-12-03 (session 131: the sources compile as UTF-8 on MSVC)
 Current milestone: **M1–M6 — done**, feature-complete against the v1 scope in PROJECT_GUIDE §2
 The project is version **1.0.0** and has an install and packaging target. The Linux CI run is
 green (confirmed by the user).
@@ -11,10 +11,10 @@ green (confirmed by the user).
 
 Cheapest useful things first; nothing here is a commitment, and none of it needs a design session.
 
-**Active thread: Windows.** `docs/WINDOWS.md` has the two certain faults (`M_PI` in the kernel and
-in the tools, narrow document paths in `document_io`), the build recipe, why the render check stays
-on Linux, and the list of what that build should report. Nothing there has been compiled on
-Windows yet.
+**Active thread: Windows.** `docs/WINDOWS.md` has the three certain faults (`M_PI` in the kernel and
+in the tools, narrow document paths in `document_io`, and MSVC's code-page reading of the sources —
+all three fixed), the build recipe, why the render check stays on Linux, and the list of what that
+build should report. Nothing there has been compiled on Windows yet.
 
 1. **A blend where two fillets meet.** The largest remaining modelling gap: a rounded corner shares
 a face instead of being a rounded patch.
@@ -33,6 +33,54 @@ distant aim instead of exactly on it (session 117 limits).
 6. **Prove the Windows installer.** It is configured (session 129) but has never been built: needs
 a Windows host, Qt, and NSIS. Until then the Windows build still stops on `M_PI`, which is the
 first thing `docs/WINDOWS.md` lists.
+
+## Session 131 — the sources compile as UTF-8 on MSVC
+
+Picked up the tree as it was left: one uncommitted change, `/utf-8` added to the MSVC branch of
+`workbench_warnings`, never built, tested or written down. Finished it.
+
+The sources are UTF-8 without a byte-order mark and are full of characters that are not ASCII: the
+Spanish table (151 lines), `…` and `—` in every menu item (`MainWindow.cpp:362`, `:420`), `·` in the
+status bar (`Viewport.cpp:1563`), `°` after an angle (`tools.cpp:381`), `²` after a square metre
+(`units.cpp:150`), `×` between the model's dimensions (`PropertiesPanel.cpp:95`), `“ ”` around a
+component name (`Viewport.cpp:2382`), `−` on a collapsible header (`CollectionsPanel.cpp:54`), and
+accents in the comments. Twenty files between `src/` and `tests/` carry some: fourteen in `src`, six
+in `tests`.
+
+MSVC reads a BOM-less source in the system code page unless told otherwise, and writes narrow
+literals back out in it, so on a Western Windows install `tr("Save &As…")` would reach the window
+mangled and every `QString::fromUtf8` over the Spanish table would decode the wrong bytes. The tests
+would not catch it: `language_test` looks a source literal up in a table of source literals, so both
+sides are mangled the same way and still match — only the window would show the fault. `/utf-8` sets
+both the source and the execution character set, which is why it is the flag and not
+`/source-charset:utf-8` alone. Every target goes through `workbench_warnings`, tests included, so the
+whole build gets it.
+
+Documented as item 3 in `docs/WINDOWS.md` (the following items renumbered), the state paragraph now
+says the sources compile as UTF-8, and the "what to report back" list gained the menu-and-Spanish
+check. The stale note there — that an accented document path is expected to fail until item 2 — was
+corrected, since session 129 fixed it.
+
+### Verification
+
+```
+file src/ui/SpanishText.cpp src/ui/MainWindow.cpp src/units/units.cpp -> UTF-8 text, no BOM
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug -> configures, Windows branch not taken
+cmake --build build        -> succeeds, no warnings
+ctest --output-on-failure  -> 7/7 passed
+```
+
+### Limits
+
+- **The MSVC branch has not been compiled.** There is no Windows toolchain here, so `/utf-8` is
+  added, configure-checked and read against MSVC's documentation, not proved by `cl`. The gap it
+  closes is invisible on GCC and Clang, which read UTF-8 whatever the flags are, so nothing on this
+  machine can show the difference: the first Windows build or CI run is the evidence.
+- The flag only governs how source text is read and how narrow literals are written. Text the user
+types still arrives through Qt as UTF-16 and is unaffected; the Spanish decimal comma (session 125)
+and `formatValue` are a separate, still-open question.
+- Not seen on a display: no window was run this session, so the ellipses and the Spanish accents are
+  verified as the bytes the compiler reads, not as glyphs on screen.
 
 ## Session 130 — the quit prompt's buttons carry no icons
 

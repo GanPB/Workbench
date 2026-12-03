@@ -14,7 +14,12 @@ find_package(glm QUIET)
 
 function(workbench_warnings target)
     if (MSVC)
-        target_compile_options(${target} PRIVATE /W4 /permissive-)
+        # Non-ASCII text is everywhere in the sources: the Spanish table,
+        # ellipses, dashes, degree signs and multiplication signs in the string
+        # literals, accents in the comments. MSVC reads a source file in the
+        # system code page and writes narrow literals back in it, so both halves
+        # of /utf-8 are needed for the window to show those characters at all.
+        target_compile_options(${target} PRIVATE /W4 /permissive- /utf-8)
     else()
         target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic -Wshadow)
     endif()
