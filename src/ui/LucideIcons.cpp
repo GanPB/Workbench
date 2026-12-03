@@ -305,6 +305,12 @@ const char* const kSaveData[] = {
     "M17 21v-7a1 1 0 0 0-1-1H8a1 1 0 0 0-1 1v7",
     "M7 3v4a1 1 0 0 0 1 1h7",
 };
+const char* const kSaveCheckData[] = {
+    "M15.2 3a2 2 0 0 1 1.4.6l3.8 3.8a2 2 0 0 1 .6 1.4V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z",
+    "M17 21v-7a1 1 0 0 0-1-1H8a1 1 0 0 0-1 1v7",
+    "M7 3v4a1 1 0 0 0 1 1h7",
+    "m9 15 2 2 4-4",
+};
 const char* const kPencilData[] = {
     "M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 "
     ".623.622l4.353-1.32a2 2 0 0 0 .83-.497z",
@@ -406,6 +412,10 @@ QPainterPath lucidePath(LucideGlyph glyph)
     int count = static_cast<int>(sizeof(kSaveData) / sizeof(kSaveData[0]));
     switch (glyph) {
         case LucideGlyph::Save:
+            break;
+        case LucideGlyph::SaveCheck:
+            data = kSaveCheckData;
+            count = static_cast<int>(sizeof(kSaveCheckData) / sizeof(kSaveCheckData[0]));
             break;
         case LucideGlyph::Pencil:
             data = kPencilData;

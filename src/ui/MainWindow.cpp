@@ -300,6 +300,40 @@ MainWindow::MainWindow(QWidget* parent)
     statusBar()->addWidget(alertLabel_, 0);
 
     viewport_ = new Viewport;
+    autoSaveToast_ = new QFrame(viewport_);
+    autoSaveToast_->setObjectName(QStringLiteral("autoSaveToast"));
+    autoSaveToast_->setAttribute(Qt::WA_StyledBackground, true);
+    autoSaveToast_->setAttribute(Qt::WA_TransparentForMouseEvents, true);
+    autoSaveToast_->setStyleSheet(QStringLiteral(
+        "QFrame#autoSaveToast { background: #eaf6ee; border: 1px solid #9bc9a7;"
+        " border-radius: 8px; }"
+        "QLabel { color: #267344; font-weight: 600; background: transparent; border: none; }"));
+    autoSaveToastIcon_ = new QLabel(autoSaveToast_);
+    autoSaveToastIcon_->setFixedSize(20, 20);
+    QPixmap saveCheckPixmap(40, 40);
+    saveCheckPixmap.setDevicePixelRatio(2.0);
+    saveCheckPixmap.fill(Qt::transparent);
+    {
+        QPainter painter(&saveCheckPixmap);
+        painter.setRenderHint(QPainter::Antialiasing, true);
+        painter.setPen(QPen(QColor(38, 132, 76), 2.0, Qt::SolidLine, Qt::RoundCap,
+                            Qt::RoundJoin));
+        painter.setBrush(Qt::NoBrush);
+        painter.drawPath(wb::lucidePath(wb::LucideGlyph::SaveCheck));
+    }
+    autoSaveToastIcon_->setPixmap(saveCheckPixmap);
+    autoSaveToastText_ = new QLabel(autoSaveToast_);
+    autoSaveToastText_->setObjectName(QStringLiteral("autoSaveToastText"));
+    autoSaveToastText_->setMaximumWidth(360);
+    auto* toastLayout = new QHBoxLayout(autoSaveToast_);
+    toastLayout->setContentsMargins(10, 6, 12, 6);
+    toastLayout->setSpacing(7);
+    toastLayout->addWidget(autoSaveToastIcon_);
+    toastLayout->addWidget(autoSaveToastText_);
+    autoSaveToast_->hide();
+    autoSaveToastTimer_ = new QTimer(this);
+    autoSaveToastTimer_->setSingleShot(true);
+    connect(autoSaveToastTimer_, &QTimer::timeout, autoSaveToast_, &QWidget::hide);
 
     createActions();
     createMenus();
@@ -614,7 +648,8 @@ void MainWindow::autoSave()
     updateWindowTitle();
     noteRecentProject(currentPath_);
     capturePreview();
-    showStatusMessage(tr("Auto-saved %1").arg(QFileInfo(currentPath_).fileName()), 2000);
+    if (autoSaveNotificationEnabled_)
+        showAutoSaveToast(QFileInfo(currentPath_).fileName());
 }
 
 void MainWindow::keepPreviousVersion(const QString& path)
@@ -687,6 +722,8 @@ void MainWindow::loadPreferences()
     // on something it can show.
     autoSaveEnabled_ =
         settings.value(QStringLiteral("document/autoSaveEnabled"), true).toBool();
+    autoSaveNotificationEnabled_ =
+        settings.value(QStringLiteral("document/autoSaveNotification"), true).toBool();
     const int storedInterval = settings
                                    .value(QStringLiteral("document/autoSaveMinutes"),
                                           kDefaultAutoSaveMinutes)
@@ -724,6 +761,8 @@ void MainWindow::savePreferences() const
     settings.setValue(QStringLiteral("display/chromeTranslucency"), chromeTranslucency_);
     settings.setValue(QStringLiteral("document/autoSaveEnabled"), autoSaveEnabled_);
     settings.setValue(QStringLiteral("document/autoSaveMinutes"), autoSaveMinutes_);
+    settings.setValue(QStringLiteral("document/autoSaveNotification"),
+                      autoSaveNotificationEnabled_);
     settings.setValue(QStringLiteral("ui/language"), language_);
 
     for (const ToolEntry& entry : kTools) {
@@ -796,6 +835,7 @@ void MainWindow::editPreferences()
     current.chromeTranslucency = chromeTranslucency_;
     current.autoSaveEnabled = autoSaveEnabled_;
     current.autoSaveMinutes = autoSaveMinutes_;
+    current.autoSaveNotification = autoSaveNotificationEnabled_;
     current.language = language_;
     current.shortcuts = currentToolShortcuts();
     current.defaultShortcuts = defaultToolShortcuts();
@@ -818,7 +858,12 @@ void MainWindow::editPreferences()
     applyChromeTranslucency();
     autoSaveEnabled_ = chosen.autoSaveEnabled;
     autoSaveMinutes_ = chosen.autoSaveMinutes;
+    autoSaveNotificationEnabled_ = chosen.autoSaveNotification;
     applyAutoSaveInterval();
+    if (!autoSaveNotificationEnabled_) {
+        autoSaveToastTimer_->stop();
+        autoSaveToast_->hide();
+    }
     applyToolShortcuts(chosen.shortcuts);
 
     const bool languageChanged = chosen.language != language_;
@@ -1011,8 +1056,33 @@ bool MainWindow::eventFilter(QObject* watched, QEvent* event)
     if (watched == viewport_ && event->type() == QEvent::Resize) {
         layoutToolPalette();
         layoutSidePanels();
+        layoutAutoSaveToast();
     }
     return QMainWindow::eventFilter(watched, event);
+}
+
+void MainWindow::showAutoSaveToast(const QString& fileName)
+{
+    if (!autoSaveToast_ || !autoSaveToastText_) return;
+    autoSaveToastText_->setText(tr("Auto-saved %1").arg(fileName));
+    autoSaveToast_->adjustSize();
+    layoutAutoSaveToast();
+    autoSaveToast_->show();
+    autoSaveToast_->raise();
+    autoSaveToastTimer_->start(5000);
+}
+
+void MainWindow::layoutAutoSaveToast()
+{
+    if (!viewport_ || !autoSaveToast_ || viewport_->width() <= 0) return;
+    autoSaveToast_->setMinimumWidth(0);
+    autoSaveToast_->setMaximumWidth(380);
+    autoSaveToast_->adjustSize();
+    const int margin = 16;
+    const int maxWidth = std::max(0, viewport_->width() - margin * 2);
+    if (autoSaveToast_->width() > maxWidth) autoSaveToast_->setFixedWidth(maxWidth);
+    autoSaveToast_->move(std::max(margin, viewport_->width() - autoSaveToast_->width() - margin),
+                         margin);
 }
 
 void MainWindow::activateTool(ToolKind tool)

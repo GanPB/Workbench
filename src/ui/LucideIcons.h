@@ -13,6 +13,7 @@ namespace wb {
 enum class LucideGlyph {
     // The command bar.
     Save,
+    SaveCheck,
     Pencil,
     Undo,
     Redo,

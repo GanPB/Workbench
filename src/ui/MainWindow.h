@@ -99,6 +99,8 @@ private:
     void setCollectionsVisible(bool visible);
     void refreshCollections();
     void updateMeasurementPreview();
+    void showAutoSaveToast(const QString& fileName);
+    void layoutAutoSaveToast();
     /// Camera speed, display toggles and tool keys, saved with QSettings under
     /// the application's own organisation and name.
     void loadPreferences();
@@ -154,6 +156,10 @@ private:
     /// The label a refusal is written into, at the left of the status bar where
     /// messages go.
     QLabel* alertLabel_ = nullptr;
+    QFrame* autoSaveToast_ = nullptr;
+    QLabel* autoSaveToastIcon_ = nullptr;
+    QLabel* autoSaveToastText_ = nullptr;
+    QTimer* autoSaveToastTimer_ = nullptr;
     /// Bumped for every refusal shown, so a timer for an older one cannot hide a
     /// newer message.
     int alertGeneration_ = 0;
@@ -204,4 +210,5 @@ private:
     /// in Preferences; the timer is only started while it is enabled.
     bool autoSaveEnabled_ = true;
     int autoSaveMinutes_ = kDefaultAutoSaveMinutes;
+    bool autoSaveNotificationEnabled_ = true;
 };

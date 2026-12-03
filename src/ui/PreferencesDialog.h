@@ -52,6 +52,7 @@ public:
         /// open, and how often: one of `kAutoSaveMinutes`.
         bool autoSaveEnabled = true;
         int autoSaveMinutes = kDefaultAutoSaveMinutes;
+        bool autoSaveNotification = true;
         /// The interface language's stored key ("en", "es"). It only takes
         /// effect the next time the app starts, because the shell's text is fixed
         /// when its widgets are built.
@@ -81,6 +82,7 @@ private:
     QComboBox* cues_ = nullptr;
     QSpinBox* chromeTranslucency_ = nullptr;
     QCheckBox* autoSaveEnabled_ = nullptr;
+    QCheckBox* autoSaveNotification_ = nullptr;
     QComboBox* autoSave_ = nullptr;
     QComboBox* language_ = nullptr;
     QVector<QPair<QString, QKeySequenceEdit*>> shortcutEdits_;

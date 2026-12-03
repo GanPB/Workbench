@@ -2,6 +2,24 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
+## Session 161 — auto-save notification has a preference switch
+
+- General → Saving now has **Show auto-save notification**, enabled by default. The setting is
+  stored with the auto-save options, restored by Restore Defaults, and controls the green toast
+  without disabling automatic writes. Turning it off also hides a toast already on screen.
+- Added its Spanish label and tooltip.
+- **Verification:** `cmake --build build` succeeds. Tests were not run.
+
+## Session 160 — automatic saves show a confirmation toast
+
+- A successful auto-save now shows a green, five-second notification at the top-right of the
+  editor, with the Lucide SaveCheck icon and the saved filename. Failed writes and unchanged or
+  untitled documents still show no success notification.
+- Added SaveCheck to the local Lucide path set. The toast follows viewport resizes and replaces the
+  auto-save's former status-bar-only message. It does not intercept clicks on the canvas.
+- **Verification:** `cmake --build build` succeeds. Tests were not run; the toast has not been
+  visually checked on a display.
+
 ## Session 159 — ruler highlights and text label properties
 
 - A selected tape-measure guide now highlights the measured endpoint-to-endpoint span in a bright,
@@ -60,7 +78,7 @@ Living handoff file. **Update this at the end of every work session.**
   the documented headless GL route could not be used. The Windows exit prompt has not yet been
   checked on the machine where the contrast issue was reported.
 
-Last updated: 2026-12-03 (session 159: ruler highlights and text label properties)
+Last updated: 2026-12-03 (session 161: auto-save notification has a preference switch)
 Current milestone: **M1–M6 — done**, feature-complete against the v1 scope in PROJECT_GUIDE §2
 The project is version **1.0.0** and has an install and packaging target. The Linux CI run is
 green (confirmed by the user).

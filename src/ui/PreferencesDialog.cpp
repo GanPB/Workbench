@@ -83,6 +83,13 @@ PreferencesDialog::PreferencesDialog(const Settings& current, QWidget* parent)
                                     "An untitled document is never written automatically."));
     savingLayout->addWidget(autoSaveEnabled_);
 
+    autoSaveNotification_ = new QCheckBox(tr("Show auto-save notification"), savingBox);
+    autoSaveNotification_->setChecked(current.autoSaveNotification);
+    autoSaveNotification_->setObjectName(QStringLiteral("autoSaveNotification"));
+    autoSaveNotification_->setToolTip(
+        tr("Show a green message after the document is saved automatically."));
+    savingLayout->addWidget(autoSaveNotification_);
+
     // The interval is only a question while auto-save runs, so its row is hidden
     // when the switch is off rather than sitting there disabled and confusing.
     auto* savingForm = new QFormLayout;
@@ -319,6 +326,7 @@ void PreferencesDialog::restoreDefaults()
     if (cues_) cues_->setCurrentIndex(0);
     if (chromeTranslucency_) chromeTranslucency_->setValue(kDefaultChromeTranslucency);
     if (autoSaveEnabled_) autoSaveEnabled_->setChecked(true);
+    if (autoSaveNotification_) autoSaveNotification_->setChecked(true);
     if (autoSave_) autoSave_->setCurrentIndex(autoSave_->findData(kDefaultAutoSaveMinutes));
     if (language_)
         language_->setCurrentIndex(
@@ -348,6 +356,7 @@ PreferencesDialog::Settings PreferencesDialog::settings() const
     chosen.chromeTranslucency = chromeTranslucency_ ? chromeTranslucency_->value()
                                                     : kDefaultChromeTranslucency;
     chosen.autoSaveEnabled = !autoSaveEnabled_ || autoSaveEnabled_->isChecked();
+    chosen.autoSaveNotification = !autoSaveNotification_ || autoSaveNotification_->isChecked();
     chosen.autoSaveMinutes = autoSave_ && autoSave_->currentData().isValid()
                                  ? autoSave_->currentData().toInt()
                                  : kDefaultAutoSaveMinutes;
