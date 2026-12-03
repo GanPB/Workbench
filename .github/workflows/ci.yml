@@ -150,9 +150,8 @@ jobs:
       - uses: actions/checkout@v4
 
       # The tag names the release; the project version names the artefacts. They
-      # must agree, or v1.1.0 would publish an installer called
-      # Workbench-1.0.0-win64.exe and nobody would see it until they downloaded
-      # it.
+      # must agree, or the release would have an installer filename that does
+      # not match the version shown on the release page.
       - name: Check the tag matches the project version
         run: |
           version="$(sed -n 's/^project(Workbench VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)"
