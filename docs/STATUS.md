@@ -2,6 +2,31 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
+## Session 172 — simplify downloads and audit dialog contrast
+
+- Replaced the long README build and Windows packaging walkthrough with a concise Windows/Linux
+  Downloads section and moved source-build instructions to `docs/BUILDING.md`.
+- Added two screenshots under `docs/images/` and embedded them in the README.
+- Added a Linux release packaging job that publishes the CPack tarball alongside the Windows
+  installer and ZIP. The Linux archive needs Qt 6 runtime libraries and OpenGL 3.3.
+- The release publishing job waits for both platform test jobs and both package jobs to succeed.
+- Audited app dialogs and native controls: QMessageBox, Preferences, StartWindow, and New Project
+  now set readable foreground colours, and shared combo/spin controls explicitly use dark text.
+  Native Windows file and colour dialogs use the OS appearance.
+- Narrowed the install package to the license and user guide instead of shipping internal build,
+  status, and release notes.
+- **Verification:** Debug and Release builds succeed. Release `cpack` succeeds and its archive has
+  `bin/workbench`, the license, and user guide. Tests were not run. Windows visuals still need
+  confirmation.
+
+## Session 171 — keep Preferences text readable on Windows
+
+- Scoped explicit dark foreground and light surface colours to Preferences labels, checkboxes,
+  value controls, and combo-box lists. This prevents Windows' native palette from making dialog
+  text white on its light background.
+- **Verification:** `cmake --build build` succeeds on Linux. The dialog still needs a visual check
+  on Windows.
+
 ## Session 170 — prepare version 1.0.1
 
 - Bumped the CMake project version to `1.0.1` so the next release tag can match the version check.
@@ -123,7 +148,7 @@ Living handoff file. **Update this at the end of every work session.**
   the documented headless GL route could not be used. The Windows exit prompt has not yet been
   checked on the machine where the contrast issue was reported.
 
-Last updated: 2026-12-03 (session 170: prepare version 1.0.1)
+Last updated: 2026-12-03 (session 172: simplify downloads and audit dialog contrast)
 Current milestone: **M1–M6 — done**, feature-complete against the v1 scope in PROJECT_GUIDE §2
 The project is version **1.0.1** and has an install and packaging target. The Linux CI run is
 green (confirmed by the user).

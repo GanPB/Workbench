@@ -24,6 +24,13 @@ QString appStyleSheet(int chromeTranslucency)
         // the stylesheet supplies its light dialog surface (notably on Windows).
         "QMessageBox { background: #eef1f6; color: #273449; }"
         "QMessageBox QLabel { color: #273449; background: transparent; }"
+        "QDialog QLabel { color: #273449; }"
+        // Set text colours without replacing native combo/spin controls or their
+        // arrows; Windows may otherwise supply a light foreground on a light
+        // platform surface.
+        "QComboBox, QSpinBox, QDoubleSpinBox, QCheckBox, QRadioButton { color: #273449; }"
+        "QComboBox QAbstractItemView { background: #ffffff; color: #273449;"
+        "  selection-background-color: #dce6f5; selection-color: #273449; }"
         "QMenuBar { background: #ffffff; color: #273449; border-bottom: 1px solid #e6ecf4; }"
         "QMenuBar::item { background: transparent; padding: 4px 10px; border-radius: 4px; }"
         "QMenuBar::item:selected { background: #dce6f5; }"

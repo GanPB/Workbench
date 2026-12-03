@@ -230,7 +230,8 @@ public:
         setModal(true);
         setMinimumWidth(480);
         setStyleSheet(QStringLiteral(
-            "#newProjectDialog { background: #eef1f6; }"
+            "#newProjectDialog { background: #eef1f6; color: #273449; }"
+            "#newProjectDialog QLabel { color: #273449; }"
             "QLabel#newProjectTitle { color: #273449; font-size: 20px; font-weight: 600; }"
             "QLabel#newProjectHint { color: #7b8899; font-size: 12px; }"
             "QPushButton#createProject { background: #3a60a8; color: #ffffff;"
@@ -340,7 +341,8 @@ StartWindow::StartWindow(QWidget* parent)
     setMinimumSize(720, 480);
     resize(980, 620);
     setStyleSheet(QStringLiteral(
-        "#startWindow { background: #eef1f6; }"
+        "#startWindow { background: #eef1f6; color: #273449; }"
+        "#startWindow QLabel { color: #273449; }"
         "QLabel#startTitle { color: #273449; font-size: 30px; font-weight: 600; }"
         "QLabel#startSubtitle { color: #526176; font-size: 14px; }"
         "QLabel#startSection { color: #7b8899; font-size: 11px; font-weight: 600;"
