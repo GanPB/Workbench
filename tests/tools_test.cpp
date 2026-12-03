@@ -3132,6 +3132,41 @@ void guidesSnapPoints()
     check(wb::infer(offGuide).kind != wb::SnapKind::OnGuide, "a guide does not magnetise the area");
 }
 
+/// A guide is reference geometry, but it is still a line the user put on the
+/// canvas: the Select tool picks it, Delete removes it in one step, and undo puts
+/// it back.
+void selectingAGuideDeletesIt()
+{
+    wb::Document document;
+    Camera camera = testCamera();
+    check(document.addGuide(wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(4.0, 0.0, 0.0)),
+          "a guide is placed to be picked");
+
+    wb::SelectTool tool(document);
+    tool.activate();
+    const wb::InferQuery query = queryAt(camera, document, wb::Vec3(2.0, 0.0, 0.0));
+    tool.hover(query);
+    check(tool.hoveredKind() == wb::SelectionKind::Guide && tool.hoveredGuide() == 0,
+          "the pointer over a guide hovers it");
+    check(tool.click(query, false), "clicking a guide selects it");
+    check(document.selection().guides.size() == 1 && document.selection().guides.front() == 0,
+          "the guide is in the selection");
+
+    // Away from the guide the click clears it, the same as it clears anything.
+    check(tool.click(queryAt(camera, document, wb::Vec3(2.0, 2.0, 0.0)), false),
+          "clicking empty space clears the guide");
+    check(document.selection().guides.empty(), "the guide left the selection");
+
+    // Shift-click adds it back, so a guide can be picked up alongside geometry.
+    tool.click(query, true);
+    check(document.selection().guides.size() == 1, "Shift-click adds a guide");
+
+    check(document.deleteSelection(), "Delete removes the selected guide");
+    check(document.guides().empty(), "the guide is gone");
+    check(document.undo(), "removing the guide is one undo step");
+    check(document.guides().size() == 1, "undo brings the guide back");
+}
+
 /// Deleting the endpoint of a line drawn across a face must dissolve that line
 /// and heal the two halves back into the square — not remove the faces.
 void deletingACutEndpointDissolvesTheLine()
@@ -4558,7 +4593,7 @@ void selectionBelowTheGroundIsMeasured()
 
     std::vector<int> faces;
     for (int face = 0; face < document.mesh().faceCount(); ++face) faces.push_back(face);
-    document.selection() = wb::Selection{faces, {}, {}, {}, {}, {}};
+    document.selection() = wb::Selection{faces, {}, {}, {}, {}, {}, {}};
     check(document.selectionLowestZ(&lowest) && near(lowest, 0.0, 1e-9),
           "a box standing on the ground is at z 0, got " + std::to_string(lowest));
 
@@ -4577,7 +4612,7 @@ void selectionBelowTheGroundIsMeasured()
     check(tool.snap().point.z < tool.base().z - 0.5, "Ctrl takes the box under the floor");
     check(tool.click(queryAtScreen(camera, document, below)), "the move down commits");
 
-    document.selection() = wb::Selection{faces, {}, {}, {}, {}, {}};
+    document.selection() = wb::Selection{faces, {}, {}, {}, {}, {}, {}};
     check(document.selectionLowestZ(&lowest) && lowest < -0.5,
           "the moved box is below the ground, z " + std::to_string(lowest));
 }
@@ -5369,6 +5404,7 @@ int main()
     eraserErasesMeshEdges();
     eraserRemovesTextLabels();
     guidesSnapPoints();
+    selectingAGuideDeletesIt();
     deleteRemovesTheSelection();
     deletingACutEndpointDissolvesTheLine();
     groupingMovesFacesBetweenGroups();

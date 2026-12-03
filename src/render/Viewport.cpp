@@ -496,6 +496,47 @@ void Viewport::paintGL()
             drawMeasurementLabel(painter, tapeTool_.start(), snap.point, tapeTool_.distance());
     }
 
+    // Guides go through the model's line buffer, which draws every edge in one
+    // colour, so a picked or hovered guide is drawn again here — the overlay is
+    // the only place a highlight can reach it. It takes the same extension the
+    // guide gets in the buffer, so the whole line reads as picked rather than a
+    // highlighted stub in the middle of it.
+    const std::vector<int>& pickedGuides = document_.selection().guides;
+    const int hoveredGuide = selectTool_.hoveredGuide();
+    if (!pickedGuides.empty() || hoveredGuide >= 0) {
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing, true);
+        const glm::dvec2 viewport = camera_.viewportSize();
+        const double scaleX = viewport.x > 0.0 ? width() / viewport.x : 1.0;
+        const double scaleY = viewport.y > 0.0 ? height() / viewport.y : 1.0;
+        const double reach = std::max(camera_.viewHeight() * 50.0, 1.0);
+
+        const auto paintGuide = [&](int index, const QColor& colour, double penWidth) {
+            if (index < 0 || index >= static_cast<int>(document_.guides().size())) return;
+            const wb::Segment& guide = document_.guides()[index];
+            const wb::Vec3 span = guide.b - guide.a;
+            const double length = glm::length(span);
+            if (length <= wb::kGeometryEpsilon) return;
+            const wb::Vec3 unit = span / length;
+            glm::dvec2 start;
+            glm::dvec2 end;
+            if (!camera_.project(guide.a - unit * reach, start) ||
+                !camera_.project(guide.b + unit * reach, end))
+                return;
+            QPen pen(colour, penWidth);
+            pen.setCapStyle(Qt::RoundCap);
+            painter.setPen(pen);
+            painter.setBrush(Qt::NoBrush);
+            painter.drawLine(QPointF(start.x * scaleX, start.y * scaleY),
+                             QPointF(end.x * scaleX, end.y * scaleY));
+        };
+
+        for (int index : pickedGuides) paintGuide(index, QColor(24, 104, 196, 235), 2.4);
+        if (hoveredGuide >= 0 && std::find(pickedGuides.begin(), pickedGuides.end(),
+                                           hoveredGuide) == pickedGuides.end())
+            paintGuide(hoveredGuide, QColor(24, 104, 196, 120), 1.8);
+    }
+
     // Model text labels: screen-facing, anchored at their model point, so they
     // stay readable at any zoom or orbit.
     if (!document_.texts().empty()) {

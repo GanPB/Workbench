@@ -404,8 +404,13 @@ measurement leaves a guide line between the two points. Guides read as infinite 
 view but store only the measured segment. They are reference geometry: never part of the mesh, so
 they do not cut or push/pull. Points along a guide do snap (`On Guide`), which is what lets a
 guide line up the next line or rectangle. The measured length is shown in a small label aligned
-with the guide, and remains visible after the second point is committed. Erase a guide with the
-Eraser, or undo the measurement.
+with the guide, and remains visible after the second point is committed.
+
+A guide is something you put on the canvas, so it can be taken off again. Click it with **Select** to
+pick it up: the whole line takes the selection colour and the Properties panel reads out its length
+and both endpoints. Press **Delete** to remove it, Shift-click to add it to a selection alongside
+other things, or click it with the Eraser. Either way the removal is one undo step, and undo brings
+the measurement back.
 
 ### Text
 

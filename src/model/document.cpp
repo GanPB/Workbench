@@ -405,8 +405,9 @@ Document::SelectionIds Document::selectionIds() const
     for (int vertex : selection_.vertices) ids.vertices.push_back(mesh_.vertexId(vertex));
     // Points have no topology to survive: their index is their identity.
     ids.points = selection_.points;
-    // The same goes for a drawn line outside any face.
+    // The same goes for a drawn line outside any face, and for a guide.
     ids.segments = selection_.segments;
+    ids.guides = selection_.guides;
     return ids;
 }
 
@@ -430,6 +431,9 @@ void Document::reconcileEntities(const SelectionIds& ids)
     }
     for (int id : ids.segments) {
         if (id >= 0 && id < static_cast<int>(looseEdges_.size())) remapped.segments.push_back(id);
+    }
+    for (int id : ids.guides) {
+        if (id >= 0 && id < static_cast<int>(guides_.size())) remapped.guides.push_back(id);
     }
     selection_ = remapped;
 
@@ -1075,8 +1079,10 @@ bool Document::deleteSelection()
     // Labels have no stable id to carry: they are indices into a list only this
     // edit shortens, and it erases them from the back like points and lines.
     const std::vector<int> textOrdinals = selection_.texts;
+    // Guides are the same kind of thing: an index into a list this edit shortens.
+    const std::vector<int> guideOrdinals = selection_.guides;
     if (ids.faces.empty() && ids.edges.empty() && ids.vertices.empty() && ids.points.empty() &&
-        ids.segments.empty() && textOrdinals.empty())
+        ids.segments.empty() && textOrdinals.empty() && guideOrdinals.empty())
         return false;
 
     const Snapshot before = snapshot();
@@ -1208,6 +1214,17 @@ bool Document::deleteSelection()
         changed = true;
     }
 
+    // Guides are reference lines with no topology behind them, so deleting one is
+    // only this list getting shorter — also from the back, for the same reason.
+    std::vector<int> guideIndices = guideOrdinals;
+    std::sort(guideIndices.begin(), guideIndices.end());
+    for (auto it = guideIndices.rbegin(); it != guideIndices.rend(); ++it) {
+        const int index = *it;
+        if (index < 0 || index >= static_cast<int>(guides_.size())) continue;
+        guides_.erase(guides_.begin() + index);
+        changed = true;
+    }
+
     if (!changed) return false;
 
     // Points and drawn lines are gone by now, so they are not part of the remap:
@@ -1216,10 +1233,12 @@ bool Document::deleteSelection()
     SelectionIds surviving = ids;
     surviving.points.clear();
     surviving.segments.clear();
+    surviving.guides.clear();
     reconcileEntities(surviving);
-    // A label that was just removed cannot stay selected; the survivor remap has
-    // no label ordinals to rebuild from, and the indices shifted as they went.
+    // A label or guide that was just removed cannot stay selected; the survivor
+    // remap has no ordinals for either, and the indices shifted as they went.
     selection_.texts.clear();
+    selection_.guides.clear();
     record(before);
     touch();
     return true;
@@ -2105,6 +2124,11 @@ bool Document::selectionLowestZ(double* lowest) const
         if (segment < 0 || segment >= static_cast<int>(looseEdges_.size())) continue;
         consider(looseEdges_[static_cast<std::size_t>(segment)].a);
         consider(looseEdges_[static_cast<std::size_t>(segment)].b);
+    }
+    for (int guide : selection_.guides) {
+        if (guide < 0 || guide >= static_cast<int>(guides_.size())) continue;
+        consider(guides_[static_cast<std::size_t>(guide)].a);
+        consider(guides_[static_cast<std::size_t>(guide)].b);
     }
     return found;
 }

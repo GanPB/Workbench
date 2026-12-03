@@ -23,11 +23,15 @@ struct Selection {
     /// Labels, by index into `Document::texts()`. A label has no geometry of its
     /// own, so this is the only way to pick one and delete it.
     std::vector<int> texts;
+    /// Tape-measure guides, by index into `Document::guides()`. A guide is
+    /// reference geometry, but it is still a line the user put on the canvas, so
+    /// it can be picked and deleted like a drawn line.
+    std::vector<int> guides;
 
     bool empty() const
     {
         return faces.empty() && edges.empty() && vertices.empty() && points.empty() &&
-               segments.empty() && texts.empty();
+               segments.empty() && texts.empty() && guides.empty();
     }
     void clear()
     {
@@ -37,6 +41,7 @@ struct Selection {
         points.clear();
         segments.clear();
         texts.clear();
+        guides.clear();
     }
 };
 
@@ -168,7 +173,8 @@ public:
     bool copyFaces(const std::vector<int>& faces, const Vec3& delta);
 
     /// Tape Measure: a guide line. Guides are reference geometry only: they are
-    /// drawn, but they are not part of the mesh and never snap or cut.
+    /// drawn, but they are not part of the mesh and never snap or cut. Picking
+    /// one puts it in the selection, and Delete replaces it in one step.
     bool addGuide(const Vec3& a, const Vec3& b);
     bool eraseGuide(int index);
     const std::vector<Segment>& guides() const { return guides_; }
@@ -273,6 +279,7 @@ private:
         std::vector<int> vertices;
         std::vector<int> points;
         std::vector<int> segments;
+        std::vector<int> guides;
     };
 
     static constexpr std::size_t kMaxUndo = 100;

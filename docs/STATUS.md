@@ -2,7 +2,7 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
-Last updated: 2026-12-03 (session 153: a recovery copy, and the release path)
+Last updated: 2026-12-03 (session 154: a guide can be picked and deleted)
 Current milestone: **M1–M6 — done**, feature-complete against the v1 scope in PROJECT_GUIDE §2
 The project is version **1.0.0** and has an install and packaging target. The Linux CI run is
 green (confirmed by the user).
@@ -72,6 +72,45 @@ would not). A per-corner check would be stricter.
 5. **Small move polish.** A drag over the selection's own face lands within a few centimetres of a
 distant aim instead of exactly on it (session 117 limits). The height readout went in at session
 152, so what is left is that one precision case.
+
+## Session 154 — a guide can be picked and deleted
+
+A tape-measure guide was reference geometry with no way to select it. The Eraser could remove one
+and undo could take the measurement back, but the line the user drew could not be picked up or
+deleted with Delete like everything else on the canvas — and because a guide is drawn *over* the
+model, it looked more selectable than the geometry behind it. That read as a missing feature rather
+than a deliberate limit.
+
+- **`Selection` carries guides**, by index into `Document::guides()`, so Select picks one,
+  Shift-click adds or removes it, and one Delete removes every selected guide as a single undo step.
+  `SelectionIds` and `reconcileEntities` carry the indices through an edit the way drawn lines are
+  carried; `deleteSelection` erases them from the back and drops them from the survivor remap,
+  because the list shifts as it shortens.
+- **Picking** uses the reach a drawn line has (8 px) and runs before the face test, since a guide is
+  drawn over the model. It is exempt from the component scope for the same reason the Eraser's guide
+  picking is: a guide belongs to no component.
+- **The viewport draws picked and hovered guides again** on the overlay in the selection colour,
+  extended the way the guide itself is — the line buffer gives every edge one colour, so a highlight
+  cannot reach a guide there.
+- **The Properties panel** counts guides in a selection, and for a single guide reads out its length
+  and both endpoints, the same way it reads a drawn line.
+- **Spanish** has `guide`/`guides` and the two sentences that changed (the Select prompt and the
+  panel's idle hint).
+- `tools_test::selectingAGuideDeletesIt` drives the whole thing: hover, click, click away,
+  Shift-click, Delete, undo.
+
+### Verification
+
+- Build clean, `ctest` 8/8, including `language_test` (the new Spanish entries and the changed keys)
+  and `tools_test`.
+
+### Limits
+
+- A box drag still catches face centres only, so guides cannot be box-selected.
+- Move does not carry guides: it moves faces, edges, vertices, points and drawn lines, and guides are
+  not in that list yet.
+- Not seen on a display. The highlight is an overlay line about 2.4 px wide drawn over the guide's own
+  dark line, which is the part most worth a look.
 
 ## Session 153 — a recovery copy, and the release path
 

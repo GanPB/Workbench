@@ -302,7 +302,7 @@ private:
     std::vector<Vec3> preview_;
 };
 
-enum class SelectionKind { None, Face, Edge, Vertex, Point, Segment };
+enum class SelectionKind { None, Face, Edge, Vertex, Point, Segment, Guide };
 
 /// Selection: click a face, edge, or vertex; drag a box to select faces;
 /// Shift adds or removes an entity.
@@ -319,13 +319,13 @@ public:
     void clearSelection() { document_.selection().clear(); }
     void setSelection(const std::vector<int>& faces)
     {
-        document_.selection() = Selection{faces, {}, {}, {}, {}, {}};
+        document_.selection() = Selection{faces, {}, {}, {}, {}, {}, {}};
     }
     void setSelection(const std::vector<int>& faces, const std::vector<int>& edges,
                       const std::vector<int>& vertices, const std::vector<int>& points = {},
                       const std::vector<int>& segments = {})
     {
-        document_.selection() = Selection{faces, edges, vertices, points, segments, {}};
+        document_.selection() = Selection{faces, edges, vertices, points, segments, {}, {}};
     }
 
     const std::vector<int>& selection() const { return document_.selection().faces; }
@@ -333,6 +333,7 @@ public:
     const std::vector<int>& vertexSelection() const { return document_.selection().vertices; }
     const std::vector<int>& pointSelection() const { return document_.selection().points; }
     const std::vector<int>& segmentSelection() const { return document_.selection().segments; }
+    const std::vector<int>& guideSelection() const { return document_.selection().guides; }
     const std::vector<int>& textSelection() const { return document_.selection().texts; }
     /// Selects the label with this index, or clears the label selection for -1.
     /// Labels are picked in the viewport, which is the only place that knows
@@ -343,6 +344,7 @@ public:
     int hoveredVertex() const { return hoveredVertex_; }
     int hoveredPoint() const { return hoveredPoint_; }
     int hoveredSegment() const { return hoveredSegment_; }
+    int hoveredGuide() const { return hoveredGuide_; }
     SelectionKind hoveredKind() const { return hoveredKind_; }
     bool isSelected(int face) const;
     bool isSelected(SelectionKind kind, int index) const;
@@ -371,7 +373,8 @@ public:
 private:
     bool sameSelection(const std::vector<int>& faces, const std::vector<int>& edges,
                        const std::vector<int>& vertices, const std::vector<int>& points,
-                       const std::vector<int>& segments = {}) const;
+                       const std::vector<int>& segments = {},
+                       const std::vector<int>& guides = {}) const;
     void setHovered(SelectionKind kind, int index);
     /// Whether an edge or vertex is part of the geometry being edited. Uses the
     /// faces it belongs to, so a component boundary edge stays pickable.
@@ -383,10 +386,14 @@ private:
     int hoveredFace_ = -1;
     int hoveredEdge_ = -1;
     int hoveredVertex_ = -1;
-    int hoveredPoint_ = -1;
+        int hoveredPoint_ = -1;
     int hoveredSegment_ = -1;
+    int hoveredGuide_ = -1;
     SelectionKind hoveredKind_ = SelectionKind::None;
 };
+
+
+
 
 /// Move: click a base point, then a target (or type a distance). Moves selected
 /// faces, edges, or vertices, otherwise selecting the entity under the cursor.

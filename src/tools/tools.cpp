@@ -862,6 +862,7 @@ void SelectTool::activate()
     hoveredVertex_ = -1;
     hoveredPoint_ = -1;
     hoveredSegment_ = -1;
+    hoveredGuide_ = -1;
     hoveredKind_ = SelectionKind::None;
 }
 
@@ -912,6 +913,7 @@ bool SelectTool::isSelected(SelectionKind kind, int index) const
         case SelectionKind::Vertex: values = &document_.selection().vertices; break;
         case SelectionKind::Point: values = &document_.selection().points; break;
         case SelectionKind::Segment: values = &document_.selection().segments; break;
+        case SelectionKind::Guide: values = &document_.selection().guides; break;
         case SelectionKind::None: return false;
     }
     return std::find(values->begin(), values->end(), index) != values->end();
@@ -920,7 +922,8 @@ bool SelectTool::isSelected(SelectionKind kind, int index) const
 bool SelectTool::sameSelection(const std::vector<int>& faces, const std::vector<int>& edges,
                                const std::vector<int>& vertices,
                                const std::vector<int>& points,
-                               const std::vector<int>& segments) const
+                               const std::vector<int>& segments,
+                               const std::vector<int>& guides) const
 {
     const auto same = [](const std::vector<int>& a, const std::vector<int>& b) {
         if (a.size() != b.size()) return false;
@@ -932,7 +935,7 @@ bool SelectTool::sameSelection(const std::vector<int>& faces, const std::vector<
     const Selection& current = document_.selection();
     return same(current.faces, faces) && same(current.edges, edges) &&
            same(current.vertices, vertices) && same(current.points, points) &&
-           same(current.segments, segments);
+           same(current.segments, segments) && same(current.guides, guides);
 }
 
 void SelectTool::setHovered(SelectionKind kind, int index)
@@ -943,6 +946,7 @@ void SelectTool::setHovered(SelectionKind kind, int index)
     hoveredVertex_ = kind == SelectionKind::Vertex ? index : -1;
     hoveredPoint_ = kind == SelectionKind::Point ? index : -1;
     hoveredSegment_ = kind == SelectionKind::Segment ? index : -1;
+    hoveredGuide_ = kind == SelectionKind::Guide ? index : -1;
 }
 
 void SelectTool::hover(const InferQuery& query)
@@ -998,6 +1002,37 @@ void SelectTool::hover(const InferQuery& query)
             !hidden(closestPointOnSegment((*query.segments)[segment], *query.camera,
                                           query.screen))) {
             setHovered(SelectionKind::Segment, segment);
+            return;
+        }
+    }
+
+    // A guide is drawn over the model, so it is picked before the face it
+    // crosses — otherwise a guide lying in front of a surface could never be
+    // removed — and with the reach a drawn line has, since it is the same kind
+    // of thin target. Guides belong to no component, so editing one leaves them
+    // pickable, exactly as the eraser has them.
+    {
+        double bestGuide = 8.0;
+        int guideHit = -1;
+        for (std::size_t i = 0; i < document_.guides().size(); ++i) {
+            const Segment& guide = document_.guides()[i];
+            glm::dvec2 start;
+            glm::dvec2 end;
+            if (!query.camera->project(guide.a, start) || !query.camera->project(guide.b, end))
+                continue;
+            const glm::dvec2 span = end - start;
+            const double lengthSquared = glm::dot(span, span);
+            double t = lengthSquared > 1e-12 ? glm::dot(query.screen - start, span) / lengthSquared
+                                             : 0.0;
+            t = std::clamp(t, 0.0, 1.0);
+            const double distance = glm::distance(start + span * t, query.screen);
+            if (distance <= bestGuide) {
+                bestGuide = distance;
+                guideHit = static_cast<int>(i);
+            }
+        }
+        if (guideHit >= 0) {
+            setHovered(SelectionKind::Guide, guideHit);
             return;
         }
     }
@@ -1072,11 +1107,15 @@ bool SelectTool::click(const InferQuery& query, bool additive)
         const std::vector<int> segments = hoveredKind_ == SelectionKind::Segment
                                               ? std::vector<int>{hoveredSegment_}
                                               : std::vector<int>{};
+        const std::vector<int> guides = hoveredKind_ == SelectionKind::Guide
+                                            ? std::vector<int>{hoveredGuide_}
+                                            : std::vector<int>{};
         // A label selected before this click makes it a change even when the
         // geometry being picked is the same as last time.
-        if (current.texts.empty() && sameSelection(faces, edges, vertices, points, segments))
+        if (current.texts.empty() &&
+            sameSelection(faces, edges, vertices, points, segments, guides))
             return false;
-        current = Selection{faces, edges, vertices, points, segments, {}};
+        current = Selection{faces, edges, vertices, points, segments, {}, guides};
         return true;
     }
 
@@ -1103,6 +1142,7 @@ bool SelectTool::click(const InferQuery& query, bool additive)
         case SelectionKind::Vertex: values = &current.vertices; index = hoveredVertex_; break;
         case SelectionKind::Point: values = &current.points; index = hoveredPoint_; break;
         case SelectionKind::Segment: values = &current.segments; index = hoveredSegment_; break;
+        case SelectionKind::Guide: values = &current.guides; index = hoveredGuide_; break;
         case SelectionKind::None: return false;
     }
     const auto found = std::find(values->begin(), values->end(), index);
@@ -1192,7 +1232,7 @@ bool SelectTool::boxSelect(const InferQuery& query, const glm::dvec2& other, boo
     }
 
     if (sameSelection(hits, {}, {}, pointHits, segmentHits)) return false;
-    current = Selection{hits, {}, {}, pointHits, segmentHits, {}};
+    current = Selection{hits, {}, {}, pointHits, segmentHits, {}, {}};
     return true;
 }
 
@@ -1201,9 +1241,9 @@ Prompt SelectTool::prompt() const
     const Selection& current = document_.selection();
     const std::size_t count = current.faces.size() + current.edges.size() +
                               current.vertices.size() + current.points.size() +
-                              current.segments.size();
+                              current.segments.size() + current.guides.size();
     if (count == 0)
-        return {"Select: click a face, edge, vertex, point, or drawn line, or drag a box"};
+        return {"Select: click a face, edge, vertex, point, drawn line or guide, or drag a box"};
 
     return {"Select: %n entity selected - Shift-click to add or remove", nullptr, {},
             {}, static_cast<int>(count)};

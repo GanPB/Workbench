@@ -165,6 +165,11 @@ bool selectionBounds(const wb::Document& document, wb::Vec3* minimum, wb::Vec3* 
         include(document.looseEdges()[segment].a);
         include(document.looseEdges()[segment].b);
     }
+    for (int guide : selection.guides) {
+        if (guide < 0 || guide >= static_cast<int>(document.guides().size())) continue;
+        include(document.guides()[guide].a);
+        include(document.guides()[guide].b);
+    }
 
     if (found) {
         *minimum = low;
@@ -336,12 +341,12 @@ void PropertiesPanel::setDocument(const wb::Document& document, wb::Unit unit)
     // --- what is selected ----------------------------------------------------
     const std::size_t total = selection.faces.size() + selection.edges.size() +
                               selection.vertices.size() + selection.points.size() +
-                              selection.segments.size();
+                              selection.segments.size() + selection.guides.size();
 
     if (total == 0) {
         summary_->setText(tr("Nothing selected"));
         details_->setText(
-            tr("Click a face, edge, vertex, point or drawn line to see what it measures."));
+            tr("Click a face, edge, vertex, point, drawn line or guide to see what it measures."));
         return;
     }
 
@@ -355,6 +360,7 @@ void PropertiesPanel::setDocument(const wb::Document& document, wb::Unit unit)
     addPart(selection.vertices.size(), tr("vertex"), tr("vertices"));
     addPart(selection.points.size(), tr("point"), tr("points"));
     addPart(selection.segments.size(), tr("drawn line"), tr("drawn lines"));
+    addPart(selection.guides.size(), tr("guide"), tr("guides"));
     summary_->setText(parts.join(QStringLiteral(", ")));
 
     QStringList lines;
@@ -384,6 +390,15 @@ void PropertiesPanel::setDocument(const wb::Document& document, wb::Unit unit)
             if (segment < 0 || segment >= static_cast<int>(document.looseEdges().size())) continue;
             const wb::Segment& drawn = document.looseEdges()[segment];
             totalLength += glm::length(drawn.b - drawn.a);
+        }
+        lines << tr("Total length: <b>%1</b>").arg(length(totalLength, unit));
+    }
+    if (selection.guides.size() > 1) {
+        double totalLength = 0.0;
+        for (int guide : selection.guides) {
+            if (guide < 0 || guide >= static_cast<int>(document.guides().size())) continue;
+            const wb::Segment& measured = document.guides()[guide];
+            totalLength += glm::length(measured.b - measured.a);
         }
         lines << tr("Total length: <b>%1</b>").arg(length(totalLength, unit));
     }
@@ -457,6 +472,18 @@ void PropertiesPanel::setDocument(const wb::Document& document, wb::Unit unit)
             lines << tr("Length: %1").arg(length(glm::length(drawn.b - drawn.a), unit))
                   << tr("Start: %1").arg(coordinate(drawn.a, unit))
                   << tr("End: %1").arg(coordinate(drawn.b, unit));
+        }
+    }
+
+    // A guide reads out like a drawn line, because that is what a measurement
+    // is: two points and the distance between them.
+    if (selection.guides.size() == 1) {
+        const int guide = selection.guides.front();
+        if (guide >= 0 && guide < static_cast<int>(document.guides().size())) {
+            const wb::Segment& measured = document.guides()[guide];
+            lines << tr("Length: %1").arg(length(glm::length(measured.b - measured.a), unit))
+                  << tr("Start: %1").arg(coordinate(measured.a, unit))
+                  << tr("End: %1").arg(coordinate(measured.b, unit));
         }
     }
 
