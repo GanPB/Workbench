@@ -2423,7 +2423,12 @@ static const char* pushPullRefusalText(PushPullRefusal refusal);
 
 Prompt PushPullTool::prompt(Unit unit) const
 {
-    if (refusal_ != PushPullRefusal::None) return {pushPullRefusalText(refusal_)};
+    if (refusal_ != PushPullRefusal::None) {
+        Prompt refusal;
+        refusal.text = pushPullRefusalText(refusal_);
+        refusal.alert = true;
+        return refusal;
+    }
     if (activeFace_ < 0) {
         if (hasLast_)
             return {"Push/Pull %1 - type a new distance to adjust the last pull", nullptr,
@@ -2925,7 +2930,12 @@ bool FilletTool::previewRadius(double radius)
 
 Prompt FilletTool::prompt(Unit unit) const
 {
-    if (refusal_ != FilletRefusal::None) return {filletRefusalText(refusal_)};
+    if (refusal_ != FilletRefusal::None) {
+        Prompt refusal;
+        refusal.text = filletRefusalText(refusal_);
+        refusal.alert = true;
+        return refusal;
+    }
     if (activeEdge_ < 0) return {"Fillet: click an edge to round"};
     return {"Fillet: %1 — click to commit, or type radius", nullptr,
             formatLength(radius_, unit)};

@@ -69,6 +69,8 @@ set(WORKBENCH_SOURCES
     src/ui/SpanishText.cpp
     src/ui/AppStyle.h
     src/ui/AppStyle.cpp
+    src/ui/LucideIcons.h
+    src/ui/LucideIcons.cpp
     src/render/Camera.h
     src/render/Camera.cpp
     src/render/Grid.h
@@ -305,3 +307,4 @@ if (BUILD_TESTING)
 
     add_test(NAME units_test COMMAND units_test)
 endif()
+

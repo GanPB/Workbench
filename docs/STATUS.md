@@ -2,7 +2,7 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
-Last updated: 2026-12-03 (session 131: the sources compile as UTF-8 on MSVC)
+Last updated: 2026-12-03 (session 134: Lucide icons, and refusals in red)
 Current milestone: **M1–M6 — done**, feature-complete against the v1 scope in PROJECT_GUIDE §2
 The project is version **1.0.0** and has an install and packaging target. The Linux CI run is
 green (confirmed by the user).
@@ -33,6 +33,159 @@ distant aim instead of exactly on it (session 117 limits).
 6. **Prove the Windows installer.** It is configured (session 129) but has never been built: needs
 a Windows host, Qt, and NSIS. Until then the Windows build still stops on `M_PI`, which is the
 first thing `docs/WINDOWS.md` lists.
+
+## Session 134 — Lucide on the bar, and refusals that show
+
+Two asked-for changes.
+
+### The bar's icons are Lucide's
+
+`ui/LucideIcons` holds the `d` data of five icons copied from lucide-static 0.469.0 — `save`,
+`pencil`, `undo-2`, `redo-2`, `scan` — and a small reader (M/L/H/V/C/S/Q/T/A/Z, absolute and
+relative) that turns each into a `QPainterPath` in Lucide's 24 x 24 space. Arcs are sampled as short
+segments rather than fitted with cubics; at 20-24 logical px that is indistinguishable. Save As is
+`save` at 0.78 with `pencil` at 0.55 in the corner it frees, drawn over a white stroke first so the
+pencil stays legible where the two cross. `commandIcon` in `MainWindow` is now only pen and path:
+2-wide, round caps, no fill. Zoom Extents uses `scan`, which is the same corner-bracket idea the
+hand-drawn glyph had, so the bar is one icon family.
+
+No Qt SVG module, no resource bundle: the data is in the source and the path reader is
+dependency-free, so the install still needs nothing beside the binary. The ISC licence text that
+Lucide requires is at the top of `LucideIcons.cpp` and linked from the user guide.
+
+### A refusal is printed in red
+
+Reported: a refused action says why at the bottom left, but in the same grey as every other
+message, so it is easy to miss. Now:
+
+- `wb::Prompt` carries `alert`, set by the push/pull and fillet refusal prompts (the two tools that
+  report a refusal through their prompt).
+- `Viewport::toolStatusChanged(status, alert)` carries it to the shell; typed-input failures
+  (`submitMeasurement`) are alerts too, as are the shell's own "nothing to group/ungroup/delete"
+  answers.
+- `MainWindow::showStatusMessage(text, ms, alert)` writes ordinary messages as before and an alert
+  into a `QLabel` of its own at the left of the status bar, in `#c62828` and 600 weight. It cannot
+  go through `showMessage`: the bar paints that text in its own foreground colour, and recolouring
+  the bar would recolour the face count beside it. A generation counter stops an older timeout from
+  hiding a newer message.
+
+A refusal now stays until the next ordinary status replaces it (a tool's reason persists while the
+reason holds), and it no longer disappears on the old four-second timer.
+
+### Verification
+
+```
+cmake --build build        -> succeeds, no warnings
+ctest --output-on-failure  -> 7/7 passed
+```
+
+A throwaway target (added to `CMakeLists.txt`, run, then removed) built a `MainWindow`, typed into
+the measurements box, fired `onMeasurementsEntered` and grabbed the window: the bar shows the five
+Lucide glyphs at 4x, and *No drawing tool is active.* is red and bold at the bottom left while the
+face count on the right stays grey. `docs/USER_GUIDE.md` says refusals are red and names Lucide.
+
+### Limits
+
+- Not clicked or typed through by hand: this box gives no focus to the Xwayland window (keystrokes
+  sent with `xdotool` went to another window entirely), so the refusal was produced by calling the
+  slot that a typed Enter calls, not by an Enter.
+- `alert` is set only on the fillet and push/pull prompts. The other tools have no refusal state to
+  report; if one grows a refusal, its prompt needs the flag as well.
+- The red is one colour for every refusal; nothing distinguishes "cannot, ever" from "not like
+  that, yet".
+- No test covers the icons or the alert label: the path reader is exercised only by looking at the
+  rendered bar, and `render_smoke` renders a `Viewport`, not the window.
+
+## Session 133 — the Windows job stops asking CMake to find Visual Studio
+
+The first Windows run failed at the Configure step, not in the code:
+
+```
+Run cmake -S . -B build -G "Visual Studio 17 2022" -A x64 -DGLM_INCLUDE_DIR=...
+CMake Error at CMakeLists.txt:2 (project):
+  Generator
+    Visual Studio 17 2022
+  could not find any instance of Visual Studio.
+```
+
+That is CMake's own VS instance discovery failing on the hosted image — the generator is the only
+thing in the job that needs a VS installation to be found, and nothing in the project does. It also
+is not the recipe `docs/WINDOWS.md` recommends first.
+
+- **`runs-on: windows-2022`** instead of `windows-latest`, so the job is not carried onto a newer
+  image mid-way.
+- **`ilammy/msvc-dev-cmd@v1`** puts `cl`, `link` and the SDK on `PATH` the way a developer prompt
+  does, and `-G Ninja` follows, so CMake never searches for Visual Studio. Build and test steps
+  lost `--config Debug` / `-C Debug` because Ninja is single-config; `-DCMAKE_BUILD_TYPE=Debug`
+  replaces them.
+
+The test step is otherwise unchanged: `ctest -E render_smoke`, since a runner has no GL 3.3 context
+(docs/WINDOWS.md item 5).
+
+### Verification
+
+```
+python3 -c "yaml.safe_load(open('.github/workflows/ci.yml'))" -> parses
+```
+
+A local configure with Ninja and GCC still succeeds; `cmake --build build` and `ctest` were run at
+the end of session 132 and nothing in `src/` changed here.
+
+### Limits
+
+- **Not run on Windows.** The fix is read from the error above and from the actions' documentation;
+  the next push is the first Ninja build of this project on MSVC, and the first run of the UTF-8 and
+  accented-path changes.
+- `ilammy/msvc-dev-cmd` itself uses `vswhere` to find the installation. If the image genuinely has
+  no VS instance, this step fails instead of the generator, with a clearer message and one place to
+  look. The image is documented to carry VS 2022, which is the premise of the change.
+
+## Session 132 — a command bar under the menu bar
+
+Asked for another bar below the menu bar with the save, save-as, undo and redo icons on it.
+`MainWindow::createMainToolBar` now adds a real `QToolBar` between the menu bar and the viewport:
+Save, Save As | Undo, Redo | Zoom Extents, icons only. New and Open were on it first and were taken
+off again at the user's request; they stay in the File menu, and their icon code went with them.
+
+- **The menu actions are reused, not duplicated.** The bar adds `saveAct_`, `undoAct_` and the
+  rest, so a shortcut, a tooltip, a status tip and the enabled state are one fact rather than two.
+  Undo and Redo grey out through `refreshStatus` exactly as in the Edit menu.
+- **Save As became an action of its own** (`saveAsAct_`, built in `createActions` with
+  `QKeySequence::SaveAs`). It was a menu-only entry before, and an action that exists only as a
+  return value of `addAction` cannot be put on a bar as well.
+- **The icons are drawn in code** (`commandIcon`), the same way `toolIcon` and `panelIcon` are: 24
+  logical pixels on a 2x pixmap, ink `#343a46`, no resource bundle. Save is a floppy, Save As that
+  floppy with a pencil at its lower corner, Undo and Redo a curved arrow (the second mirrored), Zoom
+  Extents four corner brackets.
+- **Styling** in `AppStyle` follows the menus: white bar, a hairline under it, `#dce6f5` hover,
+  `#cfdcef` pressed, and a 1 px separator with a 6 px margin.
+- **Spanish**: two new strings, "Main" (the bar's title, which Qt shows in the toolbar context menu)
+  and "Save the document under a new name."; "Save &As…" and the rest were already in the table.
+  `docs/USER_GUIDE.md` gained a *The command bar* section before *Tools*.
+
+### Verification
+
+```
+cmake --build build        -> succeeds, no warnings
+ctest --output-on-failure  -> 7/7 passed
+DISPLAY=:1 ./build/workbench build/probe/live.wb -> window grabbed with grim
+```
+
+The window at 761 x 520 was looked at (and the bar again at 3x): one row under the menu bar, Save
+and Save As, a separator, Undo and Redo pale because there is no history, a separator, Zoom Extents.
+The tool palette and the side panels were unchanged.
+
+### Limits
+
+- The bar was not clicked. No pointer was put on it this session, so the tooltips, the hover and
+  pressed fills, and Undo turning dark after an edit are read from the shared `QAction` wiring, not
+  seen. The menu entries do the same thing and were already there.
+- Nothing tests the bar: it needs a `QApplication` and a GL viewport, so `render_smoke` (a Viewport
+  check) cannot reach it.
+- The bar's title and the Spanish tooltips were not seen: the running window was in Spanish and its
+  menus read *Archivo*, *Editar*, *Ver*, but the icon-only bar shows no text to check.
+- Save now has an icon, which the File menu shows beside it too; not seen, because the menu was not
+  opened. New and Open are unchanged, with no icon anywhere.
 
 ## Session 131 — the sources compile as UTF-8 on MSVC
 

@@ -25,8 +25,9 @@ class CollectionsPanel;
 
 enum class ToolKind;
 
-/// Application shell: menus, tool bar, measurements box, status bar, and the
-/// 3D viewport as the central widget.
+/// Application shell: menus, the command bar under them, the floating tool
+/// palette, measurements box, status bar, and the 3D viewport as the central
+/// widget.
 class MainWindow : public QMainWindow {
     Q_OBJECT
 
@@ -67,12 +68,19 @@ private slots:
     void onUnitsChanged(int index);
     void refreshStatus();
     void refreshProperties();
+    /// Shows a message in the status bar. A refusal is drawn in the warning
+    /// colour, because a line about an action that did not happen must not read
+    /// like the ordinary grey prompt.
+    void showStatusMessage(const QString& text, int milliseconds, bool alert = false);
     void editPreferences();
     void about();
 
 private:
     void createActions();
     void createMenus();
+    /// The docked bar under the menu bar: file commands, undo and redo, and fit.
+    void createMainToolBar();
+    /// The floating tool palette over the viewport.
     void createToolBar();
     void createSidePanels();
     void layoutToolPalette();
@@ -126,6 +134,12 @@ private:
     QLineEdit* measurements_ = nullptr;
     QComboBox* units_ = nullptr;
     QLabel* modeLabel_ = nullptr;
+    /// The label a refusal is written into, at the left of the status bar where
+    /// messages go.
+    QLabel* alertLabel_ = nullptr;
+    /// Bumped for every refusal shown, so a timer for an older one cannot hide a
+    /// newer message.
+    int alertGeneration_ = 0;
     /// Tool shortcuts, disabled while the Text tool is running so letters can
     /// be typed into a label instead of switching tools.
     QList<QAction*> shortcutActions_;
@@ -139,6 +153,7 @@ private:
     QAction* newAct_ = nullptr;
     QAction* openAct_ = nullptr;
     QAction* saveAct_ = nullptr;
+    QAction* saveAsAct_ = nullptr;
     QAction* undoAct_ = nullptr;
     QAction* redoAct_ = nullptr;
     QAction* exitAct_ = nullptr;

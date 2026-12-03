@@ -164,8 +164,9 @@ signals:
     void collectionsRequested();
 
     /// Prompt for the status bar: what the tool expects next, and what the
-    /// cursor is currently snapped to.
-    void toolStatusChanged(const QString& status);
+    /// cursor is currently snapped to. `alert` is set for a refusal, which the
+    /// shell shows in its warning colour instead of the ordinary grey.
+    void toolStatusChanged(const QString& status, bool alert);
 
     /// Emitted when the GL context or shaders could not be brought up, so the
     /// shell can say so instead of showing an empty window.

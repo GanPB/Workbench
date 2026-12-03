@@ -31,6 +31,7 @@
 #include <QShowEvent>
 #include <QStatusBar>
 #include <QTimer>
+#include <QToolBar>
 #include <QToolButton>
 #include <QVariant>
 #include <QVBoxLayout>
@@ -42,6 +43,7 @@
 #include "io/document_io.h"
 #include "render/Viewport.h"
 #include "ui/CollectionsPanel.h"
+#include "ui/LucideIcons.h"
 #include "ui/PreferencesDialog.h"
 #include "ui/ProjectLibrary.h"
 #include "ui/PropertiesPanel.h"
@@ -256,6 +258,64 @@ QIcon panelIcon(bool collections)
     return QIcon(pixmap);
 }
 
+/// Icons for the bar's commands, from Lucide's outlines drawn in its own 24 x 24
+/// space: no resource bundle, and sharp at any device pixel ratio. Lucide draws
+/// strokes, not fills, so every glyph is a path with a 2-wide round-capped pen.
+enum class CommandIcon { Save, SaveAs, Undo, Redo, ZoomExtents };
+
+QIcon commandIcon(CommandIcon which)
+{
+    constexpr int logical = 24;
+    QPixmap pixmap(logical * 2, logical * 2);
+    pixmap.setDevicePixelRatio(2.0);
+    pixmap.fill(Qt::transparent);
+
+    QPainter painter(&pixmap);
+    painter.setRenderHint(QPainter::Antialiasing, true);
+    const QColor ink(52, 58, 70);
+    painter.setPen(QPen(ink, 2.0, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+    painter.setBrush(Qt::NoBrush);
+
+    switch (which) {
+        case CommandIcon::Save:
+            painter.drawPath(wb::lucidePath(wb::LucideGlyph::Save));
+            break;
+        case CommandIcon::SaveAs: {
+            // Lucide has no Save As, so it is its save outline drawn smaller in
+            // the upper left with Lucide's pencil over the corner that leaves
+            // free. The white stroke first keeps the pencil clear of the floppy
+            // where the two cross.
+            painter.save();
+            painter.scale(0.78, 0.78);
+            painter.drawPath(wb::lucidePath(wb::LucideGlyph::Save));
+            painter.restore();
+
+            const QPainterPath pencil = wb::lucidePath(wb::LucideGlyph::Pencil);
+            painter.save();
+            painter.translate(11.8, 11.8);
+            painter.scale(0.55, 0.55);
+            painter.setPen(QPen(Qt::white, 4.0, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+            painter.drawPath(pencil);
+            painter.setPen(QPen(ink, 2.0, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+            painter.drawPath(pencil);
+            painter.restore();
+            break;
+        }
+        case CommandIcon::Undo:
+            painter.drawPath(wb::lucidePath(wb::LucideGlyph::Undo));
+            break;
+        case CommandIcon::Redo:
+            painter.drawPath(wb::lucidePath(wb::LucideGlyph::Redo));
+            break;
+        case CommandIcon::ZoomExtents:
+            painter.drawPath(wb::lucidePath(wb::LucideGlyph::Scan));
+            break;
+    }
+
+    painter.end();
+    return QIcon(pixmap);
+}
+
 /// The card the tools sit on. It paints its own rounded surface instead of
 /// relying on a style-sheet background, so the container is visible against the
 /// viewport's light grey whatever the platform style does with translucent
@@ -298,6 +358,7 @@ MainWindow::MainWindow(QWidget* parent)
     createActions();
     createMenus();
     loadPreferences();
+    createMainToolBar();
     createToolBar();
     createBottomBar();
     createSidePanels();
@@ -305,6 +366,15 @@ MainWindow::MainWindow(QWidget* parent)
 
     modeLabel_ = new QLabel(this);
     statusBar()->addPermanentWidget(modeLabel_);
+
+    // Refusals go here rather than through showMessage: QStatusBar paints a
+    // temporary message in its own foreground colour, and recolouring the bar
+    // would recolour the face count beside it too.
+    alertLabel_ = new QLabel(this);
+    alertLabel_->setStyleSheet(QStringLiteral("color: #c62828; font-weight: 600;"
+                                              " padding-left: 8px;"));
+    alertLabel_->hide();
+    statusBar()->addWidget(alertLabel_, 0);
     refreshStatus();
 
     connect(viewport_, &Viewport::viewChanged, this, &MainWindow::refreshStatus);
@@ -324,7 +394,7 @@ MainWindow::MainWindow(QWidget* parent)
     updateWindowTitle();
     refreshProperties();
     connect(viewport_, &Viewport::toolStatusChanged, this,
-            [this](const QString& status) { statusBar()->showMessage(status); });
+            [this](const QString& status, bool alert) { showStatusMessage(status, 0, alert); });
 
     // SketchUp's value control box: typing over the canvas goes into the
     // measurements box without clicking it first.
@@ -366,8 +436,17 @@ void MainWindow::createActions()
 
     saveAct_ = new QAction(tr("&Save"), this);
     saveAct_->setShortcut(QKeySequence::Save);
+    saveAct_->setIcon(commandIcon(CommandIcon::Save));
     saveAct_->setStatusTip(tr("Save the document."));
     connect(saveAct_, &QAction::triggered, this, &MainWindow::saveDocument);
+
+    // Save As is an action of its own rather than a menu-only entry, so the
+    // tool bar can show it beside Save.
+    saveAsAct_ = new QAction(tr("Save &As…"), this);
+    saveAsAct_->setShortcut(QKeySequence::SaveAs);
+    saveAsAct_->setIcon(commandIcon(CommandIcon::SaveAs));
+    saveAsAct_->setStatusTip(tr("Save the document under a new name."));
+    connect(saveAsAct_, &QAction::triggered, this, &MainWindow::saveDocumentAs);
 
     exitAct_ = new QAction(tr("E&xit"), this);
     exitAct_->setShortcut(QKeySequence::Quit);
@@ -388,6 +467,7 @@ void MainWindow::createActions()
 
     zoomExtentsAct_ = new QAction(tr("Zoom E&xtents"), this);
     zoomExtentsAct_->setShortcut(QKeySequence(tr("Ctrl+Shift+E")));
+    zoomExtentsAct_->setIcon(commandIcon(CommandIcon::ZoomExtents));
     connect(zoomExtentsAct_, &QAction::triggered, this, &MainWindow::zoomExtents);
 
     resetViewAct_ = new QAction(tr("&Reset View"), this);
@@ -417,20 +497,20 @@ void MainWindow::createMenus()
     fileMenu->addAction(openAct_);
     fileMenu->addSeparator();
     fileMenu->addAction(saveAct_);
-    auto* saveAsAct = fileMenu->addAction(tr("Save &As…"));
-    saveAsAct->setShortcut(QKeySequence::SaveAs);
-    connect(saveAsAct, &QAction::triggered, this, &MainWindow::saveDocumentAs);
+    fileMenu->addAction(saveAsAct_);
     fileMenu->addSeparator();
     fileMenu->addAction(exitAct_);
 
     QMenu* editMenu = menuBar()->addMenu(tr("&Edit"));
     undoAct_ = editMenu->addAction(tr("&Undo"));
     undoAct_->setShortcut(QKeySequence::Undo);
+    undoAct_->setIcon(commandIcon(CommandIcon::Undo));
     undoAct_->setEnabled(false);
     connect(undoAct_, &QAction::triggered, this, [this] { viewport_->undo(); });
 
     redoAct_ = editMenu->addAction(tr("&Redo"));
     redoAct_->setShortcut(QKeySequence::Redo);
+    redoAct_->setIcon(commandIcon(CommandIcon::Redo));
     redoAct_->setEnabled(false);
     connect(redoAct_, &QAction::triggered, this, [this] { viewport_->redo(); });
 
@@ -446,10 +526,10 @@ void MainWindow::createMenus()
     deleteAct->setShortcutContext(Qt::WidgetWithChildrenShortcut);
     connect(deleteAct, &QAction::triggered, this, [this] {
         if (!viewport_->deleteSelection()) {
-            statusBar()->showMessage(tr("Select something to delete first."), 3000);
+            showStatusMessage(tr("Select something to delete first."), 3000, true);
             return;
         }
-        statusBar()->showMessage(tr("Deleted the selection."), 2000);
+        showStatusMessage(tr("Deleted the selection."), 2000);
     });
     viewport_->addAction(deleteAct);
 
@@ -487,10 +567,9 @@ void MainWindow::createMenus()
         viewport_->refreshView();
         updateWindowTitle();
         refreshProperties();
-        statusBar()->showMessage(groupIds.empty() && componentIds.empty()
-                                     ? tr("Nothing to ungroup.")
-                                     : tr("Ungrouped."),
-                                 3000);
+        const bool ungrouped = !groupIds.empty() || !componentIds.empty();
+        showStatusMessage(ungrouped ? tr("Ungrouped.") : tr("Nothing to ungroup."), 3000,
+                          !ungrouped);
     });
     viewport_->addAction(ungroupAct);
 
@@ -520,7 +599,7 @@ void MainWindow::createMenus()
     addAction(xrayAct_);
     connect(xrayAct_, &QAction::toggled, this, [this](bool on) {
         viewport_->setXray(on);
-        statusBar()->showMessage(on ? tr("X-ray on") : tr("X-ray off"), 2000);
+        showStatusMessage(on ? tr("X-ray on") : tr("X-ray off"), 2000);
     });
 
     referenceLinesAct_ = new QAction(tr("&Reference Lines"), this);
@@ -530,8 +609,7 @@ void MainWindow::createMenus()
         tr("Show dotted alignment lines while the line tool draws a segment."));
     connect(referenceLinesAct_, &QAction::toggled, this, [this](bool on) {
         viewport_->setReferenceLines(on);
-        statusBar()->showMessage(on ? tr("Reference lines on") : tr("Reference lines off"),
-                                 2000);
+        showStatusMessage(on ? tr("Reference lines on") : tr("Reference lines off"), 2000);
     });
 
     cursorDotAct_ = new QAction(tr("Cursor &Dot"), this);
@@ -541,7 +619,7 @@ void MainWindow::createMenus()
         tr("Put a small dot at the drawing cursor's hotspot for precise aiming."));
     connect(cursorDotAct_, &QAction::toggled, this, [this](bool on) {
         viewport_->setCursorDot(on);
-        statusBar()->showMessage(on ? tr("Cursor dot on") : tr("Cursor dot off"), 2000);
+        showStatusMessage(on ? tr("Cursor dot on") : tr("Cursor dot off"), 2000);
     });
 
     preferencesAct_ = settingsMenu->addAction(tr("&Preferences..."));
@@ -703,7 +781,7 @@ void MainWindow::editPreferences()
     language_ = chosen.language;
 
     savePreferences();
-    statusBar()->showMessage(tr("Preferences saved."), 2000);
+    showStatusMessage(tr("Preferences saved."), 2000);
 
     // Only the text built from here on would change, so the dialog does not
     // pretend the running window has switched languages: it says when.
@@ -726,6 +804,29 @@ void MainWindow::showEvent(QShowEvent* event)
     if (canvasFocused_) return;
     canvasFocused_ = true;
     viewport_->setFocus(Qt::OtherFocusReason);
+}
+
+void MainWindow::createMainToolBar()
+{
+    // The commands worth a click from anywhere in the window, on their own bar
+    // under the menu bar. Icons only: their names are in the menus and in the
+    // tooltips, and the labels would make the bar several times as wide. New and
+    // Open are left to the File menu: they are the two that start over, and the
+    // bar is for what is done in the course of working.
+    QToolBar* bar = addToolBar(tr("Main"));
+    bar->setObjectName(QStringLiteral("mainToolBar"));
+    bar->setMovable(false);
+    bar->setFloatable(false);
+    bar->setIconSize(QSize(20, 20));
+    bar->setToolButtonStyle(Qt::ToolButtonIconOnly);
+
+    bar->addAction(saveAct_);
+    bar->addAction(saveAsAct_);
+    bar->addSeparator();
+    bar->addAction(undoAct_);
+    bar->addAction(redoAct_);
+    bar->addSeparator();
+    bar->addAction(zoomExtentsAct_);
 }
 
 void MainWindow::createToolBar()
@@ -1112,26 +1213,25 @@ void MainWindow::makeGroup()
 {
     const std::vector<int> faces = viewport_->document().selection().faces;
     if (faces.empty()) {
-        statusBar()->showMessage(tr("Select faces to group first."), 3000);
+        showStatusMessage(tr("Select faces to group first."), 3000, true);
         return;
     }
     if (viewport_->document().createGroup(faces, std::string()) < 0) {
-        statusBar()->showMessage(tr("Could not group that selection."), 3000);
+        showStatusMessage(tr("Could not group that selection."), 3000, true);
         return;
     }
     viewport_->refreshView();
     refreshProperties();
     refreshStatus();
     updateWindowTitle();
-    statusBar()->showMessage(tr("Grouped %n face(s).", nullptr, static_cast<int>(faces.size())),
-                             3000);
+    showStatusMessage(tr("Grouped %n face(s).", nullptr, static_cast<int>(faces.size())), 3000);
 }
 
 void MainWindow::makeComponent()
 {
     const std::vector<int> faces = viewport_->document().selection().faces;
     if (faces.empty()) {
-        statusBar()->showMessage(tr("Select faces to make a component first."), 3000);
+        showStatusMessage(tr("Select faces to make a component first."), 3000, true);
         return;
     }
 
@@ -1141,14 +1241,14 @@ void MainWindow::makeComponent()
     if (!accepted) return;
 
     if (viewport_->document().createComponent(faces, name.trimmed().toStdString()) < 0) {
-        statusBar()->showMessage(tr("Could not make a component from that selection."), 3000);
+        showStatusMessage(tr("Could not make a component from that selection."), 3000, true);
         return;
     }
     viewport_->refreshView();
     refreshProperties();
     refreshStatus();
     updateWindowTitle();
-    statusBar()->showMessage(tr("Component created."), 3000);
+    showStatusMessage(tr("Component created."), 3000);
 }
 
 void MainWindow::newDocument()
@@ -1237,7 +1337,7 @@ bool MainWindow::saveDocument()
     updateWindowTitle();
     noteRecentProject(currentPath_);
     capturePreview();
-    statusBar()->showMessage(tr("Saved %1").arg(QFileInfo(currentPath_).fileName()), 3000);
+    showStatusMessage(tr("Saved %1").arg(QFileInfo(currentPath_).fileName()), 3000);
     return true;
 }
 
@@ -1264,7 +1364,7 @@ bool MainWindow::saveDocumentAs()
     updateWindowTitle();
     noteRecentProject(currentPath_);
     capturePreview();
-    statusBar()->showMessage(tr("Saved %1").arg(QFileInfo(path).fileName()), 3000);
+    showStatusMessage(tr("Saved %1").arg(QFileInfo(path).fileName()), 3000);
     return true;
 }
 
@@ -1393,8 +1493,27 @@ void MainWindow::onMeasurementsEntered()
         return;
     }
 
-    statusBar()->showMessage(error, 4000);
+    showStatusMessage(error, 4000, true);
     measurements_->selectAll();
+}
+
+void MainWindow::showStatusMessage(const QString& text, int milliseconds, bool alert)
+{
+    if (!alert) {
+        alertLabel_->hide();
+        statusBar()->showMessage(text, milliseconds);
+        return;
+    }
+
+    statusBar()->clearMessage();
+    alertLabel_->setText(text);
+    alertLabel_->show();
+    const int generation = ++alertGeneration_;
+    if (milliseconds > 0) {
+        QTimer::singleShot(milliseconds, this, [this, generation] {
+            if (generation == alertGeneration_) alertLabel_->hide();
+        });
+    }
 }
 
 void MainWindow::refreshStatus()

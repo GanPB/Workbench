@@ -1,0 +1,361 @@
+// The path data below is copied from Lucide (https://lucide.dev), which is
+// distributed under the ISC licence:
+//
+// Copyright (c) for portions of Lucide are held by Cole Bemis 2013-2022 as part
+// of Feather (MIT). All other copyright (c) for Lucide are held by Lucide
+// Contributors 2022.
+//
+// Permission to use, copy, modify, and/or distribute this software for any
+// purpose with or without fee is hereby granted, provided that the above
+// copyright notice and this permission notice appear in all copies.
+//
+// THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH
+// REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY
+// AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY SPECIAL, DIRECT,
+// INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM
+// LOSS OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR
+// OTHER TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR
+// PERFORMANCE OF THIS SOFTWARE.
+
+#include "ui/LucideIcons.h"
+
+#include <QPointF>
+
+#include <algorithm>
+#include <cctype>
+#include <cmath>
+
+namespace wb {
+namespace {
+
+constexpr double kPi = 3.14159265358979323846;
+
+/// Reads numbers out of an SVG path's `d` attribute. Separators are spaces and
+/// commas; a sign or a dot starts a new number, which is how Lucide writes
+/// "1.4.6" and "5-5".
+class PathReader {
+public:
+    explicit PathReader(const char* text) : cursor_(text) {}
+
+    bool atEnd()
+    {
+        skipSeparators();
+        return *cursor_ == '\0';
+    }
+
+    char letter()
+    {
+        skipSeparators();
+        return *cursor_;
+    }
+
+    void skipLetter() { ++cursor_; }
+
+    bool number(double* value)
+    {
+        skipSeparators();
+        const char* begin = cursor_;
+        bool negative = false;
+        if (*cursor_ == '+' || *cursor_ == '-') {
+            negative = *cursor_ == '-';
+            ++cursor_;
+        }
+
+        double read = 0.0;
+        bool any = false;
+        while (std::isdigit(static_cast<unsigned char>(*cursor_))) {
+            read = read * 10.0 + (*cursor_ - '0');
+            ++cursor_;
+            any = true;
+        }
+        if (*cursor_ == '.') {
+            ++cursor_;
+            double place = 0.1;
+            while (std::isdigit(static_cast<unsigned char>(*cursor_))) {
+                read += (*cursor_ - '0') * place;
+                place /= 10.0;
+                ++cursor_;
+                any = true;
+            }
+        }
+        if (!any) {
+            cursor_ = begin;
+            return false;
+        }
+        if (*cursor_ == 'e' || *cursor_ == 'E') {
+            ++cursor_;
+            bool negativeExponent = false;
+            if (*cursor_ == '+' || *cursor_ == '-') {
+                negativeExponent = *cursor_ == '-';
+                ++cursor_;
+            }
+            int exponent = 0;
+            while (std::isdigit(static_cast<unsigned char>(*cursor_))) {
+                exponent = exponent * 10 + (*cursor_ - '0');
+                ++cursor_;
+            }
+            read *= std::pow(10.0, negativeExponent ? -exponent : exponent);
+        }
+
+        *value = negative ? -read : read;
+        return true;
+    }
+
+private:
+    void skipSeparators()
+    {
+        while (*cursor_ != '\0' &&
+               (std::isspace(static_cast<unsigned char>(*cursor_)) || *cursor_ == ','))
+            ++cursor_;
+    }
+
+    const char* cursor_ = nullptr;
+};
+
+/// SVG's elliptical arc in endpoint form (`A`/`a`), sampled as short segments:
+/// at the 20-24 logical pixels these icons are drawn at, a polyline through
+/// twelve points a quarter turn is indistinguishable from the curve.
+void appendArc(QPainterPath& path, const QPointF& from, double rx, double ry, double rotationDeg,
+               bool largeArc, bool sweep, const QPointF& to)
+{
+    if (rx == 0.0 || ry == 0.0) {
+        path.lineTo(to);
+        return;
+    }
+
+    const double phi = rotationDeg * kPi / 180.0;
+    const double cosPhi = std::cos(phi);
+    const double sinPhi = std::sin(phi);
+    const double dx = (from.x() - to.x()) / 2.0;
+    const double dy = (from.y() - to.y()) / 2.0;
+    const double x1 = cosPhi * dx + sinPhi * dy;
+    const double y1 = -sinPhi * dx + cosPhi * dy;
+    rx = std::abs(rx);
+    ry = std::abs(ry);
+
+    // The radii may be too small to span the two ends; SVG scales them up.
+    const double lambda = (x1 * x1) / (rx * rx) + (y1 * y1) / (ry * ry);
+    if (lambda > 1.0) {
+        const double scale = std::sqrt(lambda);
+        rx *= scale;
+        ry *= scale;
+    }
+
+    const double rx2 = rx * rx;
+    const double ry2 = ry * ry;
+    const double numerator = std::max(0.0, rx2 * ry2 - rx2 * y1 * y1 - ry2 * x1 * x1);
+    const double denominator = rx2 * y1 * y1 + ry2 * x1 * x1;
+    const double factor = (largeArc == sweep ? -1.0 : 1.0) *
+                          std::sqrt(denominator > 0.0 ? numerator / denominator : 0.0);
+    const double cx1 = factor * (rx * y1 / ry);
+    const double cy1 = factor * (-ry * x1 / rx);
+    const double cx = cosPhi * cx1 - sinPhi * cy1 + (from.x() + to.x()) / 2.0;
+    const double cy = sinPhi * cx1 + cosPhi * cy1 + (from.y() + to.y()) / 2.0;
+
+    const double v1x = (x1 - cx1) / rx;
+    const double v1y = (y1 - cy1) / ry;
+    const double v2x = (-x1 - cx1) / rx;
+    const double v2y = (-y1 - cy1) / ry;
+    const double startAngle = std::atan2(v1y, v1x);
+    double delta = std::atan2(v1x * v2y - v1y * v2x, v1x * v2x + v1y * v2y);
+    if (!sweep && delta > 0.0) delta -= 2.0 * kPi;
+    if (sweep && delta < 0.0) delta += 2.0 * kPi;
+
+    const int steps = std::max(6, static_cast<int>(std::ceil(std::abs(delta) / (kPi / 12.0))));
+    for (int i = 1; i <= steps; ++i) {
+        const double t = startAngle + delta * static_cast<double>(i) / steps;
+        const double ex = rx * std::cos(t);
+        const double ey = ry * std::sin(t);
+        path.lineTo(cx + cosPhi * ex - sinPhi * ey, cy + sinPhi * ex + cosPhi * ey);
+    }
+}
+
+/// Appends one `d` attribute to `path`. Commands are followed without
+/// separators, and extra coordinate pairs after a moveto are implicit line
+/// segments, as SVG specifies.
+void appendPathData(QPainterPath& path, const char* data)
+{
+    PathReader reader(data);
+    QPointF current(0.0, 0.0);
+    QPointF start(0.0, 0.0);
+    QPointF lastControl(0.0, 0.0);
+    bool hasControl = false;
+    char command = '\0';
+
+    while (!reader.atEnd()) {
+        const char letter = reader.letter();
+        if (std::isalpha(static_cast<unsigned char>(letter))) {
+            command = letter;
+            reader.skipLetter();
+        } else if (command == 'M') {
+            command = 'L';
+        } else if (command == 'm') {
+            command = 'l';
+        } else if (command == 'Z' || command == 'z') {
+            return;
+        } else if (command == '\0') {
+            return;
+        }
+
+        const bool relative = std::islower(static_cast<unsigned char>(command)) != 0;
+        double a = 0.0, b = 0.0, c = 0.0, d = 0.0, e = 0.0, f = 0.0;
+
+        switch (std::toupper(static_cast<unsigned char>(command))) {
+            case 'M':
+                if (!reader.number(&a) || !reader.number(&b)) return;
+                current = relative ? current + QPointF(a, b) : QPointF(a, b);
+                path.moveTo(current);
+                start = current;
+                hasControl = false;
+                break;
+            case 'L':
+                if (!reader.number(&a) || !reader.number(&b)) return;
+                current = relative ? current + QPointF(a, b) : QPointF(a, b);
+                path.lineTo(current);
+                hasControl = false;
+                break;
+            case 'H':
+                if (!reader.number(&a)) return;
+                current.setX(relative ? current.x() + a : a);
+                path.lineTo(current);
+                hasControl = false;
+                break;
+            case 'V':
+                if (!reader.number(&a)) return;
+                current.setY(relative ? current.y() + a : a);
+                path.lineTo(current);
+                hasControl = false;
+                break;
+            case 'C': {
+                if (!reader.number(&a) || !reader.number(&b) || !reader.number(&c) ||
+                    !reader.number(&d) || !reader.number(&e) || !reader.number(&f))
+                    return;
+                const QPointF c1 = relative ? current + QPointF(a, b) : QPointF(a, b);
+                const QPointF c2 = relative ? current + QPointF(c, d) : QPointF(c, d);
+                const QPointF end = relative ? current + QPointF(e, f) : QPointF(e, f);
+                path.cubicTo(c1, c2, end);
+                lastControl = c2;
+                hasControl = true;
+                current = end;
+                break;
+            }
+            case 'S': {
+                if (!reader.number(&a) || !reader.number(&b) || !reader.number(&c) ||
+                    !reader.number(&d))
+                    return;
+                const QPointF c1 = hasControl ? current * 2.0 - lastControl : current;
+                const QPointF c2 = relative ? current + QPointF(a, b) : QPointF(a, b);
+                const QPointF end = relative ? current + QPointF(c, d) : QPointF(c, d);
+                path.cubicTo(c1, c2, end);
+                lastControl = c2;
+                hasControl = true;
+                current = end;
+                break;
+            }
+            case 'Q': {
+                if (!reader.number(&a) || !reader.number(&b) || !reader.number(&c) ||
+                    !reader.number(&d))
+                    return;
+                const QPointF c1 = relative ? current + QPointF(a, b) : QPointF(a, b);
+                const QPointF end = relative ? current + QPointF(c, d) : QPointF(c, d);
+                path.quadTo(c1, end);
+                lastControl = c1;
+                hasControl = true;
+                current = end;
+                break;
+            }
+            case 'T': {
+                if (!reader.number(&a) || !reader.number(&b)) return;
+                const QPointF c1 = hasControl ? current * 2.0 - lastControl : current;
+                current = relative ? current + QPointF(a, b) : QPointF(a, b);
+                path.quadTo(c1, current);
+                lastControl = c1;
+                hasControl = true;
+                break;
+            }
+            case 'A': {
+                // rx ry x-axis-rotation large-arc-flag sweep-flag x y
+                double rx = 0.0, ry = 0.0, rotation = 0.0, largeFlag = 0.0, sweepFlag = 0.0;
+                double x = 0.0, y = 0.0;
+                if (!reader.number(&rx) || !reader.number(&ry) || !reader.number(&rotation) ||
+                    !reader.number(&largeFlag) || !reader.number(&sweepFlag) ||
+                    !reader.number(&x) || !reader.number(&y))
+                    return;
+                const QPointF end = relative ? current + QPointF(x, y) : QPointF(x, y);
+                appendArc(path, current, rx, ry, rotation, largeFlag != 0.0, sweepFlag != 0.0, end);
+                current = end;
+                hasControl = false;
+                break;
+            }
+            case 'Z':
+                path.closeSubpath();
+                current = start;
+                hasControl = false;
+                break;
+            default:
+                return;
+        }
+    }
+}
+
+// Lucide 0.469.0 path data, verbatim from the icons of the same names.
+const char* const kSaveData[] = {
+    "M15.2 3a2 2 0 0 1 1.4.6l3.8 3.8a2 2 0 0 1 .6 1.4V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 "
+    "0 0 1 2-2z",
+    "M17 21v-7a1 1 0 0 0-1-1H8a1 1 0 0 0-1 1v7",
+    "M7 3v4a1 1 0 0 0 1 1h7",
+};
+const char* const kPencilData[] = {
+    "M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 "
+    ".623.622l4.353-1.32a2 2 0 0 0 .83-.497z",
+    "m15 5 4 4",
+};
+const char* const kUndoData[] = {
+    "M9 14 4 9l5-5",
+    "M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5a5.5 5.5 0 0 1-5.5 5.5H11",
+};
+const char* const kRedoData[] = {
+    "m15 14 5-5-5-5",
+    "M20 9H9.5A5.5 5.5 0 0 0 4 14.5A5.5 5.5 0 0 0 9.5 20H13",
+};
+const char* const kScanData[] = {
+    "M3 7V5a2 2 0 0 1 2-2h2",
+    "M17 3h2a2 2 0 0 1 2 2v2",
+    "M21 17v2a2 2 0 0 1-2 2h-2",
+    "M7 21H5a2 2 0 0 1-2-2v-2",
+};
+
+}  // namespace
+
+QPainterPath lucidePath(LucideGlyph glyph)
+{
+    const char* const* data = kSaveData;
+    int count = static_cast<int>(sizeof(kSaveData) / sizeof(kSaveData[0]));
+    switch (glyph) {
+        case LucideGlyph::Save:
+            break;
+        case LucideGlyph::Pencil:
+            data = kPencilData;
+            count = static_cast<int>(sizeof(kPencilData) / sizeof(kPencilData[0]));
+            break;
+        case LucideGlyph::Undo:
+            data = kUndoData;
+            count = static_cast<int>(sizeof(kUndoData) / sizeof(kUndoData[0]));
+            break;
+        case LucideGlyph::Redo:
+            data = kRedoData;
+            count = static_cast<int>(sizeof(kRedoData) / sizeof(kRedoData[0]));
+            break;
+        case LucideGlyph::Scan:
+            data = kScanData;
+            count = static_cast<int>(sizeof(kScanData) / sizeof(kScanData[0]));
+            break;
+    }
+
+    QPainterPath path;
+    path.setFillRule(Qt::WindingFill);
+    for (int i = 0; i < count; ++i) appendPathData(path, data[i]);
+    return path;
+}
+
+}  // namespace wb

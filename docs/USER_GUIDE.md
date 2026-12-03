@@ -97,6 +97,15 @@ widgets is worded once, when it is built; the dialog says so instead of pretendi
 Only the interface is translated — the document, its geometry and the project files are the same in
 either language, and a project can be opened, drawn and saved in both.
 
+## The command bar
+
+Directly under the menu bar sits a row of icons for the commands used most often: Save and Save As,
+then Undo and Redo, then Zoom Extents. New and Open are left to the File menu. The icons are from
+[Lucide](https://lucide.dev) and are drawn by the program itself, so there are no image files to go
+missing. Each one is the same action as its menu entry,
+so it carries the same shortcut, name, tooltip and enabled state — Undo and Redo are greyed out
+until there is something to undo.
+
 ## Tools
 
 The tools live on a rounded panel with a light background that floats over the canvas on the left,
@@ -170,8 +179,8 @@ pull still builds the volume; Ctrl does not carry over to the next pull.
 A push that can do neither — move the face, or build a step out of it — is refused, and nothing is
 added to the model: the same goes for a push through the far side of a solid. Hold **Ctrl** for
 those if a new volume is what you want. A refused pull keeps the face grabbed: the status bar says why
-nothing happened, and you can drag back to a distance that fits (or type one) without starting
-again.
+nothing happened, in red rather than the usual grey, and you can drag back to a distance that fits
+(or type one) without starting again.
 
 A face with an opening — the ring left around a shape cut into a solid — pulls up into a collar:
 walls rise on both the outside boundary and around the opening, and the new top keeps the opening.

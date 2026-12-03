@@ -30,6 +30,9 @@ struct Prompt {
     /// A clause that only applies in some states (a Shift lock), translated on
     /// its own and shown after the sentence.
     const char* suffix = nullptr;
+    /// True when the sentence reports a refusal: the action did not happen and
+    /// the shell should say so loudly rather than in the ordinary grey prompt.
+    bool alert = false;
 };
 
 /// Shared behaviour of a drawing tool: it owns a small state machine, never

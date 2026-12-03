@@ -1532,7 +1532,8 @@ void Viewport::emitToolStatus()
 {
     if (tool_ == ToolKind::None) {
         emit toolStatusChanged(tr("Middle-drag to orbit  ·  Shift+middle-drag to pan  ·  "
-                                  "Wheel to zoom"));
+                                  "Wheel to zoom"),
+                               false);
         return;
     }
 
@@ -1577,7 +1578,7 @@ void Viewport::emitToolStatus()
         status += tr("  ·  selection is %1 below the ground")
                       .arg(QString::fromStdString(wb::formatLength(-lowest, unit_)));
     }
-    emit toolStatusChanged(status);
+    emit toolStatusChanged(status, prompt.alert);
 }
 
 bool Viewport::previewMeasurement(const QString& text)
