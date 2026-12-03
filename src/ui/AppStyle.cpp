@@ -3,13 +3,20 @@
 #include <QApplication>
 #include <QString>
 
+#include <algorithm>
+
 namespace {
 
 /// The colours the panels already used, gathered in one place so a menu and a
 /// panel cannot drift apart: #273449 ink, #526176 muted text, #d7dfea borders,
 /// #f7f9fc panels, and the tool palette's blue #3a60a8 with its #dce6f5 hover.
-QString appStyleSheet()
+QString appStyleSheet(int chromeTranslucency)
 {
+    // The bar's background is white at an alpha the preference names, so the
+    // window's own #eef1f6 shows through it by that much.
+    const int transparency = std::clamp(chromeTranslucency, 0, 100);
+    const int barAlpha = 255 - (255 * transparency + 50) / 100;
+
     return QStringLiteral(
         // --- Windows, menus, status bar, tooltips ---------------------------
         "QMainWindow, QDialog { background: #eef1f6; }"
@@ -21,8 +28,11 @@ QString appStyleSheet()
         "QMenu::item:selected { background: #dce6f5; }"
         "QMenu::item:disabled { color: #9aa7b8; }"
         "QMenu::separator { height: 1px; background: #e6ecf4; margin: 4px 8px; }"
-        "QToolBar { background: #ffffff; border: none; border-bottom: 1px solid #e6ecf4;"
-        "  padding: 3px 6px; spacing: 2px; }"
+        // Slightly translucent by default, so the bar reads as a sheet laid over
+        // the window rather than another solid strip; the menus above it stay
+        // opaque. Preferences sets the percentage.
+        "QToolBar { background: rgba(255, 255, 255, %1); border: none;"
+        "  border-bottom: 1px solid #e6ecf4; padding: 3px 6px; spacing: 2px; }"
         "QToolBar::separator { background: #e6ecf4; width: 1px; margin: 5px 6px; }"
         "QToolBar QToolButton { background: transparent; border: 1px solid transparent;"
         "  border-radius: 6px; padding: 3px; }"
@@ -81,12 +91,13 @@ QString appStyleSheet()
         "  min-width: 24px; }"
         "QScrollBar::handle:horizontal:hover { background: #aebdd1; }"
         "QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal { width: 0; }"
-        "QScrollBar::add-page, QScrollBar::sub-page { background: transparent; }");
+        "QScrollBar::add-page, QScrollBar::sub-page { background: transparent; }")
+        .arg(barAlpha);
 }
 
 }  // namespace
 
-void applyAppStyle(QApplication& app)
+void applyAppStyle(QApplication& app, int chromeTranslucency)
 {
-    app.setStyleSheet(appStyleSheet());
+    app.setStyleSheet(appStyleSheet(chromeTranslucency));
 }

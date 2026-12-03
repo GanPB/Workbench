@@ -97,6 +97,12 @@ widgets is worded once, when it is built; the dialog says so instead of pretendi
 Only the interface is translated — the document, its geometry and the project files are the same in
 either language, and a project can be opened, drawn and saved in both.
 
+**Display -> Interface -> Bar translucency** sets how much of what lies behind the command bar and
+the floating tool palette shows through them, as a percentage. At 0 both are solid; the shipped
+value is 20%, which lets a little of what is underneath show without the icons losing contrast. The
+command bar sits on the window's own background, so the effect there is slight; the palette floats
+over the drawing, where the grid is what comes through.
+
 ## The command bar
 
 Directly under the menu bar sits a row of icons for the commands used most often: Save and Save As,

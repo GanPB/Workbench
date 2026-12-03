@@ -15,6 +15,7 @@
 #include <QLabel>
 #include <QListWidget>
 #include <QPushButton>
+#include <QSpinBox>
 #include <QStackedWidget>
 #include <QTableWidget>
 #include <QTableWidgetItem>
@@ -141,11 +142,28 @@ PreferencesDialog::PreferencesDialog(const Settings& current, QWidget* parent)
     cuesRow->addWidget(cues_, 1);
     displayBoxLayout->addLayout(cuesRow);
 
+    // The window furniture rather than the drawing: the two bars can be let
+    // through to what sits behind them, which is the canvas for the palette and
+    // the window for the command bar.
+    auto* interfaceBox = new QGroupBox(tr("Interface"), displayTab);
+    auto* interfaceForm = new QFormLayout(interfaceBox);
+    chromeTranslucency_ = new QSpinBox(interfaceBox);
+    chromeTranslucency_->setRange(0, 80);
+    chromeTranslucency_->setSingleStep(5);
+    chromeTranslucency_->setSuffix(QStringLiteral("%"));
+    chromeTranslucency_->setValue(current.chromeTranslucency);
+    chromeTranslucency_->setObjectName(QStringLiteral("chromeTranslucency"));
+    chromeTranslucency_->setToolTip(
+        tr("How much of what is behind the command bar and the tool palette shows through.\n"
+           "0 draws them solid; higher lets more of the grid show through the palette."));
+    interfaceForm->addRow(tr("Bar translucency:"), chromeTranslucency_);
+
     auto* displayNote = new QLabel(
         tr("These are saved with the camera speeds and key bindings when you press OK."),
         displayTab);
     displayNote->setWordWrap(true);
     displayLayout->addWidget(displayBox);
+    displayLayout->addWidget(interfaceBox);
     displayLayout->addWidget(displayNote);
     displayLayout->addStretch(1);
 
@@ -267,6 +285,7 @@ void PreferencesDialog::restoreDefaults()
     referenceLines_->setChecked(false);
     cursorDot_->setChecked(false);
     if (cues_) cues_->setCurrentIndex(0);
+    if (chromeTranslucency_) chromeTranslucency_->setValue(kDefaultChromeTranslucency);
     if (language_)
         language_->setCurrentIndex(
             language_->findData(wb::languageKey(wb::Language::English)));
@@ -292,6 +311,8 @@ PreferencesDialog::Settings PreferencesDialog::settings() const
     chosen.referenceLines = referenceLines_->isChecked();
     chosen.cursorDot = cursorDot_->isChecked();
     chosen.mutedSelection = cues_ && cues_->currentIndex() == 1;
+    chosen.chromeTranslucency = chromeTranslucency_ ? chromeTranslucency_->value()
+                                                    : kDefaultChromeTranslucency;
     chosen.language = language_ ? language_->currentData().toString() : QStringLiteral("en");
     for (const auto& entry : shortcutEdits_) {
         chosen.shortcuts.append(

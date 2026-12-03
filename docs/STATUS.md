@@ -2,7 +2,7 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
-Last updated: 2026-12-03 (session 147: a label is rewritten in place)
+Last updated: 2026-12-03 (session 149: the bar translucency is a preference)
 Current milestone: **M1–M6 — done**, feature-complete against the v1 scope in PROJECT_GUIDE §2
 The project is version **1.0.0** and has an install and packaging target. The Linux CI run is
 green (confirmed by the user).
@@ -14,7 +14,9 @@ Cheapest useful things first; nothing here is a commitment, and none of it needs
 **Active thread: Windows.** `docs/WINDOWS.md` has the three certain faults (`M_PI` in the kernel and
 in the tools, narrow document paths in `document_io`, and MSVC's code-page reading of the sources —
 all three fixed), the build recipe, why the render check stays on Linux, and the list of what that
-build should report. Nothing there has been compiled on Windows yet.
+build should report. The user built and installed the Windows package and it works (session
+148), so the MSVC build and the NSIS installer are proved; the rest of that document is still worth
+reading before touching the Windows path.
 
 1. **A blend where two fillets meet.** The largest remaining modelling gap: a rounded corner shares
 a face instead of being a rounded patch.
@@ -30,9 +32,77 @@ would not). A per-corner check would be stricter.
 5. **Small move polish.** The status bar could show the height above (or depth below) the grid while
 a move is running, and a drag over the selection's own face lands within a few centimetres of a
 distant aim instead of exactly on it (session 117 limits).
-6. **Prove the Windows installer.** It is configured (session 129) and CI now builds it (session
-140), but no run has produced one yet: the first green `installer` job is the proof. If CPack's
-NSIS step fails, its log is the whole diagnosis.
+
+## Session 149 — the bar translucency is a preference
+
+Session 148's two alphas were constants, so every user got the same amount. The user asked for it to
+be settable, and for it to be tunable on the spot rather than by a rebuild.
+
+- **One number for both bars.** `display/chromeTranslucency` in `QSettings`, a percentage of
+  transparency between 0 (solid) and 100, shipped at 20 (session 148's command bar). `MainWindow::
+  chromeTranslucency_` holds it and `applyChromeTranslucency()` hands it to both surfaces: the
+  command bar, whose background is in the application stylesheet, and the tool palette, which paints
+  its own card. `applyAppStyle` now takes the percentage and builds the `rgba()` itself, so there is
+  no alpha written twice.
+- **The control** is on the Display page under a new **Interface** group: *Bar translucency:* with a
+  `%` suffix, 0-80 in steps of 5, a tooltip that says what it does, and Restore Defaults putting 20
+  back. Accepting Preferences applies it immediately (the application stylesheet is re-set and the
+  palette repainted) as well as saving it.
+- **The tool palette** gained `setSurfaceTranslucency(int)`; its fill alpha is derived from the same
+  formula as the bar's, so 0 is a solid card and 20 lets the grid show as session 148 did. Its 1 px
+  border went back to an opaque pen: an outline that fades with the surface stops marking the edge it
+  exists to mark.
+- **Spanish**: *Interfaz*, *Transparencia de las barras:* and the tooltip are in the table;
+  `docs/USER_GUIDE.md` describes the control.
+
+### Verification
+
+- Build clean, `ctest` 8/8 (`ui_test` constructs the window, so the preference load and the first
+  `applyAppStyle` run in the suite rather than only at start).
+- `QT_QPA_PLATFORM=offscreen ./build/workbench` starts silently, so the generated `rgba()` rule
+  parses.
+
+### Limits
+
+- Not seen on a display: no frame was taken, and whether 0-80 is the right range is a judgement the
+  slider's numbers cannot make.
+- The translucency is applied to the toolbar by re-setting the whole application stylesheet, which
+  repolishes every widget in the window. It happens once when Preferences is accepted, so the cost
+  is not felt, but it is not a targeted restyle.
+- The palette's look over the GL canvas is still untested in the suite: `ui_test` never shows the
+  window, so Qt's compositing of a translucent child over `QOpenGLWidget` is unverified here.
+
+## Session 148 — two bars are slightly translucent
+
+Asked for the bar under the menu bar (save, save as, undo, redo, zoom extents) and the floating tool
+palette to be "a bit translucid". Both were flat opaque white.
+
+- **The command bar.** Its `QToolBar` rule in `AppStyle` is `rgba(255, 255, 255, 204)`, about four
+  fifths opaque, so a little of the window's `#eef1f6` shows through. The menu bar, status bar,
+  bottom strip and buttons keep their opaque backgrounds.
+- **The tool palette.** `ToolPalette::paintEvent` filled its rounded card with `QColor(252, 253,
+  255)`; that is now alpha 216, about 85%, with the 1 px border at alpha 170 so the edge does not
+  read heavier than the surface it outlines. `WA_TranslucentBackground` was already set, so the
+  card blends with the GL canvas behind it instead of being forced opaque.
+
+### Verification
+
+- Build clean, `ctest` 8/8.
+- `QT_QPA_PLATFORM=offscreen ./build/workbench` starts and prints nothing: Qt would emit
+  "Could not parse stylesheet" for a bad `rgba()` value, so the new rule is accepted.
+
+### Limits
+
+- **Not seen on a display** (the user checks the visuals). Whether 216 is the right amount of see-
+  through is a judgement for a frame, not for the source.
+- The command bar sits above the viewport over the window's uniform `#eef1f6`, so its translucency
+  is only a few levels of tint rather than a view of anything; the palette is the one where the grid
+  actually shows through.
+- Nothing renders the palette: `ui_test` builds the window and never shows it, so the compositing of
+  a translucent child over `QOpenGLWidget` is unverified here. If the card turns out solid or black
+  on the user's machine, that composition is the place to look.
+- The Windows package was built, installed and used successfully by the user (confirmed this
+  session); these two alpha values were not re-checked there.
 
 ## Session 147 — a label is rewritten in place
 

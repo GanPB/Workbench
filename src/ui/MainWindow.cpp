@@ -3,6 +3,7 @@
 #include <QAbstractButton>
 #include <QAction>
 #include <QActionGroup>
+#include <QApplication>
 #include <QCloseEvent>
 #include <QComboBox>
 #include <QDebug>
@@ -240,6 +241,17 @@ public:
     {
         setAttribute(Qt::WA_StyledBackground, false);
         setAttribute(Qt::WA_TranslucentBackground, true);
+        setSurfaceTranslucency(kDefaultChromeTranslucency);
+    }
+
+    /// How much of the canvas shows through the card, as a percentage:
+    /// 0 paints it solid. The command bar takes the same number from the same
+    /// preference, so the two bars never disagree.
+    void setSurfaceTranslucency(int percent)
+    {
+        const int transparency = std::clamp(percent, 0, 100);
+        surfaceAlpha_ = 255 - (255 * transparency + 50) / 100;
+        update();
     }
 
 protected:
@@ -251,13 +263,17 @@ protected:
         QPainterPath surface;
         surface.addRoundedRect(QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5), 15.0, 15.0);
 
-        // Opaque, so the tools read as a panel rather than as loose icons over
-        // the grid; the border gives the card an edge even in a flat theme.
-        painter.fillPath(surface, QColor(252, 253, 255));
+        // Mostly opaque, so the tools stay readable as a panel, with as much of
+        // the grid showing through as the preference asks for. The border keeps
+        // an edge in a flat theme.
+        painter.fillPath(surface, QColor(252, 253, 255, surfaceAlpha_));
         painter.setPen(QPen(QColor(110, 124, 146), 1.0));
         painter.setBrush(Qt::NoBrush);
         painter.drawPath(surface);
     }
+
+private:
+    int surfaceAlpha_ = 255;
 };
 
 }  // namespace
@@ -554,6 +570,17 @@ void MainWindow::createMenus()
     helpMenu->addAction(aboutAct_);
 }
 
+void MainWindow::applyChromeTranslucency()
+{
+    // One number, two surfaces. The command bar's background is in the
+    // application stylesheet, so restyling the app is what changes it; the
+    // palette paints its own card, so it takes the value directly.
+    if (auto* app = qobject_cast<QApplication*>(QCoreApplication::instance()))
+        applyAppStyle(*app, chromeTranslucency_);
+    if (toolPalette_)
+        static_cast<ToolPalette*>(toolPalette_)->setSurfaceTranslucency(chromeTranslucency_);
+}
+
 void MainWindow::loadPreferences()
 {
     QSettings settings;
@@ -585,6 +612,17 @@ void MainWindow::loadPreferences()
     // before the widgets are built, so a change takes effect at the next start.
     language_ = settings.value(QStringLiteral("ui/language"), QStringLiteral("en")).toString();
 
+    // The two translucent bars. Applied before the palette exists, which is
+    // harmless: the command bar reads the application stylesheet, and the
+    // palette takes the same number when it is built.
+    chromeTranslucency_ =
+        std::clamp(settings
+                       .value(QStringLiteral("display/chromeTranslucency"),
+                              kDefaultChromeTranslucency)
+                       .toInt(),
+                   0, 100);
+    applyChromeTranslucency();
+
     // Tool keys: one setting per tool, by name. A tool with no saved key keeps
     // its built-in one, so an old settings file still gets a working palette.
     toolShortcuts_.clear();
@@ -610,6 +648,7 @@ void MainWindow::savePreferences() const
     settings.setValue(QStringLiteral("display/referenceLines"), referenceLinesAct_->isChecked());
     settings.setValue(QStringLiteral("display/cursorDot"), cursorDotAct_->isChecked());
     settings.setValue(QStringLiteral("display/mutedSelection"), viewport_->mutedSelection());
+    settings.setValue(QStringLiteral("display/chromeTranslucency"), chromeTranslucency_);
     settings.setValue(QStringLiteral("ui/language"), language_);
 
     for (const ToolEntry& entry : kTools) {
@@ -679,6 +718,7 @@ void MainWindow::editPreferences()
     current.referenceLines = referenceLinesAct_->isChecked();
     current.cursorDot = cursorDotAct_->isChecked();
     current.mutedSelection = viewport_->mutedSelection();
+    current.chromeTranslucency = chromeTranslucency_;
     current.language = language_;
     current.shortcuts = currentToolShortcuts();
     current.defaultShortcuts = defaultToolShortcuts();
@@ -697,6 +737,8 @@ void MainWindow::editPreferences()
     referenceLinesAct_->setChecked(chosen.referenceLines);
     cursorDotAct_->setChecked(chosen.cursorDot);
     viewport_->setMutedSelection(chosen.mutedSelection);
+    chromeTranslucency_ = chosen.chromeTranslucency;
+    applyChromeTranslucency();
     applyToolShortcuts(chosen.shortcuts);
 
     const bool languageChanged = chosen.language != language_;
@@ -756,6 +798,7 @@ void MainWindow::createToolBar()
     // The palette is a floating card over the scene, not a dock column: the
     // viewport keeps the full window width and the tools hover on top of it.
     toolPalette_ = new ToolPalette(viewport_);
+    static_cast<ToolPalette*>(toolPalette_)->setSurfaceTranslucency(chromeTranslucency_);
     toolPalette_->setStyleSheet(QStringLiteral(
         "QToolButton {"
         "  border: none;"

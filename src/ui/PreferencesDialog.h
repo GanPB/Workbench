@@ -6,11 +6,13 @@
 #include <QVector>
 
 #include "render/Camera.h"
+#include "ui/AppStyle.h"
 
 class QCheckBox;
 class QComboBox;
 class QDoubleSpinBox;
 class QKeySequenceEdit;
+class QSpinBox;
 
 /// Options that change how the program feels rather than what the document
 /// contains: camera speeds, the display toggles, and the key each tool answers
@@ -37,6 +39,9 @@ public:
         /// of its cyan. The default keeps the cyan, which leaves the edges on a
         /// selected face readable.
         bool mutedSelection = false;
+        /// How much of the window shows through the command bar and the tool
+        /// palette, as a percentage: 0 draws them solid.
+        int chromeTranslucency = kDefaultChromeTranslucency;
         /// The interface language's stored key ("en", "es"). It only takes
         /// effect the next time the app starts, because the shell's text is fixed
         /// when its widgets are built.
@@ -64,6 +69,7 @@ private:
     QCheckBox* referenceLines_ = nullptr;
     QCheckBox* cursorDot_ = nullptr;
     QComboBox* cues_ = nullptr;
+    QSpinBox* chromeTranslucency_ = nullptr;
     QComboBox* language_ = nullptr;
     QVector<QPair<QString, QKeySequenceEdit*>> shortcutEdits_;
     /// The built-in key per tool, kept so Restore Defaults can put them back.

@@ -9,6 +9,8 @@
 
 #include <cstdint>
 
+#include "ui/AppStyle.h"
+
 class Viewport;
 class QAction;
 class QCloseEvent;
@@ -96,6 +98,10 @@ private:
     /// the application's own organisation and name.
     void loadPreferences();
     void savePreferences() const;
+    /// Hands the stored translucency to the two bars that use it: the command
+    /// bar paints from the application stylesheet, the tool palette from its own
+    /// paintEvent, so both are restyled from the one number.
+    void applyChromeTranslucency();
     /// Applies tool keys to the palette actions and keeps their tooltips in
     /// step. `shortcuts` is (tool name, key sequence) in palette order.
     void applyToolShortcuts(const QVector<QPair<QString, QString>>& shortcuts);
@@ -174,4 +180,9 @@ private:
     /// running window: a widget's text is fixed when the widget is built, so the
     /// change lands at the next start.
     QString language_ = QStringLiteral("en");
+
+    /// How much of what is behind the command bar and the tool palette shows
+    /// through, as a percentage: 0 draws both solid. Read from the settings at
+    /// start, changed in Preferences, and applied to both at once.
+    int chromeTranslucency_ = kDefaultChromeTranslucency;
 };

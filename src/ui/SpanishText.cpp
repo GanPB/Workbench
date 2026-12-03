@@ -271,6 +271,14 @@ const Entry kSpanish[] = {
     {"Face highlight:", "Resalte de caras:", nullptr},
     {"Cyan selection, teal hover", "Cian al seleccionar, verde azulado al pasar", nullptr},
     {"Teal selection, cyan hover", "Verde azulado al seleccionar, cian al pasar", nullptr},
+    {"Interface", "Interfaz", nullptr},
+    {"Bar translucency:", "Transparencia de las barras:", nullptr},
+    {"How much of what is behind the command bar and the tool palette shows through.\n"
+     "0 draws them solid; higher lets more of the grid show through the palette.",
+     "Cuánto de lo que hay detrás de la barra de comandos y de la paleta de herramientas se "
+     "deja ver.\n0 las dibuja opacas; más alto deja ver más la cuadrícula a través de la "
+     "paleta.",
+     nullptr},
     {"Which palette colour fills a selected face. The muted teal is the strongest contrast\n"
      "against the model, but the edges drawn over a selected face read less clearly under it.",
      "Qué color de la paleta rellena una cara seleccionada. El verde azulado apagado es el mayor\n"
