@@ -236,7 +236,9 @@ RenderMesh triangulate(const Mesh& mesh)
         const Vec3 normal = mesh.faceNormal(face);
         const bool hasColor = mesh.hasFaceColor(face);
         const Vec3 color = hasColor ? mesh.faceColor(face) : Vec3(1.0);
-        const float finish = mesh.faceFinish(face) == FaceFinish::Wood ? 1.0f : 0.0f;
+        // The finish enum's value is the code the shader branches on; Plain is
+        // zero, so an unfilled face needs no special case.
+        const float finish = static_cast<float>(static_cast<int>(mesh.faceFinish(face)));
 
         // Orthonormal basis in the face plane with u x v == normal, so a
         // counter-clockwise 2D polygon maps back to the outward winding.

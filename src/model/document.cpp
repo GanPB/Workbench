@@ -1623,6 +1623,49 @@ bool Document::clearFaceColors(const std::vector<int>& faces)
     return true;
 }
 
+bool Document::applyMaterial(const std::vector<int>& faces, const Material& material)
+{
+    std::vector<int> ids;
+    for (int face : faces) {
+        const int id = mesh_.faceId(face);
+        if (id >= 0 && std::find(ids.begin(), ids.end(), id) == ids.end()) ids.push_back(id);
+    }
+    if (ids.empty()) return false;
+
+    const Snapshot before = snapshot();
+    bool changed = false;
+    for (int id : ids) {
+        const int face = mesh_.faceIndexById(id);
+        if (face < 0) continue;
+
+        const bool hadColor = mesh_.hasFaceColor(face);
+        const bool hadFinish = mesh_.faceFinish(face) != FaceFinish::Plain;
+        switch (material.kind) {
+        case Material::Kind::None:
+            if (!hadColor && !hadFinish) continue;
+            mesh_.clearFaceColor(face);
+            mesh_.setFaceFinish(face, FaceFinish::Plain);
+            break;
+        case Material::Kind::Color:
+            if (hadColor && mesh_.faceColor(face) == material.color && !hadFinish) continue;
+            mesh_.setFaceColor(face, material.color);
+            mesh_.setFaceFinish(face, FaceFinish::Plain);
+            break;
+        case Material::Kind::Finish:
+            if (mesh_.faceFinish(face) == material.finish && !hadColor) continue;
+            mesh_.setFaceFinish(face, material.finish);
+            mesh_.clearFaceColor(face);
+            break;
+        }
+        changed = true;
+    }
+    if (!changed) return false;
+
+    record(before);
+    touch();
+    return true;
+}
+
 int Document::closeLoops()
 {
     int created = 0;

@@ -277,6 +277,7 @@ Viewport::Viewport(QWidget* parent)
       polygonTool_(document_, 6, "Polygon"),
       arcTool_(document_),
       eraserTool_(document_),
+      paintTool_(document_),
       pushPullTool_(document_),
       offsetTool_(document_),
       filletTool_(document_)
@@ -870,6 +871,7 @@ void Viewport::resetToolActions()
     polygonTool_.activate();
     arcTool_.activate();
     eraserTool_.activate();
+    paintTool_.activate();
     pushPullTool_.activate();
     offsetTool_.activate();
     filletTool_.activate();
@@ -901,6 +903,8 @@ std::vector<int> Viewport::hoverFaces() const
         add(offsetTool_.highlightFace());
     else if (tool_ == ToolKind::Eraser)
         add(eraserTool_.highlightFace());
+    else if (tool_ == ToolKind::Paint)
+        add(paintTool_.highlightFace());
 
     return faces;
 }
@@ -1235,6 +1239,7 @@ void Viewport::hoverTool(const QPointF& position)
         case ToolKind::Arc: arcTool_.hover(query); break;
         case ToolKind::Polygon: polygonTool_.hover(query); break;
         case ToolKind::Eraser: eraserTool_.hover(query); break;
+        case ToolKind::Paint: paintTool_.hover(query); break;
         case ToolKind::PushPull: pushPullTool_.hover(query); break;
         case ToolKind::Offset: offsetTool_.hover(query); break;
         case ToolKind::Fillet: filletTool_.hover(query); break;
@@ -1728,6 +1733,7 @@ void Viewport::emitToolStatus()
         case ToolKind::Circle: prompt = circleTool_.prompt(unit_); break;
         case ToolKind::Polygon: prompt = polygonTool_.prompt(unit_); break;
         case ToolKind::Eraser: prompt = eraserTool_.prompt(unit_); break;
+        case ToolKind::Paint: prompt = paintTool_.prompt(); break;
         case ToolKind::PushPull: prompt = pushPullTool_.prompt(unit_); break;
         case ToolKind::Offset: prompt = offsetTool_.prompt(unit_); break;
         case ToolKind::Fillet: prompt = filletTool_.prompt(unit_); break;
@@ -1889,6 +1895,7 @@ bool Viewport::previewMeasurement(const QString& text)
         case ToolKind::Arc:
         case ToolKind::Select:
         case ToolKind::Eraser:
+        case ToolKind::Paint:
         case ToolKind::None:
             return false;
     }
@@ -2228,6 +2235,7 @@ void Viewport::mousePressEvent(QMouseEvent* event)
             case ToolKind::Arc: changed = arcTool_.click(query); break;
             case ToolKind::Polygon: changed = polygonTool_.click(query); break;
             case ToolKind::Eraser: changed = eraserTool_.click(query); break;
+            case ToolKind::Paint: changed = paintTool_.click(query); break;
             case ToolKind::PushPull: changed = pushPullTool_.click(query); break;
             case ToolKind::Offset: changed = offsetTool_.click(query); break;
             case ToolKind::Fillet: changed = filletTool_.click(query); break;
@@ -2706,7 +2714,7 @@ void Viewport::contextMenuEvent(QContextMenuEvent* event)
             QAction* woodAction = menu.addAction(tr("Wood Finish"));
             connect(woodAction, &QAction::triggered, this, [this] {
                 if (document_.setFaceFinishes(document_.selection().faces,
-                                              wb::FaceFinish::Wood)) {
+                                              wb::FaceFinish::Oak)) {
                     rebuildModel();
                     updateOverlay();
                     update();

@@ -2,6 +2,106 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
+## Session 188 — wood that reads as a board
+
+The four wood finishes were flat colour fields with rings around a world axis. The shader now
+models a slab cut off-centre from a log, so the rings reach the face as **cathedral arcs** whose
+spacing wanders along the length, with **sparse knots** (dark eyes and halos on a 0.8 m cell grid),
+**pores stretched along the board** instead of isotropic noise, and **end grain** on faces cut
+across the log, where the rings close around the pith. Species still set the two tones; they also
+set ring spacing and how strongly the figure wanders (pine broad and lively, mahogany tight and
+calm). The panel's wood samples gained a third grain line and a knot so they match.
+
+**Verification:** build clean; `ctest` 8/8, including `render_smoke`'s oak (warm, varied) and walnut
+(darker) samples. `ui_test` and `io_test` are unchanged and still pass.
+
+**Limits:** no display review, so the grain and knots are sampled, not judged by eye.
+
+## Session 187 — pattern materials, and the palette shows the tool it started
+
+- **A Patterns category** in the materials card: **Checker** (charcoal/bone tiles), **Stripes**
+  (diagonal teal on cream) and **Herringbone** (diagonal parquet with dark seams). All three are
+  procedural and laid out on the face's own plane via `faceUv`, like the brick, so a pattern stays
+  square on walls and floors.
+- `FaceFinish` gained `Checker`, `Stripes` and `Herringbone` at the end, so the earlier codes the
+  shader branches on do not move. The file format is version 10 and writes them by name.
+- **The floating palette now follows a programmatic tool change.** Selecting a swatch activates
+  Paint, and `activateTool` now checks the matching palette action, so the bucket is shown as the
+  running tool instead of only being the one receiving clicks.
+
+**Verification:** build clean; `ctest` 8/8. `ui_test` clicks a pattern swatch, checks the face took
+it and that Paint is both running and reflected in the palette; `io_test` round-trips a checker
+finish; `render_smoke` renders a checker face and requires both its light and dark tones.
+
+**Limits:** no display review, so the patterns have been sampled but not judged by eye.
+
+## Session 186 — wood species, and a swatch picks up the bucket
+
+- **The materials panel gained a Wood category** with four species: Oak, Walnut, Pine and
+  Mahogany, each a procedural board with its own tone and grain spacing in the shader. Surfaces
+  (Plain, Brick, Concrete) is its own category now, so the card reads Colors / Wood / Surfaces.
+- **`FaceFinish::Wood` became `FaceFinish::Oak`**, with Walnut, Pine and Mahogany added. The file
+  format is version 9 and writes the species by name; a version 7 or 8 file's `wood` reads as oak,
+  so nothing is lost.
+- **Choosing any swatch now activates the Paint tool**, so the next face clicked takes the material
+  just chosen. The bucket also moved to the end of the floating palette, after Text, instead of
+  sitting third after the eraser.
+
+**Verification:** build clean with no warnings; `ctest` 8/8. `ui_test` checks the wood species and
+that an oak click leaves the Paint tool running; `render_smoke` draws a walnut face and checks it
+is warm but darker than the oak, alongside the existing oak, brick and concrete samples; `io_test`
+round-trips a brick finish and tools_test still covers material replacement.
+
+**Limits:** not judged on a display. The face right-click menu still offers a single **Wood
+Finish**, which now means oak.
+
+## Session 185 — a paint tool, a materials palette, and one side card at a time
+
+The Fill texture work reached its next shape: instead of two choices (Plain/Wood), the card is now a
+materials palette with categories, and a Paint tool applies the chosen swatch to faces.
+
+- **`Material`** (`model/document.h`) is a flat colour, a procedural finish, or nothing. A face shows
+  one or the other, so `Document::applyMaterial` sets the chosen one and clears the other in **one
+  undo step**. Plain clears both. `FaceFinish` gained `Brick` and `Concrete`; their enum values are
+  the codes packed into `triangleFinishes`, so `Plain` stays zero and the shader branches on the
+  number.
+- **The Paint tool** (bucket, default key B) clicks a face and fills it with the shell's active
+  material. It follows the same point-acquisition/pick path as the eraser and is Qt-free.
+- **The panel is now Materials**, with **Colors** (eight flat swatches) and **Textures** (Plain,
+  Wood, Brick, Concrete) and painted samples. A swatch click fills the selection and arms the Paint
+  tool; swatches stay enabled with nothing selected so a paint colour can be chosen up front. The
+  status line reports the selection's material, or "Mixed materials".
+- **One side card at a time**: opening Properties, Groups & Components or Materials closes whichever
+  of the other two is open, using the explicit hidden state so it also holds before the window is
+  shown.
+- **Renderer**: brick courses (normal-projected axes, offset rows, mortar) and concrete (fbm body and
+  pores) are procedural functions of world position like the wood. The file format is version 8 and
+  writes each finish by name; older files still load.
+- Spanish covers the new strings and the tool name (Pintar), and the guide's finish section is now
+  "Filling faces with materials".
+
+**Verification:** build clean with no warnings; `ctest` 8/8. `tools_test` checks that a colour and a
+finish replace each other and that Plain clears both; `io_test` round-trips a brick finish; `ui_test`
+checks the colour/texture swatches, brick application, and that opening Materials closes Properties;
+`render_smoke` now draws brick and concrete faces and samples them (warm mortar courses; neutral,
+varied concrete).
+
+**Limits:** no display review this session, so the palette's layout and the new textures have not
+been judged by eye — only sampled and compiled. The face right-click menu still uses the older
+`setFaceColors`/`setFaceFinishes`, which can leave both a colour and a finish on one face; the panel
+and Paint tool do not.
+
+## Session 184 — the tool palette's glyphs follow the theme
+
+The floating tool card's icons kept a fixed dark stroke (52, 58, 70) from before the themes, so on
+the dark theme they were dark ink on the dark card and nearly disappeared. `toolIcon` now paints with
+`uiColors().icon`, the same ink the command bar, side rail and side-panel buttons already use: dark
+on the light card, light (219, 227, 240) on the dark one. `refreshIcons` already ran on a live theme
+change, so the palette repaints with the rest of the chrome and no new wiring was needed.
+
+**Verification:** build clean with no warnings; `ui_test` passes. Not checked on a display: the
+contrast of the repainted glyphs against the translucent dark card.
+
 ## Session 183 — the finish gets a card of its own
 
 The wood finish could only be reached from the face context menu, which is the wrong place for

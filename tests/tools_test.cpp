@@ -3482,11 +3482,42 @@ void coplanarOverlapAndSpanningLine()
     check(spanned.undo(), "the colour change is undoable");
     check(!spanned.mesh().hasFaceColor(0), "undo clears the colour");
 
-    check(spanned.setFaceFinishes({0}, wb::FaceFinish::Wood), "a wood finish is applied");
-    check(spanned.mesh().faceFinish(0) == wb::FaceFinish::Wood,
+    check(spanned.setFaceFinishes({0}, wb::FaceFinish::Oak), "a wood finish is applied");
+    check(spanned.mesh().faceFinish(0) == wb::FaceFinish::Oak,
           "the finish round-trips through the document");
     check(spanned.undo(), "the finish change is undoable");
     check(spanned.mesh().faceFinish(0) == wb::FaceFinish::Plain, "undo clears the finish");
+
+    // The paint tool's material: a finish and a colour are alternatives, so
+    // applying one clears the other, and Plain clears both.
+    check(spanned.applyMaterial({0}, wb::Material::finishOf(wb::FaceFinish::Brick)),
+          "a brick finish is applied through the paint material");
+    check(spanned.mesh().faceFinish(0) == wb::FaceFinish::Brick,
+          "the brick finish is on the face");
+    check(spanned.undo(), "the paint step is undoable");
+    check(spanned.mesh().faceFinish(0) == wb::FaceFinish::Plain,
+          "undo clears the painted finish");
+
+    const wb::Vec3 red(0.8, 0.2, 0.2);
+    check(spanned.applyMaterial({0}, wb::Material::colorOf(red)),
+          "a colour is applied through the paint material");
+    check(spanned.mesh().hasFaceColor(0) && spanned.mesh().faceColor(0) == red,
+          "the painted colour is on the face");
+    check(spanned.mesh().faceFinish(0) == wb::FaceFinish::Plain,
+          "a colour leaves no finish behind");
+    check(spanned.applyMaterial({0}, wb::Material::finishOf(wb::FaceFinish::Oak)),
+          "a finish can replace the colour");
+    check(!spanned.mesh().hasFaceColor(0) &&
+              spanned.mesh().faceFinish(0) == wb::FaceFinish::Oak,
+          "a finish clears the colour");
+    check(spanned.applyMaterial({0}, wb::Material::none()), "Plain clears the material");
+    check(!spanned.mesh().hasFaceColor(0) &&
+              spanned.mesh().faceFinish(0) == wb::FaceFinish::Plain,
+          "Plain leaves a bare face");
+    check(spanned.undo(), "undo restores the finish");
+    check(spanned.mesh().faceFinish(0) == wb::FaceFinish::Oak &&
+              !spanned.mesh().hasFaceColor(0),
+          "undo puts the previous material back");
 }
 
 /// The arc tool samples a three-point arc into a polyline, and labels can be

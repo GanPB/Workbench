@@ -2,30 +2,34 @@
 
 #include <QWidget>
 
-#include "kernel/mesh.h"
+#include <utility>
+#include <vector>
+
+#include "model/document.h"
 
 class QLabel;
 class QPushButton;
 class QButtonGroup;
 
-namespace wb {
-class Document;
-}
-
-/// Floating card that finishes the selected faces: plain, or a procedural wood
-/// plank. It reads the selection from the document and reports the chosen
-/// finish back to the shell, which owns the undo step and the redraw; the panel
-/// itself only says what is selected and what it already carries.
+/// Floating card that fills the selected faces with a material, and chooses the
+/// material the Paint tool applies. The swatches are grouped into Colors and
+/// Textures: one flat list of every colour and finish would not say what the
+/// user is looking at. The card reads the selection's materials and reports the
+/// chosen one back to the shell, which owns the undo step and the redraw.
 class FinishPanel : public QWidget {
     Q_OBJECT
 
 public:
     explicit FinishPanel(QWidget* parent = nullptr);
 
-    /// Reads the selection's finishes and matches the buttons to them: one
-    /// checked when every selected face agrees, none when they differ. A
-    /// selection with no faces disables both buttons.
+    /// Reads the selection and says what it carries. The checked swatch stays
+    /// the active material rather than following the selection: the paint tool
+    /// keeps its chosen material when the selection moves on.
     void setDocument(const wb::Document& document);
+
+    /// Checks the swatch for `material`, which is what the Paint tool applies.
+    void setActiveMaterial(const wb::Material& material);
+    wb::Material activeMaterial() const { return active_; }
 
     /// Rebuilds the panel's own stylesheet from the active theme's colours, so a
     /// theme change reaches a card that styled itself when it was built.
@@ -33,15 +37,19 @@ public:
 
 signals:
     void collapseRequested();
-    /// The user asked for every selected face to take `finish`.
-    void finishRequested(wb::FaceFinish finish);
+    /// The user asked for every selected face to take `material`, and for the
+    /// Paint tool to use it from now on.
+    void materialRequested(wb::Material material);
 
 private:
     void applyStyle();
+    QPushButton* addSwatch(const QString& objectName, const QString& text,
+                           const wb::Material& material, const QString& tooltip);
+    void checkOnly(const wb::Material& material);
 
     QLabel* status_ = nullptr;
     QLabel* hint_ = nullptr;
-    QPushButton* plainButton_ = nullptr;
-    QPushButton* woodButton_ = nullptr;
     QButtonGroup* choices_ = nullptr;
+    std::vector<std::pair<wb::Material, QPushButton*>> swatches_;
+    wb::Material active_;
 };

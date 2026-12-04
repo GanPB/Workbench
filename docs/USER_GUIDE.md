@@ -587,24 +587,39 @@ A line that follows a world axis is drawn in that axis's colour — red for X, g
 Z — whether the axis came from inference, a Shift lock, or a typed length. Any other direction
 stays in the normal ink colour.
 
-## Finishing a face
+## Filling faces with materials
 
-Right-click chosen faces and pick **Wood Finish** to give them a plank surface, or **Plain Finish** to
-take it away. Each is one undo step, and the finish is separate from the face's colour: a face can
-carry both, and the finish is what shows.
+The **Materials** panel — the right-hand rail's third icon, or **View ▸ Materials** — holds the
+fill choices in four categories. **Colors** is a flat palette; **Wood** has four boards (**Oak**,
+**Walnut**, **Pine** and **Mahogany**); **Surfaces** offers **Plain**, **Brick** and **Concrete**;
+**Patterns** adds **Checker**, **Stripes** and **Herringbone**.
+Click a swatch to fill the whole selection in one undo step. That click also switches to the
+**Paint** tool (B), so the next face clicked is filled with the same material — a colour or texture
+can be painted face by face without choosing it again.
 
-The same two choices are in the **Finish** panel, the card under Properties and Groups & Components
-that the right-hand rail's third icon opens (or **View ▸ Finish**). It works on the whole selection
-at once, so selecting a solid or a collection's faces and clicking **Wood** finishes all of them in
-one step; the line under the buttons says what is selected and what it already carries, and reads
-"Mixed finishes" when the faces disagree.
+A colour and a texture are alternatives: filling a face with one clears the other, so the material
+shown as checked is exactly what the face is drawn with. **Plain** clears both and returns the face
+to the model's own grey. The line under the swatches says what the selection carries, or "Mixed
+materials" when its faces disagree.
 
-The wood is drawn procedurally from the model's own coordinates rather than from a picture. That is
-what makes it read as one piece: the grain is a single field in space, so it runs continuously across
-the faces of a solid instead of starting again on each face, and the grain lines follow one board
-direction across the whole object. Two boxes in different places therefore look like two different
-boards. Nothing is stored as an image — the file records only which faces are finished, so it is a
-few bytes per face and comes back identical.
+The textures are drawn procedurally from the model's own coordinates rather than from pictures. That
+is what makes one object read as one piece: the grain, brick courses or concrete grain are single
+fields in space, so they run continuously across the faces of a solid instead of starting again on
+each face. The woods are boards cut off-centre from a shared log, so the growth rings arrive as
+cathedral arcs, with a slow wander, the occasional knot, and fine pores stretched along the board;
+a face cut across the log shows end grain instead, its rings closing around the pith. Each species
+sets its own tone, ring spacing and figure — walnut tight and dark, pine broad and pale, oak
+mid-brown, mahogany deep red — so two boxes in different places look like two different boards.
+Brick keeps its courses level and offset on walls and floors alike, and the checker, stripe and
+herringbone patterns are laid out on the face's own plane, so they stay square rather than stretching
+along one world axis. Nothing is stored as an image — the file records only which material each face
+carries, so it is a few bytes per face and comes back identical.
+
+Only one of **Properties**, **Groups & Components** and **Materials** is open at a time: opening
+one minimizes the other, so the right-hand column always shows the card just asked for.
+
+The older **Wood Finish** and **Plain Finish** commands are still in the face right-click menu, and
+the face-colour commands beside them.
 
 ## Measurements and units
 

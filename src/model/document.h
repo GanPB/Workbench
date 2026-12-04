@@ -72,6 +72,42 @@ struct Group {
 /// component membership is kept separate from ordinary groups.
 using Component = Group;
 
+/// What the paint tool puts on a face: a flat colour, one of the procedural
+/// finishes, or nothing at all. A face carries one of them, never both, so the
+/// palette's checked swatch always names what the face is drawn with.
+struct Material {
+    enum class Kind { None, Color, Finish };
+
+    Kind kind = Kind::None;
+    Vec3 color{1.0};
+    FaceFinish finish = FaceFinish::Plain;
+
+    static Material none() { return {}; }
+    static Material colorOf(const Vec3& value)
+    {
+        Material material;
+        material.kind = Kind::Color;
+        material.color = value;
+        return material;
+    }
+    static Material finishOf(FaceFinish value)
+    {
+        Material material;
+        material.kind = Kind::Finish;
+        material.finish = value;
+        return material;
+    }
+
+    bool operator==(const Material& other) const
+    {
+        if (kind != other.kind) return false;
+        if (kind == Kind::Color) return color == other.color;
+        if (kind == Kind::Finish) return finish == other.finish;
+        return true;
+    }
+    bool operator!=(const Material& other) const { return !(*this == other); }
+};
+
 /// The model: owns the mesh and records every change with a revision number so
 /// the viewport can rebuild its buffers only when something actually moved.
 class Document {
@@ -110,10 +146,16 @@ public:
     bool setFaceColors(const std::vector<int>& faces, const Vec3& color);
     bool clearFaceColors(const std::vector<int>& faces);
 
-    /// Per-face finish, as one undo step. A wood face is a procedural plank drawn
-    /// from its world position, so the faces of one solid read as one piece
-    /// however they were selected. `FaceFinish::Plain` clears it.
+    /// Per-face finish, as one undo step. A finished face is a procedural
+    /// surface drawn from its world position, so the faces of one solid read as
+    /// one piece however they were selected. `FaceFinish::Plain` clears it.
     bool setFaceFinishes(const std::vector<int>& faces, FaceFinish finish);
+
+    /// Applies one material to the given faces as a single undo step: the paint
+    /// tool's fill, and what a click on a palette swatch does to the selection.
+    /// A colour clears any finish and a finish clears any colour, so a face shows
+    /// exactly what the palette says. `Material::none()` clears both.
+    bool applyMaterial(const std::vector<int>& faces, const Material& material);
 
     /// Push/pull: extrudes `face` along its normal. Returns the new face index,
     /// or -1 when nothing changed. When the face is stitched to neighbours they

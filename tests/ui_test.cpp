@@ -366,39 +366,109 @@ int main(int argc, char** argv)
                   "the live switch restyles the finish panel");
     }
 
-    // The finish card under the side panels: closed until asked for, and the two
-    // choices act on the whole selection as one step when they are used.
+    // The materials card under the side panels: closed until asked for, grouped
+    // into colours and textures, and each choice acts on the whole selection as
+    // one step when it is used.
     {
         FinishPanel* finish = window.findChild<FinishPanel*>();
         auto* plain = finish ? finish->findChild<QPushButton*>(QStringLiteral("finishPlain"))
                              : nullptr;
-        auto* wood = finish ? finish->findChild<QPushButton*>(QStringLiteral("finishWood"))
+        auto* oak = finish
+                        ? finish->findChild<QPushButton*>(QStringLiteral("materialOak"))
+                        : nullptr;
+        auto* walnut = finish
+                           ? finish->findChild<QPushButton*>(QStringLiteral("materialWalnut"))
+                           : nullptr;
+        auto* brick = finish
+                          ? finish->findChild<QPushButton*>(QStringLiteral("materialBrick"))
+                          : nullptr;
+        auto* concrete = finish
+                             ? finish->findChild<QPushButton*>(QStringLiteral("materialConcrete"))
+                             : nullptr;
+        auto* color = finish
+                          ? finish->findChild<QPushButton*>(QStringLiteral("materialColor0"))
+                          : nullptr;
+        auto* pattern = finish
+                            ? finish->findChild<QPushButton*>(QStringLiteral("materialChecker"))
                             : nullptr;
-        check(plain != nullptr && wood != nullptr, "the finish panel offers plain and wood");
-        if (plain && wood) {
-            check(!finish->isVisible(), "the finish panel starts closed");
-            check(!wood->isEnabled(), "with nothing selected there is nothing to finish");
+        check(plain != nullptr && oak != nullptr && walnut != nullptr && brick != nullptr &&
+                  concrete != nullptr && color != nullptr && pattern != nullptr,
+              "the materials panel offers plain, wood species, surfaces, patterns and colours");
+        if (plain && oak && walnut && brick && concrete && color && pattern) {
+            check(!finish->isVisible(), "the materials panel starts closed");
+            check(oak->isEnabled(), "a swatch can be chosen before anything is selected");
 
             wb::Document& model = window.viewport()->document();
             check(model.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(1.0, 0.0, 0.0),
                                     wb::Vec3(1.0, 1.0, 0.0), wb::Vec3(0.0, 1.0, 0.0)}),
-                  "a face is drawn for the finish panel");
+                  "a face is drawn for the materials panel");
             window.viewport()->selectFaces({0});
             finish->setDocument(model);
-            check(wood->isEnabled(), "a selected face can be finished");
-            check(plain->isChecked() && !wood->isChecked(), "a fresh face reads as plain");
+            check(oak->isEnabled(), "a selected face can be filled");
+            check(plain->isChecked() && !oak->isChecked(), "a fresh face reads as plain");
 
-            wood->click();
-            check(model.mesh().faceFinish(0) == wb::FaceFinish::Wood,
-                  "clicking Wood finishes the selected face");
-            check(wood->isChecked() && !plain->isChecked(),
+            oak->click();
+            check(model.mesh().faceFinish(0) == wb::FaceFinish::Oak,
+                  "clicking Oak finishes the selected face");
+            check(oak->isChecked() && !plain->isChecked(),
                   "the panel shows the finish it just applied");
+            check(window.viewport()->tool() == ToolKind::Paint,
+                  "choosing a swatch activates the Paint tool");
+            QAction* paintAction = nullptr;
+            for (QToolButton* button : window.findChildren<QToolButton*>()) {
+                if (button->defaultAction() &&
+                    button->defaultAction()->text() == QStringLiteral("Paint"))
+                    paintAction = button->defaultAction();
+            }
+            check(paintAction != nullptr, "the floating palette has a Paint action");
+            if (paintAction)
+                check(paintAction->isChecked(),
+                      "the floating palette shows Paint as the running tool");
+
+            brick->click();
+            check(model.mesh().faceFinish(0) == wb::FaceFinish::Brick,
+                  "clicking Brick replaces the finish with brickwork");
+            check(brick->isChecked() && !oak->isChecked(),
+                  "the panel checks the brick swatch");
+
+            pattern->click();
+            check(model.mesh().faceFinish(0) == wb::FaceFinish::Checker,
+                  "clicking a pattern fills the selection with it");
+            check(pattern->isChecked() && !brick->isChecked(),
+                  "the panel checks the pattern swatch");
+            check(window.viewport()->tool() == ToolKind::Paint,
+                  "the Paint tool stays the running tool after a pattern click");
 
             plain->click();
             check(model.mesh().faceFinish(0) == wb::FaceFinish::Plain,
-                  "clicking Plain clears the finish");
-            check(plain->isChecked() && !wood->isChecked(),
+                  "clicking Plain clears the fill");
+            check(plain->isChecked() && !pattern->isChecked(),
                   "the panel goes back to plain");
+        }
+    }
+
+    // Only one side card is open at a time: opening one puts the others away.
+    {
+        const auto actionText = [&window](const QString& text) -> QAction* {
+            for (QAction* action : window.findChildren<QAction*>()) {
+                if (action->text() == text) return action;
+            }
+            return nullptr;
+        };
+        QAction* propertiesAction = actionText(QStringLiteral("&Properties"));
+        QAction* materialsAction = actionText(QStringLiteral("&Materials"));
+        auto* propertiesPanel = window.findChild<PropertiesPanel*>();
+        auto* finishPanel = window.findChild<FinishPanel*>();
+        check(propertiesAction != nullptr && materialsAction != nullptr,
+              "the side cards have menu actions");
+        if (propertiesAction && materialsAction && propertiesPanel && finishPanel) {
+            propertiesAction->setChecked(true);
+            check(propertiesPanel->isVisibleTo(&window), "Properties opens");
+            materialsAction->setChecked(true);
+            check(propertiesPanel->isVisibleTo(&window) == false,
+                  "opening Materials closes Properties");
+            check(finishPanel->isVisibleTo(&window), "Materials opens");
+            materialsAction->setChecked(false);
         }
     }
     window.setInterfaceTheme(ThemeChoice::Light);

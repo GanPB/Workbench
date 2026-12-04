@@ -844,6 +844,36 @@ private:
     std::vector<Vec3> preview_;
 };
 
+/// Paint: the fill tool. Click a face to give it the palette's active material;
+/// a colour clears any finish and a finish clears any colour, so the face shows
+/// exactly the swatch that was chosen. The material is set by the shell from the
+/// materials panel, not by the tool, so the tool stays Qt-free.
+class PaintTool {
+public:
+    explicit PaintTool(Document& document) : document_(document) {}
+
+    void activate();
+    void cancel() { activate(); }
+
+    void setMaterial(const Material& material) { material_ = material; }
+    const Material& material() const { return material_; }
+
+    void hover(const InferQuery& query);
+    /// Fills the face under the cursor. Returns true when the model changed.
+    bool click(const InferQuery& query);
+
+    /// The face the tool would fill: the one under the cursor.
+    int highlightFace() const { return hoveredFace_; }
+    Prompt prompt() const;
+
+private:
+    void findFace(const InferQuery& query);
+
+    Document& document_;
+    Material material_;
+    int hoveredFace_ = -1;
+};
+
 /// Push/pull: click a face, move along its normal, then click again or type a
 /// distance. The face keeps its outward normal, so the result is an open box:
 /// the moved face plus a side wall on every boundary edge.

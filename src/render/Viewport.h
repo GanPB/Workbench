@@ -33,6 +33,7 @@ enum class ToolKind {
     Offset,
     Fillet,
     TapeMeasure,
+    Paint,
     Text
 };
 
@@ -80,6 +81,9 @@ public:
     /// metres, so changing this never moves anything.
     wb::Unit unit() const { return unit_; }
     void setUnit(wb::Unit unit);
+
+    /// The material the Paint tool applies, chosen in the materials panel.
+    void setPaintMaterial(const wb::Material& material) { paintTool_.setMaterial(material); }
 
     /// X-ray drawing: glassy faces with every edge of the model visible.
     bool xray() const { return xray_; }
@@ -276,6 +280,7 @@ private:
     wb::CircleTool polygonTool_;
     wb::ArcTool arcTool_;
     wb::EraserTool eraserTool_;
+    wb::PaintTool paintTool_;
     wb::PushPullTool pushPullTool_;
     wb::OffsetTool offsetTool_;
     wb::FilletTool filletTool_;

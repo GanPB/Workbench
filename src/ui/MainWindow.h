@@ -9,6 +9,7 @@
 
 #include <cstdint>
 
+#include "model/document.h"
 #include "ui/AppStyle.h"
 #include "ui/PreferencesDialog.h"
 
@@ -152,6 +153,10 @@ private:
     PropertiesPanel* propertiesPanel_ = nullptr;
     CollectionsPanel* collectionsPanel_ = nullptr;
     FinishPanel* finishPanel_ = nullptr;
+    /// The material the Paint tool applies and the materials panel shows as
+    /// checked. Kept by the shell so switching tools or documents does not lose
+    /// the user's choice.
+    wb::Material activeMaterial_;
     /// The icon rail on the right that reopens the side panels.
     QFrame* sidePalette_ = nullptr;
     /// The floating tool palette, a child of the viewport so it overlays the

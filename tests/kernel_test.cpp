@@ -933,8 +933,8 @@ void testSplittingAFaceWithAnInnerLoop()
 
     // The finish rides on the same stable id, and setting it back to Plain is
     // what clears it.
-    mesh.setFaceFinish(innerFace, wb::FaceFinish::Wood);
-    check(mesh.faceFinish(innerFace) == wb::FaceFinish::Wood,
+    mesh.setFaceFinish(innerFace, wb::FaceFinish::Oak);
+    check(mesh.faceFinish(innerFace) == wb::FaceFinish::Oak,
           "the inner face remembers its finish");
     mesh.setFaceFinish(innerFace, wb::FaceFinish::Plain);
     check(mesh.faceFinish(innerFace) == wb::FaceFinish::Plain,

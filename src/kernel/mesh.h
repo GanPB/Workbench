@@ -29,13 +29,25 @@ enum class FilletRefusal {
     RebuildFailed
 };
 
-/// What a face is finished with, beside its flat colour. `Wood` is drawn by the
-/// renderer as a procedural plank: the figure is a function of world position,
-/// so the faces of one solid share it and it runs unbroken across their shared
-/// edges. Stored by stable face id, like the colour, so it survives splits.
+/// What a face is finished with, beside its flat colour. The four woods are
+/// procedural planks whose figure is a function of world position, so the faces
+/// of one solid share a board and its grain runs unbroken across their shared
+/// edges; the species differ in tone and in how tight the grain runs. `Brick`
+/// and `Concrete` are procedural too, drawn the same way. Stored by stable face
+/// id, like the colour, so it survives splits. The value is also the code packed
+/// into `RenderMesh::triangleFinishes`, so `Plain` has to stay zero and the
+/// order is what the shader branches on.
 enum class FaceFinish {
     Plain,
-    Wood,
+    Oak,
+    Walnut,
+    Pine,
+    Mahogany,
+    Brick,
+    Concrete,
+    Checker,
+    Stripes,
+    Herringbone,
 };
 
 /// Why `extrudeFace` refused. A push/pull that the step rule cannot build is a

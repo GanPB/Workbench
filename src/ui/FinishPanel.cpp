@@ -4,6 +4,7 @@
 
 #include <QButtonGroup>
 #include <QFrame>
+#include <QGridLayout>
 #include <QHBoxLayout>
 #include <QIcon>
 #include <QLabel>
@@ -17,10 +18,31 @@
 
 namespace {
 
-/// The little sample on each choice: a plain grey card, or a board with two
-/// grain lines. It is painted rather than an asset, like every other icon here,
-/// and its colours are the material's rather than the theme's, so the same two
-/// swatches read in either interface.
+/// A colour swatch: a rounded card in the colour itself, with a darker rim so a
+/// white or a near-white swatch still reads as a card on the light theme.
+QIcon colorSwatch(const wb::Vec3& color)
+{
+    constexpr int logical = 18;
+    QPixmap pixmap(logical * 2, logical * 2);
+    pixmap.setDevicePixelRatio(2.0);
+    pixmap.fill(Qt::transparent);
+
+    QPainter painter(&pixmap);
+    painter.setRenderHint(QPainter::Antialiasing, true);
+    const QColor surface(static_cast<int>(color.x * 255.0 + 0.5),
+                         static_cast<int>(color.y * 255.0 + 0.5),
+                         static_cast<int>(color.z * 255.0 + 0.5));
+    painter.setPen(QPen(surface.darker(135), 1.0));
+    painter.setBrush(surface);
+    painter.drawRoundedRect(QRectF(2.0, 2.0, 14.0, 14.0), 3.0, 3.0);
+    painter.end();
+    return QIcon(pixmap);
+}
+
+/// The sample on a texture choice: a plain grey card, or a little of the
+/// material the shader draws. Painted rather than an asset, like every icon
+/// here, and in the material's own colours so the same swatches read in either
+/// interface theme.
 QIcon finishSwatch(wb::FaceFinish finish)
 {
     constexpr int logical = 18;
@@ -32,20 +54,102 @@ QIcon finishSwatch(wb::FaceFinish finish)
     painter.setRenderHint(QPainter::Antialiasing, true);
     const QRectF board(2.0, 2.0, 14.0, 14.0);
 
-    if (finish == wb::FaceFinish::Wood) {
-        painter.setPen(QPen(QColor(146, 96, 54), 1.0));
-        painter.setBrush(QColor(201, 148, 96));
+    if (finish == wb::FaceFinish::Oak || finish == wb::FaceFinish::Walnut ||
+        finish == wb::FaceFinish::Pine || finish == wb::FaceFinish::Mahogany) {
+        // The board in the species' own two tones, with grain arcs across it.
+        QColor light;
+        QColor dark;
+        switch (finish) {
+        case wb::FaceFinish::Oak:
+            light = QColor(201, 148, 96);
+            dark = QColor(146, 96, 54);
+            break;
+        case wb::FaceFinish::Walnut:
+            light = QColor(129, 92, 64);
+            dark = QColor(78, 51, 33);
+            break;
+        case wb::FaceFinish::Pine:
+            light = QColor(224, 193, 137);
+            dark = QColor(179, 138, 80);
+            break;
+        default:
+            light = QColor(162, 82, 60);
+            dark = QColor(104, 46, 34);
+            break;
+        }
+        painter.setPen(QPen(dark, 1.0));
+        painter.setBrush(light);
         painter.drawRoundedRect(board, 3.0, 3.0);
 
-        // Two shallow arcs, the way the shader's rings run across a plank.
-        painter.setPen(QPen(QColor(160, 108, 62), 1.0, Qt::SolidLine, Qt::RoundCap));
+        painter.setPen(QPen(dark, 1.0, Qt::SolidLine, Qt::RoundCap));
         painter.setBrush(Qt::NoBrush);
         QPainterPath grain;
         grain.moveTo(5.0, 7.0);
         grain.cubicTo(7.0, 5.4, 10.0, 8.2, 13.0, 6.6);
         grain.moveTo(5.0, 11.0);
         grain.cubicTo(7.5, 9.4, 10.0, 12.4, 13.0, 10.8);
+        grain.moveTo(4.5, 13.8);
+        grain.cubicTo(7.5, 12.2, 10.5, 15.2, 13.8, 13.2);
         painter.drawPath(grain);
+
+        // A knot, so the sample reads as a board rather than three strokes.
+        painter.setPen(QPen(dark, 0.7));
+        painter.setBrush(dark.darker(115));
+        painter.drawEllipse(QRectF(10.4, 8.5, 2.8, 1.9));
+    } else if (finish == wb::FaceFinish::Brick) {
+        painter.setPen(QPen(QColor(158, 120, 105), 1.0));
+        painter.setBrush(QColor(184, 148, 132));
+        painter.drawRoundedRect(board, 3.0, 3.0);
+
+        // Courses of two bricks, the upper row offset like the shader's bond.
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(QColor(166, 84, 62));
+        painter.drawRect(QRectF(3.5, 3.5, 5.4, 4.3));
+        painter.drawRect(QRectF(10.0, 3.5, 5.4, 4.3));
+        painter.drawRect(QRectF(3.5, 8.9, 2.7, 4.3));
+        painter.drawRect(QRectF(7.3, 8.9, 5.4, 4.3));
+        painter.drawRect(QRectF(13.8, 8.9, 1.6, 4.3));
+    } else if (finish == wb::FaceFinish::Concrete) {
+        painter.setPen(QPen(QColor(150, 153, 150), 1.0));
+        painter.setBrush(QColor(166, 168, 165));
+        painter.drawRoundedRect(board, 3.0, 3.0);
+
+        // A few pores, so it does not read as the plain grey card beside it.
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(QColor(143, 146, 143));
+        painter.drawEllipse(QRectF(5.0, 5.4, 1.4, 1.4));
+        painter.drawEllipse(QRectF(10.2, 4.6, 1.0, 1.0));
+        painter.drawEllipse(QRectF(7.6, 9.8, 1.8, 1.8));
+        painter.drawEllipse(QRectF(12.2, 8.4, 1.2, 1.2));
+        painter.drawEllipse(QRectF(5.2, 12.4, 1.0, 1.0));
+        painter.drawEllipse(QRectF(10.8, 12.6, 1.5, 1.5));
+    } else if (finish == wb::FaceFinish::Checker || finish == wb::FaceFinish::Stripes ||
+               finish == wb::FaceFinish::Herringbone) {
+        // The pattern in miniature, clipped to the card so it reads as a tile.
+        QPainterPath clip;
+        clip.addRoundedRect(board, 3.0, 3.0);
+        painter.setClipPath(clip);
+        if (finish == wb::FaceFinish::Checker) {
+            painter.fillRect(board, QColor(222, 218, 205));
+            painter.fillRect(QRectF(2.0, 2.0, 7.0, 7.0), QColor(42, 47, 56));
+            painter.fillRect(QRectF(9.0, 9.0, 7.0, 7.0), QColor(42, 47, 56));
+        } else if (finish == wb::FaceFinish::Stripes) {
+            painter.fillRect(board, QColor(225, 220, 199));
+            painter.setPen(QPen(QColor(36, 98, 105), 3.0));
+            for (double x = -2.0; x < 20.0; x += 8.0)
+                painter.drawLine(QPointF(x, 16.0), QPointF(x + 14.0, 2.0));
+        } else {
+            painter.fillRect(board, QColor(54, 37, 23));
+            painter.setPen(QPen(QColor(176, 128, 78), 3.0, Qt::SolidLine, Qt::RoundCap));
+            painter.drawLine(QPointF(3.0, 4.0), QPointF(9.0, 10.0));
+            painter.drawLine(QPointF(9.0, 10.0), QPointF(15.0, 4.0));
+            painter.drawLine(QPointF(3.0, 11.0), QPointF(9.0, 17.0));
+            painter.drawLine(QPointF(9.0, 17.0), QPointF(15.0, 11.0));
+        }
+        painter.setClipping(false);
+        painter.setPen(QPen(QColor(150, 150, 145), 1.0));
+        painter.setBrush(Qt::NoBrush);
+        painter.drawRoundedRect(board, 3.0, 3.0);
     } else {
         painter.setPen(QPen(QColor(170, 176, 186), 1.0));
         painter.setBrush(QColor(230, 232, 236));
@@ -56,6 +160,28 @@ QIcon finishSwatch(wb::FaceFinish finish)
     return QIcon(pixmap);
 }
 
+QIcon swatchFor(const wb::Material& material)
+{
+    if (material.kind == wb::Material::Kind::Color) return colorSwatch(material.color);
+    return finishSwatch(material.kind == wb::Material::Kind::Finish ? material.finish
+                                                                   : wb::FaceFinish::Plain);
+}
+
+/// The flat colours the palette offers. Names are the tooltips, translated.
+struct ColorEntry {
+    const char* name;
+    double r;
+    double g;
+    double b;
+};
+
+const ColorEntry kColors[] = {
+    {"White", 0.94, 0.94, 0.92},   {"Stone", 0.80, 0.79, 0.76},
+    {"Graphite", 0.32, 0.34, 0.37}, {"Red", 0.78, 0.27, 0.22},
+    {"Ochre", 0.85, 0.63, 0.25},   {"Green", 0.31, 0.56, 0.35},
+    {"Blue", 0.24, 0.42, 0.67},    {"Teal", 0.18, 0.53, 0.55},
+};
+
 }  // namespace
 
 void FinishPanel::applyStyle()
@@ -64,13 +190,14 @@ void FinishPanel::applyStyle()
         "#finishPanel { background: @panel; border: 1px solid @panelBorder; "
         "border-radius: 15px; }"
         "QLabel#finishTitle { color: @ink; font-size: 14px; font-weight: 600; }"
+        "QLabel#finishCategory { color: @hint; font-size: 11px; font-weight: 600; }"
         "QLabel#finishStatus { color: @ink; font-size: 12px; }"
         "QLabel#finishHint { color: @hint; font-size: 11px; }"
         "QPushButton { background: @control; border: 1px solid @border; border-radius: 7px; "
         "color: @controlText; padding: 4px 8px; text-align: left; }"
+        "QPushButton[swatch=\"true\"] { padding: 2px; }"
         "QPushButton:hover { background: @hover; }"
         "QPushButton:checked { background: @selected; border: 1px solid @accent; }"
-        "QPushButton:disabled { color: @faint; background: @disabledSurface; }"
         "QToolButton { border: none; color: @muted; font-size: 16px; padding: 1px 6px; }"
         "QToolButton:hover { background: @hover; border-radius: 4px; }")));
 }
@@ -95,12 +222,12 @@ FinishPanel::FinishPanel(QWidget* parent)
 
     auto* header = new QHBoxLayout();
     header->setContentsMargins(0, 0, 0, 0);
-    auto* title = new QLabel(tr("Finish"), this);
+    auto* title = new QLabel(tr("Materials"), this);
     title->setObjectName(QStringLiteral("finishTitle"));
     auto* collapse = new QToolButton(this);
     collapse->setText(QStringLiteral("−"));
-    collapse->setToolTip(tr("Minimize finish"));
-    collapse->setAccessibleName(tr("Minimize finish"));
+    collapse->setToolTip(tr("Minimize materials"));
+    collapse->setAccessibleName(tr("Minimize materials"));
     connect(collapse, &QToolButton::clicked, this, &FinishPanel::collapseRequested);
     header->addWidget(title);
     header->addStretch(1);
@@ -112,46 +239,163 @@ FinishPanel::FinishPanel(QWidget* parent)
     separator->setFrameShadow(QFrame::Plain);
     layout->addWidget(separator);
 
-    auto* choices = new QHBoxLayout();
-    choices->setContentsMargins(0, 0, 0, 0);
-    choices->setSpacing(6);
-
-    plainButton_ = new QPushButton(finishSwatch(wb::FaceFinish::Plain), tr("Plain"), this);
-    plainButton_->setObjectName(QStringLiteral("finishPlain"));
-    plainButton_->setToolTip(tr("Clear the finish and go back to the face's own colour."));
-    woodButton_ = new QPushButton(finishSwatch(wb::FaceFinish::Wood), tr("Wood"), this);
-    woodButton_->setObjectName(QStringLiteral("finishWood"));
-    woodButton_->setToolTip(tr("Give the selection a procedural oak plank."));
-
     choices_ = new QButtonGroup(this);
     choices_->setExclusive(true);
-    choices_->addButton(plainButton_);
-    choices_->addButton(woodButton_);
-    for (QPushButton* button : {plainButton_, woodButton_}) {
-        button->setCheckable(true);
-        button->setIconSize(QSize(18, 18));
-        button->setFocusPolicy(Qt::NoFocus);
-        button->setCursor(Qt::PointingHandCursor);
-        choices->addWidget(button);
+
+    // --- Colors -------------------------------------------------------------
+    auto* colorsLabel = new QLabel(tr("Colors"), this);
+    colorsLabel->setObjectName(QStringLiteral("finishCategory"));
+    layout->addWidget(colorsLabel);
+
+    auto* colors = new QGridLayout();
+    colors->setContentsMargins(0, 0, 0, 0);
+    colors->setHorizontalSpacing(4);
+    colors->setVerticalSpacing(4);
+    for (int i = 0; i < static_cast<int>(sizeof(kColors) / sizeof(kColors[0])); ++i) {
+        const ColorEntry& entry = kColors[i];
+        auto* button = addSwatch(
+            QStringLiteral("materialColor%1").arg(i), QString(),
+            wb::Material::colorOf(wb::Vec3(entry.r, entry.g, entry.b)), tr(entry.name));
+        button->setProperty("swatch", true);
+        button->setFixedSize(34, 34);
+        button->setIconSize(QSize(24, 24));
+        colors->addWidget(button, i / 4, i % 4);
     }
-    layout->addLayout(choices);
+    layout->addLayout(colors);
+
+    // --- Woods --------------------------------------------------------------
+    auto* woodsLabel = new QLabel(tr("Wood"), this);
+    woodsLabel->setObjectName(QStringLiteral("finishCategory"));
+    layout->addWidget(woodsLabel);
+
+    auto* woods = new QGridLayout();
+    woods->setContentsMargins(0, 0, 0, 0);
+    woods->setHorizontalSpacing(6);
+    woods->setVerticalSpacing(6);
+
+    auto* oak = addSwatch(QStringLiteral("materialOak"), tr("Oak"),
+                          wb::Material::finishOf(wb::FaceFinish::Oak),
+                          tr("Give the selection a procedural oak board."));
+    auto* walnut = addSwatch(QStringLiteral("materialWalnut"), tr("Walnut"),
+                             wb::Material::finishOf(wb::FaceFinish::Walnut),
+                             tr("Give the selection a procedural walnut board."));
+    auto* pine = addSwatch(QStringLiteral("materialPine"), tr("Pine"),
+                           wb::Material::finishOf(wb::FaceFinish::Pine),
+                           tr("Give the selection a procedural pine board."));
+    auto* mahogany = addSwatch(QStringLiteral("materialMahogany"), tr("Mahogany"),
+                               wb::Material::finishOf(wb::FaceFinish::Mahogany),
+                               tr("Give the selection a procedural mahogany board."));
+    for (QPushButton* button : {oak, walnut, pine, mahogany})
+        button->setIconSize(QSize(18, 18));
+    woods->addWidget(oak, 0, 0);
+    woods->addWidget(walnut, 0, 1);
+    woods->addWidget(pine, 1, 0);
+    woods->addWidget(mahogany, 1, 1);
+    layout->addLayout(woods);
+
+    // --- Surfaces -----------------------------------------------------------
+    auto* surfacesLabel = new QLabel(tr("Surfaces"), this);
+    surfacesLabel->setObjectName(QStringLiteral("finishCategory"));
+    layout->addWidget(surfacesLabel);
+
+    auto* surfaces = new QGridLayout();
+    surfaces->setContentsMargins(0, 0, 0, 0);
+    surfaces->setHorizontalSpacing(6);
+    surfaces->setVerticalSpacing(6);
+
+    // Plain stays beside the surfaces because it is the absence of one, and it
+    // keeps the object names the old two-choice card used.
+    auto* plain = addSwatch(QStringLiteral("finishPlain"), tr("Plain"), wb::Material::none(),
+                            tr("Clear the fill and go back to the face's own colour."));
+    auto* brick = addSwatch(QStringLiteral("materialBrick"), tr("Brick"),
+                            wb::Material::finishOf(wb::FaceFinish::Brick),
+                            tr("Give the selection a procedural brick wall."));
+    auto* concrete = addSwatch(QStringLiteral("materialConcrete"), tr("Concrete"),
+                               wb::Material::finishOf(wb::FaceFinish::Concrete),
+                               tr("Give the selection a procedural concrete surface."));
+    for (QPushButton* button : {plain, brick, concrete}) button->setIconSize(QSize(18, 18));
+    surfaces->addWidget(plain, 0, 0);
+    surfaces->addWidget(brick, 0, 1);
+    surfaces->addWidget(concrete, 1, 0);
+    layout->addLayout(surfaces);
+
+    // --- Patterns -----------------------------------------------------------
+    auto* patternsLabel = new QLabel(tr("Patterns"), this);
+    patternsLabel->setObjectName(QStringLiteral("finishCategory"));
+    layout->addWidget(patternsLabel);
+
+    auto* patterns = new QGridLayout();
+    patterns->setContentsMargins(0, 0, 0, 0);
+    patterns->setHorizontalSpacing(6);
+    patterns->setVerticalSpacing(6);
+
+    auto* checker = addSwatch(QStringLiteral("materialChecker"), tr("Checker"),
+                              wb::Material::finishOf(wb::FaceFinish::Checker),
+                              tr("Give the selection a charcoal and bone checkerboard."));
+    auto* stripes = addSwatch(QStringLiteral("materialStripes"), tr("Stripes"),
+                              wb::Material::finishOf(wb::FaceFinish::Stripes),
+                              tr("Give the selection diagonal teal stripes."));
+    auto* herringbone = addSwatch(QStringLiteral("materialHerringbone"), tr("Herringbone"),
+                                  wb::Material::finishOf(wb::FaceFinish::Herringbone),
+                                  tr("Give the selection a herringbone parquet."));
+    for (QPushButton* button : {checker, stripes, herringbone})
+        button->setIconSize(QSize(18, 18));
+    patterns->addWidget(checker, 0, 0);
+    patterns->addWidget(stripes, 0, 1);
+    patterns->addWidget(herringbone, 1, 0);
+    layout->addLayout(patterns);
 
     status_ = new QLabel(this);
     status_->setObjectName(QStringLiteral("finishStatus"));
     status_->setWordWrap(true);
     layout->addWidget(status_);
 
-    hint_ = new QLabel(tr("Applies to every selected face, as one undo step."), this);
+    hint_ = new QLabel(tr("Click a swatch to fill the selection, and the Paint tool paints faces "
+                          "with it."),
+                       this);
     hint_->setObjectName(QStringLiteral("finishHint"));
     hint_->setWordWrap(true);
     layout->addWidget(hint_);
 
-    connect(woodButton_, &QPushButton::clicked, this,
-            [this] { emit finishRequested(wb::FaceFinish::Wood); });
-    connect(plainButton_, &QPushButton::clicked, this,
-            [this] { emit finishRequested(wb::FaceFinish::Plain); });
-
+    setActiveMaterial(wb::Material::none());
     setDocument(wb::Document());
+}
+
+QPushButton* FinishPanel::addSwatch(const QString& objectName, const QString& text,
+                                    const wb::Material& material, const QString& tooltip)
+{
+    auto* button = new QPushButton(swatchFor(material), text, this);
+    button->setObjectName(objectName);
+    button->setCheckable(true);
+    button->setFocusPolicy(Qt::NoFocus);
+    button->setCursor(Qt::PointingHandCursor);
+    button->setToolTip(tooltip);
+    choices_->addButton(button);
+    swatches_.emplace_back(material, button);
+
+    connect(button, &QPushButton::clicked, this, [this, material] {
+        // The swatch is the choice either way: with a selection it fills it,
+        // and with none it still arms the Paint tool.
+        setActiveMaterial(material);
+        emit materialRequested(material);
+    });
+    return button;
+}
+
+void FinishPanel::checkOnly(const wb::Material& material)
+{
+    // Clearing the checked state means going through the group with exclusivity
+    // off: an exclusive group will not let the last button be unchecked.
+    choices_->setExclusive(false);
+    for (const auto& swatch : swatches_)
+        swatch.second->setChecked(swatch.first == material);
+    choices_->setExclusive(true);
+}
+
+void FinishPanel::setActiveMaterial(const wb::Material& material)
+{
+    active_ = material;
+    checkOnly(material);
 }
 
 void FinishPanel::setDocument(const wb::Document& document)
@@ -160,33 +404,60 @@ void FinishPanel::setDocument(const wb::Document& document)
     const std::vector<int>& faces = document.selection().faces;
 
     int total = 0;
-    int wood = 0;
+    int plain = 0;
+    int coloured = 0;
+    int finishes[10] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
+    bool haveColor = false;
+    bool mixedColors = false;
+    wb::Vec3 firstColor{1.0};
     for (int face : faces) {
         if (face < 0 || face >= mesh.faceCount()) continue;
         ++total;
-        if (mesh.faceFinish(face) == wb::FaceFinish::Wood) ++wood;
-    }
 
-    // Clearing the checked state means going through the group with exclusivity
-    // off: an exclusive group will not let the last button be unchecked.
-    choices_->setExclusive(false);
-    plainButton_->setChecked(false);
-    woodButton_->setChecked(false);
-    plainButton_->setEnabled(total > 0);
-    woodButton_->setEnabled(total > 0);
-    choices_->setExclusive(true);
+        const wb::FaceFinish finish = mesh.faceFinish(face);
+        if (finish != wb::FaceFinish::Plain) {
+            ++finishes[static_cast<int>(finish)];
+        } else if (mesh.hasFaceColor(face)) {
+            ++coloured;
+            const wb::Vec3 color = mesh.faceColor(face);
+            if (!haveColor) {
+                haveColor = true;
+                firstColor = color;
+            } else if (!(color == firstColor)) {
+                mixedColors = true;
+            }
+        } else {
+            ++plain;
+        }
+    }
 
     if (total == 0) {
-        status_->setText(tr("Select faces to finish."));
+        status_->setText(tr("Select faces to fill."));
         return;
     }
-    if (wood == 0) {
-        plainButton_->setChecked(true);
+    if (plain == total) {
         status_->setText(tr("Plain · %n face(s)", nullptr, total));
-    } else if (wood == total) {
-        woodButton_->setChecked(true);
-        status_->setText(tr("Wood · %n face(s)", nullptr, total));
+    } else if (finishes[static_cast<int>(wb::FaceFinish::Oak)] == total) {
+        status_->setText(tr("Oak · %n face(s)", nullptr, total));
+    } else if (finishes[static_cast<int>(wb::FaceFinish::Walnut)] == total) {
+        status_->setText(tr("Walnut · %n face(s)", nullptr, total));
+    } else if (finishes[static_cast<int>(wb::FaceFinish::Pine)] == total) {
+        status_->setText(tr("Pine · %n face(s)", nullptr, total));
+    } else if (finishes[static_cast<int>(wb::FaceFinish::Mahogany)] == total) {
+        status_->setText(tr("Mahogany · %n face(s)", nullptr, total));
+    } else if (finishes[static_cast<int>(wb::FaceFinish::Brick)] == total) {
+        status_->setText(tr("Brick · %n face(s)", nullptr, total));
+    } else if (finishes[static_cast<int>(wb::FaceFinish::Concrete)] == total) {
+        status_->setText(tr("Concrete · %n face(s)", nullptr, total));
+    } else if (finishes[static_cast<int>(wb::FaceFinish::Checker)] == total) {
+        status_->setText(tr("Checker · %n face(s)", nullptr, total));
+    } else if (finishes[static_cast<int>(wb::FaceFinish::Stripes)] == total) {
+        status_->setText(tr("Stripes · %n face(s)", nullptr, total));
+    } else if (finishes[static_cast<int>(wb::FaceFinish::Herringbone)] == total) {
+        status_->setText(tr("Herringbone · %n face(s)", nullptr, total));
+    } else if (coloured == total && !mixedColors) {
+        status_->setText(tr("Colour · %n face(s)", nullptr, total));
     } else {
-        status_->setText(tr("Mixed finishes · %n face(s)", nullptr, total));
+        status_->setText(tr("Mixed materials · %n face(s)", nullptr, total));
     }
 }

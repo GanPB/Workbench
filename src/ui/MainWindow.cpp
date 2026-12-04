@@ -81,6 +81,10 @@ const ToolEntry kTools[] = {
     {"Offset", "", true, ToolKind::Offset, "F"},
     {"Fillet", "", true, ToolKind::Fillet, "I"},
     {"Text", "", true, ToolKind::Text, "X"},
+    // Paint closes the palette: it is the tool driven from the materials card,
+    // so it sits beside the last of the shape tools rather than among the
+    // eraser and the drawing tools.
+    {"Paint", "", true, ToolKind::Paint, "B"},
 };
 
 /// Takes the single-key tool shortcuts away and gives them back. A label can
@@ -108,11 +112,13 @@ void setToolShortcutsSuspended(const QList<QAction*>& actions, bool suspended)
 QIcon toolIcon(ToolKind kind)
 {
     wb::LucideGlyph glyph = wb::LucideGlyph::MousePointer;
+    bool paintBucket = false;
     switch (kind) {
         case ToolKind::Select:
         case ToolKind::None:
             break;
         case ToolKind::Eraser: glyph = wb::LucideGlyph::Eraser; break;
+        case ToolKind::Paint: paintBucket = true; break;
         case ToolKind::Line: glyph = wb::LucideGlyph::Slash; break;
         case ToolKind::Rectangle: glyph = wb::LucideGlyph::Square; break;
         case ToolKind::Circle: glyph = wb::LucideGlyph::Circle; break;
@@ -135,16 +141,31 @@ QIcon toolIcon(ToolKind kind)
 
     QPainter painter(&pixmap);
     painter.setRenderHint(QPainter::Antialiasing, true);
-    // The tool card floats over the canvas, whose colours the interface theme
-    // never changes: its surface is the theme's card at the translucency
-    // preference's alpha, so what shows through it is the light drawing behind.
-    // The glyphs therefore keep the one dark stroke the palette has always used,
-    // rather than the bar ink, which is chosen for the opaque command bar. The
-    // side rail and the command bar use `uiColors().icon` for that reason.
-    const QColor ink(52, 58, 70);
+    // The card is the theme's own surface, so the glyphs take the theme's icon
+    // ink like the command bar's: a dark stroke reads on the light card and
+    // disappears on the dark one. What shows through the card is the canvas at
+    // the translucency preference's alpha, but the card itself is what the
+    // strokes sit against.
+    const QColor ink = uiColors().icon;
     painter.setPen(QPen(ink, 2.0, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
     painter.setBrush(Qt::NoBrush);
-    painter.drawPath(wb::lucidePath(glyph));
+    if (paintBucket) {
+        // Lucide has no paint bucket this code can reuse: the pail, its rim and
+        // the handle over it are drawn here in the same 24 x 24 space.
+        QPainterPath bucket;
+        bucket.moveTo(6.0, 5.0);
+        bucket.lineTo(18.0, 5.0);
+        bucket.lineTo(16.0, 20.5);
+        bucket.lineTo(8.0, 20.5);
+        bucket.closeSubpath();
+        bucket.moveTo(5.0, 10.5);
+        bucket.lineTo(19.0, 10.5);
+        bucket.moveTo(7.5, 5.0);
+        bucket.cubicTo(8.6, 1.4, 15.4, 1.4, 16.5, 5.0);
+        painter.drawPath(bucket);
+    } else {
+        painter.drawPath(wb::lucidePath(glyph));
+    }
     painter.end();
     return QIcon(pixmap);
 }
@@ -323,6 +344,38 @@ QString alertStyleSheet()
 {
     return QStringLiteral("color: %1; font-weight: 600; padding-left: 8px;")
         .arg(uiColors().warning.name());
+}
+
+/// The palette's own name for a material, translated. Every colour shares one
+/// name: the swatch is its identity, and its hex would not help anyone.
+QString materialName(const wb::Material& material)
+{
+    if (material.kind == wb::Material::Kind::Color)
+        return QCoreApplication::translate("MainWindow", "Colour");
+    if (material.kind == wb::Material::Kind::Finish) {
+        switch (material.finish) {
+        case wb::FaceFinish::Oak:
+            return QCoreApplication::translate("MainWindow", "Oak");
+        case wb::FaceFinish::Walnut:
+            return QCoreApplication::translate("MainWindow", "Walnut");
+        case wb::FaceFinish::Pine:
+            return QCoreApplication::translate("MainWindow", "Pine");
+        case wb::FaceFinish::Mahogany:
+            return QCoreApplication::translate("MainWindow", "Mahogany");
+        case wb::FaceFinish::Brick:
+            return QCoreApplication::translate("MainWindow", "Brick");
+        case wb::FaceFinish::Concrete:
+            return QCoreApplication::translate("MainWindow", "Concrete");
+        case wb::FaceFinish::Checker:
+            return QCoreApplication::translate("MainWindow", "Checker");
+        case wb::FaceFinish::Stripes:
+            return QCoreApplication::translate("MainWindow", "Stripes");
+        case wb::FaceFinish::Herringbone:
+            return QCoreApplication::translate("MainWindow", "Herringbone");
+        case wb::FaceFinish::Plain: break;
+        }
+    }
+    return QCoreApplication::translate("MainWindow", "Plain");
 }
 
 }  // namespace
@@ -522,10 +575,10 @@ void MainWindow::createActions()
     collectionsAct_->setStatusTip(tr("Show the document's groups and components."));
     connect(collectionsAct_, &QAction::toggled, this, &MainWindow::setCollectionsVisible);
 
-    finishAct_ = new QAction(tr("&Finish"), this);
+    finishAct_ = new QAction(tr("&Materials"), this);
     finishAct_->setCheckable(true);
     finishAct_->setChecked(false);
-    finishAct_->setStatusTip(tr("Show the finish panel for the selected faces."));
+    finishAct_->setStatusTip(tr("Show the materials panel for the selected faces."));
     connect(finishAct_, &QAction::toggled, this, &MainWindow::setFinishVisible);
 
     aboutAct_ = new QAction(tr("&About Workbench"), this);
@@ -924,9 +977,7 @@ void MainWindow::refreshIcons()
 {
     // Every icon here is a pixmap painted when it was built, so a theme change
     // has to paint it again; the actions own them, and the buttons and menus show
-    // whatever the action carries. The tool palette's glyphs keep their own ink,
-    // so for them this redraws the same pixels — it costs nothing and leaves one
-    // path rather than two.
+    // whatever the action carries.
     if (saveAct_) saveAct_->setIcon(commandIcon(CommandIcon::Save));
     if (saveAsAct_) saveAsAct_->setIcon(commandIcon(CommandIcon::SaveAs));
     if (undoAct_) undoAct_->setIcon(commandIcon(CommandIcon::Undo));
@@ -1221,8 +1272,22 @@ void MainWindow::layoutAutoSaveToast()
 void MainWindow::activateTool(ToolKind tool)
 {
     measurements_->clear();
+    // The Paint tool always starts with the swatch shown as chosen, even if the
+    // panel has not been opened since the last material was picked.
+    if (tool == ToolKind::Paint) viewport_->setPaintMaterial(activeMaterial_);
     viewport_->setTool(tool);
     viewport_->setFocus();
+
+    // A tool can be started from outside the palette — a materials swatch starts
+    // Paint — and the palette still has to show which tool is running. The
+    // actions are an exclusive group, so checking one clears the rest.
+    for (const ToolEntry& entry : kTools) {
+        if (entry.kind != tool) continue;
+        if (QAction* action = toolActions_.value(QString::fromUtf8(entry.name), nullptr)) {
+            if (!action->isChecked()) action->setChecked(true);
+        }
+        break;
+    }
 
     // Leaving the Text tool gives back any keys a label box took away; while the
     // tool is merely selected they were never taken (textEntryChanged above).
@@ -1344,7 +1409,7 @@ void MainWindow::createSidePanels()
     };
     addButton(propertiesAct_, tr("Properties"));
     addButton(collectionsAct_, tr("Groups & Components"));
-    addButton(finishAct_, tr("Finish"));
+    addButton(finishAct_, tr("Materials"));
 
     collectionsPanel_ = new CollectionsPanel(viewport_);
     auto* panelShadow = new QGraphicsDropShadowEffect(collectionsPanel_);
@@ -1366,8 +1431,9 @@ void MainWindow::createSidePanels()
     connect(collectionsPanel_, &CollectionsPanel::facesSelected, this,
             [this](const std::vector<int>& faces) { viewport_->selectFaces(faces); });
 
-    // The finish card sits under the other two: it finishes whatever is being
-    // held, so it belongs beside the panels that say what that is.
+    // The materials card fills whatever is being held, so it belongs beside the
+    // panels that say what that is. The three side cards are mutually exclusive:
+    // calling one open closes the others.
     finishPanel_ = new FinishPanel(viewport_);
     auto* finishShadow = new QGraphicsDropShadowEffect(finishPanel_);
     finishShadow->setBlurRadius(22);
@@ -1379,26 +1445,43 @@ void MainWindow::createSidePanels()
     connect(finishPanel_, &FinishPanel::collapseRequested, this, [this] {
         setFinishVisible(false);
     });
-    connect(finishPanel_, &FinishPanel::finishRequested, this, [this](wb::FaceFinish finish) {
-        const std::vector<int> faces = viewport_->document().selection().faces;
-        if (faces.empty()) return;
-        if (!viewport_->document().setFaceFinishes(faces, finish)) {
-            // Nothing changed, so there is nothing to redraw; the panel already
-            // shows what the faces carry.
-            return;
-        }
-        viewport_->refreshView();
-        refreshProperties();
-        updateWindowTitle();
-        showStatusMessage(finish == wb::FaceFinish::Wood ? tr("Wood finish applied.")
-                                                         : tr("Plain finish applied."),
-                          2000);
-    });
+    connect(finishPanel_, &FinishPanel::materialRequested, this,
+            [this](wb::Material material) {
+                // The choice is remembered even with nothing selected: that is
+                // what the Paint tool uses on the next face.
+                activeMaterial_ = material;
+                viewport_->setPaintMaterial(material);
+                // Picking a swatch is also picking up the bucket: the next
+                // face clicked takes the material just chosen.
+                activateTool(ToolKind::Paint);
+
+                const std::vector<int> faces = viewport_->document().selection().faces;
+                if (faces.empty() ||
+                    !viewport_->document().applyMaterial(faces, material)) {
+                    // Nothing changed, so there is nothing to redraw; the panel
+                    // already shows what the faces carry.
+                    return;
+                }
+                viewport_->refreshView();
+                refreshProperties();
+                updateWindowTitle();
+                showStatusMessage(tr("%1 applied.").arg(materialName(material)), 2000);
+            });
+
+    viewport_->setPaintMaterial(activeMaterial_);
 }
 
 void MainWindow::setPropertiesVisible(bool visible)
 {
     if (!propertiesPanel_) return;
+    // One card at a time: the column is for the panel the user asked for, not a
+    // stack that pushes the card they were reading off the screen.
+    if (visible) {
+        // `isHidden` rather than `isVisible`: a card whose window is not on
+        // screen yet is still logically open, and opening another must close it.
+        if (collectionsPanel_ && !collectionsPanel_->isHidden()) setCollectionsVisible(false);
+        if (finishPanel_ && !finishPanel_->isHidden()) setFinishVisible(false);
+    }
     propertiesPanel_->setVisible(visible);
     if (visible) {
         layoutSidePanels();
@@ -1414,6 +1497,10 @@ void MainWindow::setPropertiesVisible(bool visible)
 void MainWindow::setCollectionsVisible(bool visible)
 {
     if (!collectionsPanel_) return;
+    if (visible) {
+        if (propertiesPanel_ && !propertiesPanel_->isHidden()) setPropertiesVisible(false);
+        if (finishPanel_ && !finishPanel_->isHidden()) setFinishVisible(false);
+    }
     collectionsPanel_->setVisible(visible);
     if (visible) refreshCollections();
     layoutSidePanels();
@@ -1425,6 +1512,10 @@ void MainWindow::setCollectionsVisible(bool visible)
 void MainWindow::setFinishVisible(bool visible)
 {
     if (!finishPanel_) return;
+    if (visible) {
+        if (propertiesPanel_ && !propertiesPanel_->isHidden()) setPropertiesVisible(false);
+        if (collectionsPanel_ && !collectionsPanel_->isHidden()) setCollectionsVisible(false);
+    }
     finishPanel_->setVisible(visible);
     if (visible) finishPanel_->setDocument(viewport_->document());
     layoutSidePanels();
@@ -1454,9 +1545,9 @@ void MainWindow::layoutSidePanels()
     const int x = std::max(kEdge, viewport_->width() - kEdge - railWidth - width);
     const int available = std::max(160, viewport_->height() - 2 * kEdge);
 
-    // The three cards stack in this order, each at the height it asks for until
-    // the column runs out; then they share what there is in proportion, so no
-    // card is pushed off the top or the bottom.
+    // Only one card is open at a time, but the layout still handles any number:
+    // each at the height it asks for until the column runs out, then all of them
+    // in proportion, so no card is pushed off the top or the bottom.
     struct Card {
         QWidget* panel;
         int minimum;
