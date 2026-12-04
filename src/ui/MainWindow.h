@@ -45,6 +45,12 @@ public:
     /// false (and leaves the model alone) when the file cannot be read.
     bool openProject(const QString& path);
 
+    /// Draws the window in `choice` from now on and stores it, which is what
+    /// accepting a theme in Preferences does. The icons are redrawn with it,
+    /// since a glyph is a painted pixmap rather than a shape drawn from the
+    /// palette.
+    void setInterfaceTheme(ThemeChoice choice);
+
     /// Starts an empty document and saves it at `path`, so a project made from
     /// the start window is a real file with a name from the first moment.
     /// Offers to save the current model first; a failed write clears the path
@@ -114,6 +120,9 @@ private:
     /// Used for a choice made in Preferences and for the system's scheme moving
     /// while the choice is Follow the system.
     void applyInterfaceTheme();
+    /// Redraws every icon in the theme's glyph ink. A pixmap icon carries the
+    /// colour it was painted with, so the theme cannot reach it any other way.
+    void refreshIcons();
     /// Starts, restarts or stops the auto-save timer to match the preference.
     void applyAutoSaveInterval();
     /// Keeps the version an auto-save is about to overwrite beside the document,

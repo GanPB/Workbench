@@ -134,8 +134,10 @@ QIcon toolIcon(ToolKind kind)
 
     QPainter painter(&pixmap);
     painter.setRenderHint(QPainter::Antialiasing, true);
-    const QColor ink(52, 58, 70);
-    painter.setPen(QPen(ink, 2.0, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+    // The theme's glyph ink, not a fixed dark: on a dark bar a dark stroke is
+    // invisible. The icons are drawn once, so the shell redraws them when the
+    // theme changes (MainWindow::refreshIcons).
+    painter.setPen(QPen(uiColors().icon, 2.0, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
     painter.setBrush(Qt::NoBrush);
     painter.drawPath(wb::lucidePath(glyph));
     painter.end();
@@ -153,7 +155,7 @@ QIcon panelIcon(bool collections)
 
     QPainter painter(&pixmap);
     painter.setRenderHint(QPainter::Antialiasing, true);
-    const QColor ink(52, 58, 70);
+    const QColor ink = uiColors().icon;
     painter.setPen(QPen(ink, 1.7, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
     painter.setBrush(Qt::NoBrush);
 
@@ -187,7 +189,7 @@ QIcon commandIcon(CommandIcon which)
 
     QPainter painter(&pixmap);
     painter.setRenderHint(QPainter::Antialiasing, true);
-    const QColor ink(52, 58, 70);
+    const QColor ink = uiColors().icon;
     painter.setPen(QPen(ink, 2.0, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
     painter.setBrush(Qt::NoBrush);
 
@@ -212,7 +214,10 @@ QIcon commandIcon(CommandIcon which)
             painter.save();
             painter.translate(12.4, 12.4);
             painter.scale(0.46, 0.46);
-            painter.setPen(QPen(Qt::white, 4.0, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+            // The under-stroke has to be the surface the icon sits on, or the
+            // pencil's crossing point shows the floppy's edge through it.
+            painter.setPen(QPen(uiColors().barSurface, 4.0, Qt::SolidLine, Qt::RoundCap,
+                                Qt::RoundJoin));
             painter.drawPath(pencil);
             painter.setPen(QPen(ink, 2.0, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
             painter.drawPath(pencil);
@@ -863,6 +868,12 @@ void MainWindow::applyToolShortcuts(const QVector<QPair<QString, QString>>& shor
     }
 }
 
+void MainWindow::setInterfaceTheme(ThemeChoice choice)
+{
+    themeChoice_ = choice;
+    applyInterfaceTheme();
+}
+
 void MainWindow::applyInterfaceTheme()
 {
     // One path for both ways the theme can change: a choice made in Preferences,
@@ -880,6 +891,26 @@ void MainWindow::applyInterfaceTheme()
     if (alertLabel_) alertLabel_->setStyleSheet(alertStyleSheet());
     if (propertiesPanel_) propertiesPanel_->restyle();
     if (collectionsPanel_) collectionsPanel_->restyle();
+    refreshIcons();
+}
+
+void MainWindow::refreshIcons()
+{
+    // Every icon here is a pixmap painted in the theme's ink when it was built,
+    // so a theme change has to paint it again; the actions own them, and the
+    // buttons and menus show whatever the action carries.
+    if (saveAct_) saveAct_->setIcon(commandIcon(CommandIcon::Save));
+    if (saveAsAct_) saveAsAct_->setIcon(commandIcon(CommandIcon::SaveAs));
+    if (undoAct_) undoAct_->setIcon(commandIcon(CommandIcon::Undo));
+    if (redoAct_) redoAct_->setIcon(commandIcon(CommandIcon::Redo));
+    if (zoomExtentsAct_) zoomExtentsAct_->setIcon(commandIcon(CommandIcon::ZoomExtents));
+    if (propertiesAct_) propertiesAct_->setIcon(panelIcon(false));
+    if (collectionsAct_) collectionsAct_->setIcon(panelIcon(true));
+
+    for (const ToolEntry& entry : kTools) {
+        QAction* action = toolActions_.value(QString::fromUtf8(entry.name), nullptr);
+        if (action) action->setIcon(toolIcon(entry.kind));
+    }
 }
 
 void MainWindow::editPreferences()
@@ -934,10 +965,9 @@ void MainWindow::editPreferences()
     // Unlike the language, a theme can be drawn again in place: every surface that
     // keeps its own stylesheet has a restyle for exactly this.
     const bool themeChanged = chosen.theme != themeKey(themeChoice_);
-    themeChoice_ = themeChoiceFromKey(chosen.theme);
+    if (themeChanged) setInterfaceTheme(themeChoiceFromKey(chosen.theme));
 
     savePreferences();
-    if (themeChanged) applyInterfaceTheme();
     showStatusMessage(tr("Preferences saved."), 2000);
 
     // Only the text built from here on would change, so the dialog does not

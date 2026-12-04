@@ -59,6 +59,7 @@ struct UiColors {
     QColor accentPressed;
     QColor control;            ///< a push button's face
     QColor controlText;
+    QColor icon;               ///< the stroke of a drawn glyph (Lucide outlines)
     QColor disabledSurface;
     QColor selectionFill;      ///< selected text inside a field
     QColor selectionText;
@@ -104,7 +105,7 @@ void applyAppStyle(QApplication& app, ThemeChoice choice = kDefaultThemeChoice,
 /// The tokens are `@window`, `@panel`, `@panelBorder`, `@surface`, `@bar`,
 /// `@ink`, `@muted`, `@hint`, `@faint`, `@border`, `@softBorder`, `@hover`,
 /// `@pressed`, `@accent`, `@accentText`, `@accentHover`, `@accentPressed`,
-/// `@control`, `@controlText`, `@disabledSurface`, `@selectionFill`,
+/// `@control`, `@controlText`, `@icon`, `@disabledSurface`, `@selectionFill`,
 /// `@selectionText`, `@scrollHandle`, `@scrollHandleHover`, `@tooltipSurface`,
 /// `@tooltipText` and `@warning`.
 QString themedStyleSheet(const QString& sheet);

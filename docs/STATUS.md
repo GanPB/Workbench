@@ -2,6 +2,38 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
+## Session 178 — icons are drawn in the theme's ink
+
+The dark interface was readable except for its icons: every glyph in the command bar, the menus, the
+tool palette and the side rail was painted with a fixed dark stroke (`QColor(52, 58, 70)`) at build
+time, so on a dark bar they were nearly invisible.
+
+- **A `icon` role** in `UiColors` (`src/ui/AppStyle`): #343a46 in the light theme — the exact colour
+the glyphs had, so nothing shifts there — and #dbe3f0 in the dark one, deliberately a little softer
+than the text ink because a 2 px stroke reads heavier than a letter.
+- **The three glyph painters** (`toolIcon`, `panelIcon`, `commandIcon` in `src/ui/MainWindow.cpp`)
+now take their ink from `uiColors()`, and the Save As icon's under-stroke behind the pencil is the
+bar's own surface rather than `Qt::white`, so the crossing point erases to whatever the bar is.
+- **`MainWindow::refreshIcons()`** redraws every icon — the five command actions, both side-panel
+actions and each tool in `kTools` — because an icon is a pixmap that carries the colour it was
+painted with and the palette cannot reach it. `applyInterfaceTheme()` calls it, so a theme chosen in
+Preferences and a system scheme change both redraw the bars.
+- **`MainWindow::setInterfaceTheme(ThemeChoice)`** is now the public way to change the theme: it
+stores the choice and applies it, and `editPreferences` uses it. That closes session 177's limit:
+`ui_test` drives the live switch through it instead of only applying the style directly.
+
+**Verification:** build clean with no warnings; `ctest` 8/8. `ui_test` now switches the built window
+to dark and back and samples the Save action's glyph: the brightest opaque pixel must be light
+(> 150) on the dark theme and the darkest must be dark (< 100) on the light one, which fails if the
+icon keeps the ink it was painted with; it also requires the live switch to restyle the properties
+panel's own stylesheet.
+
+**Limits:** no frame was taken, so the chosen ink was not judged by eye — a glyph at #dbe3f0 on the
+#232b3a bar is a ratio of about 10:1, but whether it reads too bright beside the text is a judgement
+for a display. Disabled icons are left to the style's own fading (`generatedIconPixmap`), which is
+fed by the theme palette but not asserted here. The window's title-bar icons and the installer are
+untouched.
+
 ## Session 177 — the theme follows the system and changes at once
 
 Session 176 shipped Light and Dark with one cost: a chosen theme only landed at the next start,
@@ -294,7 +326,7 @@ by the test's palette change, not by a real OS theme switch.
   the documented headless GL route could not be used. The Windows exit prompt has not yet been
   checked on the machine where the contrast issue was reported.
 
-Last updated: 2026-12-04 (session 177: the theme follows the system and changes at once)
+Last updated: 2026-12-04 (session 178: icons are drawn in the theme's ink)
 Current milestone: **M1–M6 — done**, feature-complete against the v1 scope in PROJECT_GUIDE §2
 The project is version **1.0.1** and has an install and packaging target. The Linux CI run is
 green (confirmed by the user).

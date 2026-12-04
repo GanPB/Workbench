@@ -41,6 +41,7 @@ UiColors lightColors()
     c.accentPressed = QColor(46, 79, 131);
     c.control = QColor(238, 243, 251);
     c.controlText = QColor(43, 58, 81);
+    c.icon = QColor(52, 58, 70);
     c.disabledSurface = QColor(242, 245, 250);
     c.selectionFill = QColor(184, 205, 236);
     c.selectionText = QColor(28, 37, 52);
@@ -80,6 +81,9 @@ UiColors darkColors()
     c.accentPressed = QColor(91, 134, 200);
     c.control = QColor(42, 51, 70);
     c.controlText = QColor(226, 233, 245);
+    // The glyph ink, deliberately a little softer than the text: a 2 px stroke of
+    // full ink reads heavier than a letter and makes the bars look blown out.
+    c.icon = QColor(219, 227, 240);
     c.disabledSurface = QColor(36, 44, 58);
     c.selectionFill = QColor(63, 95, 150);
     c.selectionText = QColor(255, 255, 255);
@@ -132,6 +136,7 @@ QString applyColorTokens(QString sheet, const UiColors& c,
         {QStringLiteral("@accentPressed"), c.accentPressed.name()},
         {QStringLiteral("@control"), c.control.name()},
         {QStringLiteral("@controlText"), c.controlText.name()},
+        {QStringLiteral("@icon"), c.icon.name()},
         {QStringLiteral("@disabledSurface"), c.disabledSurface.name()},
         {QStringLiteral("@selectionFill"), c.selectionFill.name()},
         {QStringLiteral("@selectionText"), c.selectionText.name()},

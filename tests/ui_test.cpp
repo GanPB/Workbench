@@ -7,8 +7,10 @@
 #include <QCoreApplication>
 #include <QDoubleSpinBox>
 #include <QFileInfo>
+#include <QImage>
 #include <QKeyEvent>
 #include <QLineEdit>
+#include <QPixmap>
 #include <QMetaObject>
 #include <QMouseEvent>
 #include <QPalette>
@@ -18,6 +20,7 @@
 #include <QToolBar>
 #include <QToolButton>
 
+#include <algorithm>
 #include <cstdio>
 #include <string>
 
@@ -300,6 +303,53 @@ int main(int argc, char** argv)
     }
     check(app.palette().color(QPalette::Base).lightness() > 200,
           "the light theme puts the light palette back");
+
+    // The live switch is the path a theme chosen in Preferences takes, and it is
+    // where the icons matter: a glyph is a pixmap painted in the theme's ink, so a
+    // dark bar would otherwise keep dark icons on it.
+    window.setInterfaceTheme(ThemeChoice::Dark);
+    check(appTheme() == Theme::Dark, "a theme chosen at run time is the one drawn");
+    {
+        QAction* save = nullptr;
+        for (QAction* action : window.findChildren<QAction*>()) {
+            if (action->text() == QStringLiteral("&Save")) save = action;
+        }
+        check(save != nullptr && !save->icon().isNull(),
+              "the command bar's Save action has an icon");
+        if (save) {
+            // Sampled rather than judged: the stroke is the brightest opaque pixel
+            // in the glyph, and on the light theme it is a dark one.
+            const QImage glyph = save->icon().pixmap(24, 24).toImage();
+            int brightest = 0;
+            for (int y = 0; y < glyph.height(); ++y) {
+                for (int x = 0; x < glyph.width(); ++x) {
+                    const QColor pixel = glyph.pixelColor(x, y);
+                    if (pixel.alpha() < 128) continue;
+                    brightest = std::max(brightest, pixel.lightness());
+                }
+            }
+            check(brightest > 150, "a dark interface draws light icons");
+            window.setInterfaceTheme(ThemeChoice::Light);
+            const QImage lightGlyph = save->icon().pixmap(24, 24).toImage();
+            int darkestInLight = 255;
+            for (int y = 0; y < lightGlyph.height(); ++y) {
+                for (int x = 0; x < lightGlyph.width(); ++x) {
+                    const QColor pixel = lightGlyph.pixelColor(x, y);
+                    if (pixel.alpha() < 128) continue;
+                    darkestInLight = std::min(darkestInLight, pixel.lightness());
+                }
+            }
+            check(darkestInLight < 100, "the light interface draws dark icons again");
+        }
+        auto* panel = window.findChild<PropertiesPanel*>();
+        check(panel != nullptr, "the window owns its properties panel");
+        window.setInterfaceTheme(ThemeChoice::Dark);
+        if (panel)
+            check(panel->styleSheet().contains(uiColors().panel.name()),
+                  "the live switch restyles the side panel");
+    }
+    window.setInterfaceTheme(ThemeChoice::Light);
+    check(appTheme() == Theme::Light, "the window can go back to the light theme");
 
     // Windows in its dark theme hands the application a dark palette, and the
     // Preferences dialog's native-drawn controls (spin box fields, combo boxes,
