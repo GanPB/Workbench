@@ -103,6 +103,13 @@ value is 20%, which lets a little of what is underneath show without the icons l
 command bar sits on the window's own background, so the effect there is slight; the palette floats
 over the drawing, where the grid is what comes through.
 
+**Display -> Interface -> Interface theme** draws the interface in **Light** or **Dark**, or lets it
+**follow the system**'s own light or dark setting. It covers the window, the menus and bars, the
+panels, the dialogs and the floating tool palette; the drawing keeps its own backdrop, grid and model
+colours, so a dark interface does not change what the model looks like. Unlike the interface
+language, a theme is applied as soon as it is chosen, and a window that follows the system changes
+with the system while it is open.
+
 ## The command bar
 
 Directly under the menu bar sits a row of icons for the commands used most often: Save and Save As,

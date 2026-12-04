@@ -74,7 +74,13 @@ int main(int argc, char** argv)
     app.setStyle(QStyleFactory::create(QStringLiteral("Fusion")));
 #endif
 
-    applyAppStyle(app);
+    // The interface theme, read here rather than in the window: every panel and
+    // dialog writes its own stylesheet when it is built, so the theme has to be
+    // in place before the start window exists.
+    applyAppStyle(app, themeChoiceFromKey(QSettings()
+                                              .value(QStringLiteral("display/theme"),
+                                                     themeKey(kDefaultThemeChoice))
+                                              .toString()));
 
     QString project = startupProject();
     bool creatingProject = false;

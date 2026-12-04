@@ -13,6 +13,7 @@
 #include <QFrame>
 #include <QGraphicsDropShadowEffect>
 #include <QGridLayout>
+#include <QGuiApplication>
 #include <QInputDialog>
 #include <QFileInfo>
 #include <QHBoxLayout>
@@ -30,6 +31,7 @@
 #include <QSettings>
 #include <QShowEvent>
 #include <QStatusBar>
+#include <QStyleHints>
 #include <QTimer>
 #include <QToolBar>
 #include <QToolButton>
@@ -267,8 +269,10 @@ protected:
         // Mostly opaque, so the tools stay readable as a panel, with as much of
         // the grid showing through as the preference asks for. The border keeps
         // an edge in a flat theme.
-        painter.fillPath(surface, QColor(252, 253, 255, surfaceAlpha_));
-        painter.setPen(QPen(QColor(110, 124, 146), 1.0));
+        const UiColors& colors = uiColors();
+        painter.fillPath(surface, QColor(colors.surface.red(), colors.surface.green(),
+                                         colors.surface.blue(), surfaceAlpha_));
+        painter.setPen(QPen(colors.muted, 1.0));
         painter.setBrush(Qt::NoBrush);
         painter.drawPath(surface);
     }
@@ -276,6 +280,27 @@ protected:
 private:
     int surfaceAlpha_ = 255;
 };
+
+/// The buttons on the tool card. Pulled out of the builder so a theme change can
+/// hand the palette the same rules again.
+QString toolPaletteStyleSheet()
+{
+    return themedStyleSheet(QStringLiteral("QToolButton {"
+                                          "  border: none;"
+                                          "  border-radius: 9px;"
+                                          "  background: transparent;"
+                                          "}"
+                                          "QToolButton:hover { background: @hover; }"
+                                          "QToolButton:checked { background: @pressed; }"));
+}
+
+/// The refusal colour in the status bar. The dark theme carries a lighter red for
+/// it, because a dark red cannot be read on a dark bar.
+QString alertStyleSheet()
+{
+    return QStringLiteral("color: %1; font-weight: 600; padding-left: 8px;")
+        .arg(uiColors().warning.name());
+}
 
 }  // namespace
 
@@ -294,8 +319,7 @@ MainWindow::MainWindow(QWidget* parent)
     // temporary message in its own foreground colour, and recolouring the bar
     // would recolour the face count beside it too.
     alertLabel_ = new QLabel(this);
-    alertLabel_->setStyleSheet(QStringLiteral("color: #c62828; font-weight: 600;"
-                                              " padding-left: 8px;"));
+    alertLabel_->setStyleSheet(alertStyleSheet());
     alertLabel_->hide();
     statusBar()->addWidget(alertLabel_, 0);
 
@@ -347,6 +371,14 @@ MainWindow::MainWindow(QWidget* parent)
     autoSaveTimer_ = new QTimer(this);
     connect(autoSaveTimer_, &QTimer::timeout, this, &MainWindow::autoSave);
     applyAutoSaveInterval();
+
+#if QT_VERSION >= QT_VERSION_CHECK(6, 5, 0)
+    // Following the system means following it while the window is open: the
+    // platform says when its scheme changed, and the theme is chosen again.
+    connect(QGuiApplication::styleHints(), &QStyleHints::colorSchemeChanged, this, [this] {
+        if (themeChoice_ == ThemeChoice::System) applyInterfaceTheme();
+    });
+#endif
 
     refreshStatus();
 
@@ -669,8 +701,9 @@ void MainWindow::applyChromeTranslucency()
     // One number, two surfaces. The command bar's background is in the
     // application stylesheet, so restyling the app is what changes it; the
     // palette paints its own card, so it takes the value directly.
+    //
     if (auto* app = qobject_cast<QApplication*>(QCoreApplication::instance()))
-        applyAppStyle(*app, chromeTranslucency_);
+        applyAppStyle(*app, themeChoice_, chromeTranslucency_);
     if (toolPalette_)
         static_cast<ToolPalette*>(toolPalette_)->setSurfaceTranslucency(chromeTranslucency_);
 }
@@ -715,6 +748,14 @@ void MainWindow::loadPreferences()
                               kDefaultChromeTranslucency)
                        .toInt(),
                    0, 100);
+
+    // The interface theme, the same setting main() read before the start window
+    // was built. It lives here too because the shell is what changes it, draws it
+    // and saves it.
+    themeChoice_ = themeChoiceFromKey(settings
+                                          .value(QStringLiteral("display/theme"),
+                                                 themeKey(kDefaultThemeChoice))
+                                          .toString());
     applyChromeTranslucency();
 
     // The switch, and one of the intervals the dialog offers or the shipped one:
@@ -759,6 +800,7 @@ void MainWindow::savePreferences() const
     settings.setValue(QStringLiteral("display/cursorDot"), cursorDotAct_->isChecked());
     settings.setValue(QStringLiteral("display/mutedSelection"), viewport_->mutedSelection());
     settings.setValue(QStringLiteral("display/chromeTranslucency"), chromeTranslucency_);
+    settings.setValue(QStringLiteral("display/theme"), themeKey(themeChoice_));
     settings.setValue(QStringLiteral("document/autoSaveEnabled"), autoSaveEnabled_);
     settings.setValue(QStringLiteral("document/autoSaveMinutes"), autoSaveMinutes_);
     settings.setValue(QStringLiteral("document/autoSaveNotification"),
@@ -821,6 +863,25 @@ void MainWindow::applyToolShortcuts(const QVector<QPair<QString, QString>>& shor
     }
 }
 
+void MainWindow::applyInterfaceTheme()
+{
+    // One path for both ways the theme can change: a choice made in Preferences,
+    // and the system's scheme moving while the choice is Follow the system. The
+    // application sheet and palette are re-applied here; everything that wrote
+    // its own stylesheet is asked to write it again; and the card that paints
+    // itself is repainted.
+    if (auto* app = qobject_cast<QApplication*>(QCoreApplication::instance()))
+        applyAppStyle(*app, themeChoice_, chromeTranslucency_);
+
+    if (toolPalette_) {
+        toolPalette_->setStyleSheet(toolPaletteStyleSheet());
+        toolPalette_->update();
+    }
+    if (alertLabel_) alertLabel_->setStyleSheet(alertStyleSheet());
+    if (propertiesPanel_) propertiesPanel_->restyle();
+    if (collectionsPanel_) collectionsPanel_->restyle();
+}
+
 void MainWindow::editPreferences()
 {
     const Camera& camera = viewport_->camera();
@@ -833,6 +894,7 @@ void MainWindow::editPreferences()
     current.cursorDot = cursorDotAct_->isChecked();
     current.mutedSelection = viewport_->mutedSelection();
     current.chromeTranslucency = chromeTranslucency_;
+    current.theme = themeKey(themeChoice_);
     current.autoSaveEnabled = autoSaveEnabled_;
     current.autoSaveMinutes = autoSaveMinutes_;
     current.autoSaveNotification = autoSaveNotificationEnabled_;
@@ -869,7 +931,13 @@ void MainWindow::editPreferences()
     const bool languageChanged = chosen.language != language_;
     language_ = chosen.language;
 
+    // Unlike the language, a theme can be drawn again in place: every surface that
+    // keeps its own stylesheet has a restyle for exactly this.
+    const bool themeChanged = chosen.theme != themeKey(themeChoice_);
+    themeChoice_ = themeChoiceFromKey(chosen.theme);
+
     savePreferences();
+    if (themeChanged) applyInterfaceTheme();
     showStatusMessage(tr("Preferences saved."), 2000);
 
     // Only the text built from here on would change, so the dialog does not
@@ -937,14 +1005,7 @@ void MainWindow::createToolBar()
     // viewport keeps the full window width and the tools hover on top of it.
     toolPalette_ = new ToolPalette(viewport_);
     static_cast<ToolPalette*>(toolPalette_)->setSurfaceTranslucency(chromeTranslucency_);
-    toolPalette_->setStyleSheet(QStringLiteral(
-        "QToolButton {"
-        "  border: none;"
-        "  border-radius: 9px;"
-        "  background: transparent;"
-        "}"
-        "QToolButton:hover { background: rgba(58, 96, 168, 32); }"
-        "QToolButton:checked { background: rgba(58, 96, 168, 64); }"));
+    toolPalette_->setStyleSheet(toolPaletteStyleSheet());
 
     auto* shadow = new QGraphicsDropShadowEffect(toolPalette_);
     shadow->setBlurRadius(22);

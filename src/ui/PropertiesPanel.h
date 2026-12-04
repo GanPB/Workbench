@@ -21,11 +21,17 @@ public:
 
     void setDocument(const wb::Document& document, wb::Unit unit);
 
+    /// Rebuilds the panel's own stylesheet from the active theme's colours, so a
+    /// theme change reaches a card that styled itself when it was built.
+    void restyle();
+
 signals:
     void collapseRequested();
     void labelTextEdited(int index, const QString& text);
 
 private:
+    void applyStyle();
+
     QLabel* summary_ = nullptr;
     QLabel* details_ = nullptr;
     QLabel* labelTextKey_ = nullptr;

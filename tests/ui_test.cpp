@@ -1,3 +1,4 @@
+#include <QAbstractItemView>
 #include <QAction>
 #include <QApplication>
 #include <QCheckBox>
@@ -23,8 +24,10 @@
 #include "io/document_io.h"
 #include "model/document.h"
 #include "render/Viewport.h"
+#include "ui/AppStyle.h"
 #include "ui/MainWindow.h"
 #include "ui/PreferencesDialog.h"
+#include "ui/PropertiesPanel.h"
 
 namespace {
 
@@ -228,6 +231,75 @@ int main(int argc, char** argv)
         autoSaveSwitch->setChecked(true);
         check(!autoSaveInterval->isHidden(), "turning it back on shows the interval again");
     }
+
+    // The interface theme is one table of colours for the whole chrome, and the
+    // palette moves with it: a field a platform style paints itself has to follow
+    // the theme, or a dark window would keep white inputs. The editor is not part
+    // of it.
+    {
+        PreferencesDialog lightPreferences(PreferencesDialog::Settings{}, &window);
+        auto* theme =
+            lightPreferences.findChild<QComboBox*>(QStringLiteral("uiTheme"));
+        check(theme != nullptr, "Display offers an interface theme");
+        if (theme) {
+            check(theme->currentData().toString() == QStringLiteral("light"),
+                  "the interface starts on the light theme");
+            check(theme->findData(QStringLiteral("system")) >= 0,
+                  "the theme can follow the system");
+            theme->setCurrentIndex(theme->findData(QStringLiteral("dark")));
+            check(lightPreferences.settings().theme == QStringLiteral("dark"),
+                  "choosing Dark is what the dialog returns");
+            theme->setCurrentIndex(theme->findData(QStringLiteral("system")));
+            check(lightPreferences.settings().theme == QStringLiteral("system"),
+                  "choosing Follow the system is what the dialog returns");
+        }
+    }
+    check(themeKey(kDefaultThemeChoice) == QStringLiteral("light"),
+          "the shipped theme choice is the light one");
+    check(themeChoiceFromKey(themeKey(ThemeChoice::System)) == ThemeChoice::System,
+          "a theme key round-trips");
+    check(themeChoiceFromKey(QStringLiteral("neon")) == kDefaultThemeChoice,
+          "an unknown theme is the default");
+    // Whatever the platform answers, following the system resolves to one of the
+    // two themes rather than to nothing.
+    check(resolveTheme(ThemeChoice::System) == Theme::Light ||
+              resolveTheme(ThemeChoice::System) == Theme::Dark,
+          "following the system resolves to a real theme");
+
+    applyAppStyle(app, ThemeChoice::Dark);
+    check(app.palette().color(QPalette::Base).lightness() < 100,
+          "the dark theme gives the application a dark palette");
+    check(uiColors().surface.lightness() < 100, "the dark theme's colour table is dark");
+    check(uiColors().faint.lightness() > 100,
+          "disabled ink is lifted so it can still be read on a dark surface");
+    check(uiColors().warning.lightness() > 120,
+          "a refusal is a light red on the dark theme");
+    {
+        PreferencesDialog darkTheme(PreferencesDialog::Settings{}, &window);
+        auto* speed = darkTheme.findChild<QDoubleSpinBox*>(QStringLiteral("orbitSpeed"));
+        check(speed != nullptr, "Camera offers the orbit speed field");
+        if (speed)
+            check(speed->palette().color(QPalette::Base).lightness() < 100,
+                  "the dark theme reaches a field the stylesheet does not draw");
+        auto* combo = darkTheme.findChild<QComboBox*>(QStringLiteral("uiTheme"));
+        if (combo)
+            check(combo->view()->palette().color(QPalette::Base).lightness() < 100,
+                  "a combo popup follows the dark theme");
+    }
+    // A panel writes its own stylesheet when it is built, so a theme change has
+    // to reach it through restyle() rather than through the application sheet.
+    {
+        PropertiesPanel panel;
+        check(panel.styleSheet().contains(uiColors().panel.name()),
+              "a panel styles itself from the active theme");
+        applyAppStyle(app, ThemeChoice::Light);
+        panel.restyle();
+        check(uiColors().panel.lightness() > 200 &&
+                  panel.styleSheet().contains(uiColors().panel.name()),
+              "restyling a panel follows a theme change");
+    }
+    check(app.palette().color(QPalette::Base).lightness() > 200,
+          "the light theme puts the light palette back");
 
     // Windows in its dark theme hands the application a dark palette, and the
     // Preferences dialog's native-drawn controls (spin box fields, combo boxes,

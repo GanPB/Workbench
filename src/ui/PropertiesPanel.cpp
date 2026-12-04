@@ -1,5 +1,7 @@
 #include "PropertiesPanel.h"
 
+#include "ui/AppStyle.h"
+
 #include <QFrame>
 #include <QFont>
 #include <QGridLayout>
@@ -200,6 +202,30 @@ QString collectionOf(const wb::Document& document, int face)
 
 }  // namespace
 
+void PropertiesPanel::applyStyle()
+{
+    setStyleSheet(themedStyleSheet(QStringLiteral(
+        "#propertiesPanel { background: @panel; border: 1px solid @panelBorder; "
+        "border-radius: 15px; }"
+        "QLabel#propertiesTitle { color: @ink; font-size: 14px; font-weight: 600; }"
+        "QLabel#propertiesSection { color: @accent; font-size: 11px; font-weight: 600; }"
+        "QLabel#propertiesSummary { color: @ink; font-size: 12px; font-weight: 600; }"
+        "QLabel#propertiesDetails { color: @ink; font-size: 12px; }"
+        "QLabel#propertiesKey { color: @muted; font-size: 12px; }"
+        "QLabel#propertiesValue { color: @ink; font-size: 12px; }"
+        "QLabel#propertiesHint { color: @hint; font-size: 11px; }"
+        "QToolButton { border: none; color: @muted; font-size: 16px; padding: 1px 6px; }"
+        "QToolButton:hover { background: @hover; border-radius: 4px; }"
+        "QLineEdit#selectedLabelText { background: @surface; color: @ink;"
+        " border: 1px solid @border; border-radius: 6px; padding: 3px 6px; }"
+        "QLineEdit#selectedLabelText:focus { border: 1px solid @accent; }")));
+}
+
+void PropertiesPanel::restyle()
+{
+    applyStyle();
+}
+
 PropertiesPanel::PropertiesPanel(QWidget* parent)
     : QWidget(parent)
 {
@@ -207,21 +233,7 @@ PropertiesPanel::PropertiesPanel(QWidget* parent)
     setMaximumWidth(420);
     setObjectName(QStringLiteral("propertiesPanel"));
     setAttribute(Qt::WA_StyledBackground, true);
-    setStyleSheet(QStringLiteral(
-        "#propertiesPanel { background: #f7f9fc; border: 1px solid #b9c5d5; "
-        "border-radius: 15px; }"
-        "QLabel#propertiesTitle { color: #273449; font-size: 14px; font-weight: 600; }"
-        "QLabel#propertiesSection { color: #3a60a8; font-size: 11px; font-weight: 600; }"
-        "QLabel#propertiesSummary { color: #273449; font-size: 12px; font-weight: 600; }"
-        "QLabel#propertiesDetails { color: #273449; font-size: 12px; }"
-        "QLabel#propertiesKey { color: #526176; font-size: 12px; }"
-        "QLabel#propertiesValue { color: #273449; font-size: 12px; }"
-        "QLabel#propertiesHint { color: #7a8798; font-size: 11px; }"
-        "QToolButton { border: none; color: #526176; font-size: 16px; padding: 1px 6px; }"
-        "QToolButton:hover { background: #dce6f5; border-radius: 4px; }"
-        "QLineEdit#selectedLabelText { background: #ffffff; color: #273449;"
-        " border: 1px solid #cfd9e6; border-radius: 6px; padding: 3px 6px; }"
-        "QLineEdit#selectedLabelText:focus { border: 1px solid #3a60a8; }"));
+    applyStyle();
 
     auto* layout = new QVBoxLayout(this);
     layout->setContentsMargins(14, 12, 14, 14);

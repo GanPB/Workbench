@@ -2,6 +2,116 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
+## Session 177 — the theme follows the system and changes at once
+
+Session 176 shipped Light and Dark with one cost: a chosen theme only landed at the next start,
+because the panels write their own stylesheets when they are built. That is gone, and the theme can
+now follow the operating system.
+
+- **`ThemeChoice`** (`src/ui/AppStyle`) splits what the user picked from what is drawn: Light, Dark,
+or **Follow the system**. `themeKey`/`themeChoiceFromKey` store "light"/"dark"/"system", and
+`resolveTheme` asks `QStyleHints::colorScheme()` for the system answer (guarded by
+`QT_VERSION >= 6.5`; before that, following the system is the light theme, and CMake still accepts
+6.4). `applyAppStyle` takes the choice and resolves it, so everything downstream keeps reading one
+resolved `Theme`.
+- **The switch is live.** `MainWindow::applyInterfaceTheme` re-applies the application sheet and
+palette, then asks every surface that styled itself to do it again: `PropertiesPanel::restyle`,
+`CollectionsPanel::restyle`, the tool palette's button sheet (now a named helper, used by both the
+builder and the switch), the status bar's refusal colour, and a repaint of the palette's own card.
+Accepting Preferences with a different theme calls it before the "Preferences saved" message.
+- **Following the system follows it while the window is open.** The shell connects
+`QStyleHints::colorSchemeChanged` and re-applies when the choice is System. The palette keeper
+re-resolves on every platform palette change too, instead of reusing the theme resolved at the last
+apply, since under that choice a platform palette change is the signal that the scheme moved.
+- **Dark table contrast pass.** Secondary and disabled ink were lifted (`muted` #bcc8d9, `hint`
+#a1aec2, `faint` #8895aa) to clear the 4:1 the old values missed on the dark surfaces, and borders
+were lightened (`border` #4b5871, `panelBorder` #46536b) so a field's outline and a card's edge are
+visible rather than almost the fill. The refusal colour is a role now (`warning`), a light red on the
+dark theme.
+
+**Verification:** build clean with no warnings; `ctest` 8/8 (`render_smoke` runs against
+`DISPLAY=:1`; `xvfb-run` is still not installed). `ui_test` now checks the three theme choices and
+what the dialog returns for each, the shipped default, key round-tripping and the unknown-key
+fallback, that following the system resolves to a real theme, the dark palette, the lifted disabled
+ink and lightened warning, a combo popup following the theme (not just its closed field), and that a
+`PropertiesPanel` built dark carries the dark panel colour and picks up the light one after
+`restyle()`. `language_test` passes with the new Spanish strings for Follow the system and the
+reworded tooltip, and with the stale restart sentence removed. A scratch-`XDG_CONFIG_HOME` start with
+`display/theme=dark` printed nothing, so the tuned sheet still parses.
+
+**Limits:** the live switch is covered at the style and panel level, not through the modal
+Preferences dialog, because `MainWindow::applyInterfaceTheme` is private and the suite does not drive
+the dialog; the wiring from the accepted dialog to it is the one line that no test executes. The
+system-following path was exercised by resolving the choice, not by moving a real OS scheme. No frame
+was taken, so the tuned dark table is still unjudged by eye. `docs/USER_GUIDE.md` describes the three
+choices and that a theme applies at once.
+
+## Session 176 — the interface has a light and a dark theme
+
+The next-steps list had an interface theme on it (session 175). It is built: **Display -> Interface
+-> Interface theme** offers **Light** and **Dark**, and the choice is stored as `display/theme`.
+The editor is not part of it — the canvas keeps its backdrop, grid and model colours.
+
+- **One colour table per theme** (`UiColors` in `src/ui/AppStyle`): 27 roles — window, panel,
+surface, ink, muted, hint, faint, borders, hover, pressed, accent and its text, control, disabled
+surface, text selection, scroll handles, tooltip, warning, shadow. `uiColors()` returns the active
+theme's table, so nothing draws a colour it looked up anywhere else.
+- **The stylesheet is a template.** `@ink`, `@surface`, `@accent` and the rest are replaced from that
+table, by `themedStyleSheet` for the application sheet and for every widget that keeps its own
+(properties panel, collections panel, both start-window surfaces, the preferences dialog's cards,
+the tool palette's buttons, the combo popups). The command bar's translucent background is the
+theme's own bar surface at the preference's alpha. One consequence worth knowing: the sheet no
+longer has a `%1`, so the alpha is written into the token.
+- **The palette follows the theme.** `appPalette(theme)` builds it from the same roles, and
+`LightPaletteKeeper` became `PaletteKeeper`: it puts the *active theme's* palette back when the
+platform replaces it, which keeps session 174's Windows fix without hard-coding light. A dark
+theme therefore supplies its own dark palette rather than letting Windows' dark one show through.
+- **The chrome that paints itself** moved onto the table too: the tool palette's card and its
+buttons, the start window's project cards and the placeholder cube (delegate painting), and the
+status bar's refusal colour, which needed a lighter red on a dark bar and is now a `warning` role.
+- **The theme is applied at start, like the language.** `main()` reads it before the start window
+exists, because a panel writes its stylesheet once when it is built. Choosing a theme in
+Preferences stores it and says it changes next time; `MainWindow` keeps the stored value
+(`theme_`) apart from the one the window was drawn in (`appliedTheme_`), so accepting Preferences
+with a new theme cannot restyle the application sheet while the panels keep the old colours.
+
+**Verification:** build clean with no warnings; `ctest` 8/8 with a real display available
+(`render_smoke` included — `xvfb-run` is not installed here, plain `ctest` found `DISPLAY=:1`).
+`ui_test` now checks that Display offers the theme, that choosing Dark is what the dialog returns,
+that applying it darkens `QPalette::Base` and the colour table, that a spin box the stylesheet does
+not draw takes the dark surface, that a theme key round-trips and an unknown one reads as light, and
+that applying Light restores the light palette before the existing Windows-palette check runs.
+`language_test` passes with the new Spanish entries. `QT_QPA_PLATFORM=offscreen ./build/workbench`
+started against a scratch `XDG_CONFIG_HOME` holding `display/theme=dark` and printed nothing, so the
+dark sheet parses and the dark start does not warn.
+
+**Limits:** no frame was taken, so the dark table's contrast is unjudged by eye — the accent on the
+panels, the disabled ink, and the combo popups under a dark Fusion style are the places to look. The
+restart rule is the honest cost of panels styling themselves once; a live switch would mean a
+`restyle()` on four widgets. The auto-save toast keeps its light-green surface in both themes. The
+installer and the Windows look are unchanged and still unchecked on Windows.
+
+## Session 175 — record an interface theme option as a next step
+
+Asked how hard an interface theme option would be, with the editor left as it is, and to keep it
+on the next-steps list. No code changed: the note was candidate item 7, and session 176 built it.
+
+- **What already helps.** `src/ui/AppStyle` is one stylesheet and one palette built from one list
+of colours, and `MainWindow::applyChromeTranslucency` already re-runs `applyAppStyle` while the
+app is open, so a theme would ride the same path a preference change uses today.
+- **What it would cost.** The colours become a small named set (a `Theme`), the choice goes in
+`QSettings` as `display/theme`, Preferences gets a control on the Display page beside Bar
+translucency, and `appLightPalette()`/`LightPaletteKeeper` become theme-aware. That is the whole
+plumbing; the rest is Spanish strings, `language_test`, and a `ui_test` check.
+- **Why it is not just plumbing.** The palette was made light on purpose in session 174 to stop
+Windows' dark controls showing through, so a theme must keep that guarantee rather than hand the
+palette back to the platform, and "follow the system theme" is the one option that fights it.
+- **What stays put.** The canvas clear colour is hard-coded in `src/render/Viewport.cpp` and
+`ProjectLibrary.cpp`, not taken from `AppStyle`, so the editor can keep its light backdrop however
+the interface is themed.
+- **Verification:** `git diff --check` passes. No build or tests were needed for this
+documentation-only edit.
+
 ## Session 174 — one light palette for the whole interface
 
 Windows in its dark theme gave the application a dark palette while Workbench's surfaces stayed
@@ -184,7 +294,7 @@ by the test's palette change, not by a real OS theme switch.
   the documented headless GL route could not be used. The Windows exit prompt has not yet been
   checked on the machine where the contrast issue was reported.
 
-Last updated: 2026-12-04 (session 174: one light palette for the whole interface)
+Last updated: 2026-12-04 (session 177: the theme follows the system and changes at once)
 Current milestone: **M1–M6 — done**, feature-complete against the v1 scope in PROJECT_GUIDE §2
 The project is version **1.0.1** and has an install and packaging target. The Linux CI run is
 green (confirmed by the user).
@@ -266,6 +376,9 @@ distant aim instead of exactly on it (session 117 limits). The height readout we
    repeat the same pattern independently on every face. Each object should get its own finish so
    applying it remains simple when a model has many objects. The first success target is one
    convincing object; a general material library is not required.
+7. ~~**An interface theme option.**~~ Built in session 176, and made live with a Follow the system
+   choice in session 177. What is left is a visual pass on Windows and a judgement on the dark
+   table's contrast, both recorded in those sessions' limits.
 
 ## Session 154 — a guide can be picked and deleted
 

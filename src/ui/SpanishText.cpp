@@ -278,6 +278,17 @@ const Entry kSpanish[] = {
     {"Cyan selection, teal hover", "Cian al seleccionar, verde azulado al pasar", nullptr},
     {"Teal selection, cyan hover", "Verde azulado al seleccionar, cian al pasar", nullptr},
     {"Interface", "Interfaz", nullptr},
+    {"Interface theme:", "Tema de la interfaz:", nullptr},
+    {"Light", "Claro", nullptr},
+    {"Dark", "Oscuro", nullptr},
+    {"Follow the system", "Seguir el sistema", nullptr},
+    {"Draws the menus, bars, panels and dialogs in this theme, as soon as\n"
+     "it is chosen. Follow the system uses the operating system's light\n"
+     "or dark setting. The editor keeps its own colours.",
+     "Dibuja los menús, las barras, los paneles y los diálogos con este tema, en cuanto\n"
+     "se elige. Seguir el sistema usa el ajuste claro u oscuro del sistema operativo.\n"
+     "El editor conserva sus propios colores.",
+     nullptr},
     {"Bar translucency:", "Transparencia de las barras:", nullptr},
     {"How much of what is behind the command bar and the tool palette shows through.\n"
      "0 draws them solid; higher lets more of the grid show through the palette.",

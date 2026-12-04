@@ -31,6 +31,7 @@
 #include <cstdlib>
 
 #include "ProjectLibrary.h"
+#include "ui/AppStyle.h"
 
 namespace {
 
@@ -72,10 +73,9 @@ int cardHeightForWidth(int cardWidth)
 /// muted ink as the rest of the window's secondary text.
 void paintCubePlaceholder(QPainter& painter, const QRectF& area)
 {
-    painter.fillRect(area, QColor(238, 243, 251));
+    painter.fillRect(area, uiColors().control);
 
-    painter.setPen(QPen(QColor(154, 167, 184), 1.6, Qt::SolidLine, Qt::RoundCap,
-                        Qt::RoundJoin));
+    painter.setPen(QPen(uiColors().faint, 1.6, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
     painter.setBrush(Qt::NoBrush);
 
     const QPointF center = area.center();
@@ -134,9 +134,11 @@ public:
 
         const bool selected = option.state & QStyle::State_Selected;
         const bool hovered = option.state & QStyle::State_MouseOver;
-        painter->fillPath(rounded, selected ? QColor(238, 243, 251)
-                                            : hovered ? QColor(247, 250, 255)
-                                                      : QColor(255, 255, 255));
+        // The same roles the rest of the interface uses, so a card is a card in
+        // either theme rather than a white rectangle on a dark window.
+        const UiColors& colors = uiColors();
+        painter->fillPath(rounded, selected ? colors.control
+                                            : hovered ? colors.panel : colors.surface);
 
         // --- Preview ------------------------------------------------------
         const QRectF preview(card.left() + kCardPadding, card.top() + kCardPadding,
@@ -160,7 +162,7 @@ public:
         }
         painter->restore();
 
-        painter->setPen(QPen(QColor(214, 223, 235), 1.0));
+        painter->setPen(QPen(colors.border, 1.0));
         painter->setBrush(Qt::NoBrush);
         painter->drawPath(previewShape);
 
@@ -169,7 +171,7 @@ public:
         nameFont.setPixelSize(12);
         nameFont.setWeight(QFont::DemiBold);
         painter->setFont(nameFont);
-        painter->setPen(QColor(39, 52, 73));
+        painter->setPen(colors.ink);
         const QRectF nameRect(preview.left(), preview.bottom() + 7, preview.width(), 17);
         painter->drawText(nameRect, Qt::AlignLeft | Qt::AlignVCenter,
                           QFontMetrics(nameFont).elidedText(
@@ -179,7 +181,7 @@ public:
         QFont detailFont = option.font;
         detailFont.setPixelSize(11);
         painter->setFont(detailFont);
-        painter->setPen(QColor(123, 136, 153));
+        painter->setPen(colors.hint);
         const QRectF detailRect(nameRect.left(), nameRect.bottom() + 1, nameRect.width(),
                                 14);
         painter->drawText(detailRect, Qt::AlignLeft | Qt::AlignVCenter,
@@ -187,7 +189,7 @@ public:
                               index.data(Qt::UserRole + 1).toString(), Qt::ElideRight,
                               static_cast<int>(detailRect.width())));
 
-        painter->setPen(QPen(selected ? QColor(58, 96, 168) : QColor(215, 223, 234), 1.0));
+        painter->setPen(QPen(selected ? colors.accent : colors.border, 1.0));
         painter->drawPath(rounded);
         painter->restore();
     }
@@ -229,15 +231,15 @@ public:
         setObjectName(QStringLiteral("newProjectDialog"));
         setModal(true);
         setMinimumWidth(480);
-        setStyleSheet(QStringLiteral(
-            "#newProjectDialog { background: #eef1f6; color: #273449; }"
-            "#newProjectDialog QLabel { color: #273449; }"
-            "QLabel#newProjectTitle { color: #273449; font-size: 20px; font-weight: 600; }"
-            "QLabel#newProjectHint { color: #7b8899; font-size: 12px; }"
-            "QPushButton#createProject { background: #3a60a8; color: #ffffff;"
-            "  border: 1px solid #30518f; border-radius: 8px; padding: 9px 16px;"
+        setStyleSheet(themedStyleSheet(QStringLiteral(
+            "#newProjectDialog { background: @window; color: @ink; }"
+            "#newProjectDialog QLabel { color: @ink; }"
+            "QLabel#newProjectTitle { color: @ink; font-size: 20px; font-weight: 600; }"
+            "QLabel#newProjectHint { color: @hint; font-size: 12px; }"
+            "QPushButton#createProject { background: @accent; color: @accentText;"
+            "  border: 1px solid @accentPressed; border-radius: 8px; padding: 9px 16px;"
             "  font-weight: 600; }"
-            "QPushButton#createProject:hover { background: #345992; }"));
+            "QPushButton#createProject:hover { background: @accentHover; }")));
 
         auto* layout = new QVBoxLayout(this);
         layout->setContentsMargins(26, 22, 26, 20);
@@ -340,24 +342,24 @@ StartWindow::StartWindow(QWidget* parent)
     setObjectName(QStringLiteral("startWindow"));
     setMinimumSize(720, 480);
     resize(980, 620);
-    setStyleSheet(QStringLiteral(
-        "#startWindow { background: #eef1f6; color: #273449; }"
-        "#startWindow QLabel { color: #273449; }"
-        "QLabel#startTitle { color: #273449; font-size: 30px; font-weight: 600; }"
-        "QLabel#startSubtitle { color: #526176; font-size: 14px; }"
-        "QLabel#startSection { color: #7b8899; font-size: 11px; font-weight: 600;"
+    setStyleSheet(themedStyleSheet(QStringLiteral(
+        "#startWindow { background: @window; color: @ink; }"
+        "#startWindow QLabel { color: @ink; }"
+        "QLabel#startTitle { color: @ink; font-size: 30px; font-weight: 600; }"
+        "QLabel#startSubtitle { color: @muted; font-size: 14px; }"
+        "QLabel#startSection { color: @hint; font-size: 11px; font-weight: 600;"
         "  letter-spacing: 1px; }"
         "QListWidget#recentProjects { background: transparent; border: none; padding: 0px; }"
-        "QLabel#recentEmpty { color: #7b8899; font-size: 14px; background: #ffffff;"
-        "  border: 1px dashed #cfd9e6; border-radius: 11px; padding: 24px; }"
-        "QPushButton#newProject { background: #3a60a8; color: #ffffff;"
-        "  border: 1px solid #30518f; border-radius: 8px; padding: 11px 16px;"
+        "QLabel#recentEmpty { color: @hint; font-size: 14px; background: @surface;"
+        "  border: 1px dashed @border; border-radius: 11px; padding: 24px; }"
+        "QPushButton#newProject { background: @accent; color: @accentText;"
+        "  border: 1px solid @accentPressed; border-radius: 8px; padding: 11px 16px;"
         "  font-size: 14px; font-weight: 600; }"
-        "QPushButton#newProject:hover { background: #345992; }"
-        "QPushButton#newProject:pressed { background: #2e4f83; }"
+        "QPushButton#newProject:hover { background: @accentHover; }"
+        "QPushButton#newProject:pressed { background: @accentPressed; }"
         "QPushButton#openProject { padding: 9px 16px; }"
-        "QLabel#startHint { color: #7b8899; font-size: 12px; }"
-        "QLabel#startVersion { color: #9aa7b8; font-size: 11px; }"));
+        "QLabel#startHint { color: @hint; font-size: 12px; }"
+        "QLabel#startVersion { color: @faint; font-size: 11px; }")));
 
     auto* outer = new QVBoxLayout(this);
     outer->setContentsMargins(30, 26, 30, 24);

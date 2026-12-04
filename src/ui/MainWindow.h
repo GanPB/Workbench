@@ -109,6 +109,11 @@ private:
     /// bar paints from the application stylesheet, the tool palette from its own
     /// paintEvent, so both are restyled from the one number.
     void applyChromeTranslucency();
+    /// Applies the current theme choice to the whole window: the application
+    /// sheet and palette, then the surfaces that carry their own stylesheets.
+    /// Used for a choice made in Preferences and for the system's scheme moving
+    /// while the choice is Follow the system.
+    void applyInterfaceTheme();
     /// Starts, restarts or stops the auto-save timer to match the preference.
     void applyAutoSaveInterval();
     /// Keeps the version an auto-save is about to overwrite beside the document,
@@ -202,6 +207,11 @@ private:
     /// through, as a percentage: 0 draws both solid. Read from the settings at
     /// start, changed in Preferences, and applied to both at once.
     int chromeTranslucency_ = kDefaultChromeTranslucency;
+
+    /// The interface theme the settings ask for: Workbench's light or dark, or the
+    /// system's own choice. Read at start, changed in Preferences, and applied to
+    /// the running window rather than kept for the next start.
+    ThemeChoice themeChoice_ = kDefaultThemeChoice;
 
     /// Writes the open document to its own file every `autoSaveMinutes_`
     /// minutes; nullptr until the constructor has built it.
