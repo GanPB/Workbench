@@ -316,6 +316,36 @@ int main(int argc, char** argv)
               uiColors().hoverStrong.lightness() > uiColors().selected.lightness(),
           "the tool card's hover is the lightest of the card's states on the light theme");
 
+    // A chosen tool also carries a glyph of its own, in the accent rather than
+    // the ordinary ink, so it reads at a glance even against the light fill.
+    {
+        QAction* line = nullptr;
+        for (QAction* action : window.findChildren<QAction*>()) {
+            if (action->text() == QStringLiteral("Line")) line = action;
+        }
+        check(line != nullptr, "the Line tool action exists");
+        if (line) {
+            const auto accentBias = [](const QImage& image) {
+                int best = -999;
+                for (int y = 0; y < image.height(); ++y) {
+                    for (int x = 0; x < image.width(); ++x) {
+                        const QRgb pixel = image.pixel(x, y);
+                        if (qAlpha(pixel) == 0) continue;
+                        best = std::max(best, qBlue(pixel) - qRed(pixel));
+                    }
+                }
+                return best;
+            };
+            const QImage idle =
+                line->icon().pixmap(24, 24, QIcon::Normal, QIcon::Off).toImage();
+            const QImage chosen =
+                line->icon().pixmap(24, 24, QIcon::Normal, QIcon::On).toImage();
+            check(idle != chosen, "a checked tool has its own glyph");
+            check(accentBias(chosen) > accentBias(idle) + 40,
+                  "the checked glyph takes the accent colour");
+        }
+    }
+
     // The live switch is the path a theme chosen in Preferences takes, and it is
     // where the icons matter: a glyph is a pixmap painted in the theme's ink, so a
     // dark bar would otherwise keep dark icons on it.

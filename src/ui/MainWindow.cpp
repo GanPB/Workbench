@@ -134,40 +134,49 @@ QIcon toolIcon(ToolKind kind)
         case ToolKind::Text: glyph = wb::LucideGlyph::Type; break;
     }
 
-    constexpr int logical = 24;
-    QPixmap pixmap(logical * 2, logical * 2);
-    pixmap.setDevicePixelRatio(2.0);
-    pixmap.fill(Qt::transparent);
+    // Two states: the ordinary ink for an idle tool, and the accent for the
+    // chosen one, so the glyph itself says which tool is active even before the
+    // ring around the button is noticed.
+    const auto paintGlyph = [paintBucket, glyph](const QColor& ink) {
+        constexpr int logical = 24;
+        QPixmap pixmap(logical * 2, logical * 2);
+        pixmap.setDevicePixelRatio(2.0);
+        pixmap.fill(Qt::transparent);
 
-    QPainter painter(&pixmap);
-    painter.setRenderHint(QPainter::Antialiasing, true);
-    // The card is the theme's own surface, so the glyphs take the theme's icon
-    // ink like the command bar's: a dark stroke reads on the light card and
-    // disappears on the dark one. What shows through the card is the canvas at
-    // the translucency preference's alpha, but the card itself is what the
-    // strokes sit against.
-    const QColor ink = uiColors().icon;
-    painter.setPen(QPen(ink, 2.0, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
-    painter.setBrush(Qt::NoBrush);
-    if (paintBucket) {
-        // Lucide has no paint bucket this code can reuse: the pail, its rim and
-        // the handle over it are drawn here in the same 24 x 24 space.
-        QPainterPath bucket;
-        bucket.moveTo(6.0, 5.0);
-        bucket.lineTo(18.0, 5.0);
-        bucket.lineTo(16.0, 20.5);
-        bucket.lineTo(8.0, 20.5);
-        bucket.closeSubpath();
-        bucket.moveTo(5.0, 10.5);
-        bucket.lineTo(19.0, 10.5);
-        bucket.moveTo(7.5, 5.0);
-        bucket.cubicTo(8.6, 1.4, 15.4, 1.4, 16.5, 5.0);
-        painter.drawPath(bucket);
-    } else {
-        painter.drawPath(wb::lucidePath(glyph));
-    }
-    painter.end();
-    return QIcon(pixmap);
+        QPainter painter(&pixmap);
+        painter.setRenderHint(QPainter::Antialiasing, true);
+        // The card is the theme's own surface, so the glyphs take the theme's
+        // icon ink like the command bar's: a dark stroke reads on the light card
+        // and disappears on the dark one. What shows through the card is the
+        // canvas at the translucency preference's alpha, but the card itself is
+        // what the strokes sit against.
+        painter.setPen(QPen(ink, 2.0, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        painter.setBrush(Qt::NoBrush);
+        if (paintBucket) {
+            // Lucide has no paint bucket this code can reuse: the pail, its rim
+            // and the handle over it are drawn here in the same 24 x 24 space.
+            QPainterPath bucket;
+            bucket.moveTo(6.0, 5.0);
+            bucket.lineTo(18.0, 5.0);
+            bucket.lineTo(16.0, 20.5);
+            bucket.lineTo(8.0, 20.5);
+            bucket.closeSubpath();
+            bucket.moveTo(5.0, 10.5);
+            bucket.lineTo(19.0, 10.5);
+            bucket.moveTo(7.5, 5.0);
+            bucket.cubicTo(8.6, 1.4, 15.4, 1.4, 16.5, 5.0);
+            painter.drawPath(bucket);
+        } else {
+            painter.drawPath(wb::lucidePath(glyph));
+        }
+        painter.end();
+        return pixmap;
+    };
+
+    QIcon icon;
+    icon.addPixmap(paintGlyph(uiColors().icon), QIcon::Normal, QIcon::Off);
+    icon.addPixmap(paintGlyph(uiColors().accent), QIcon::Normal, QIcon::On);
+    return icon;
 }
 
 /// Which side panel an icon stands for.
@@ -329,13 +338,20 @@ private:
 /// hand the palette the same rules again.
 QString toolPaletteStyleSheet()
 {
+    // A chosen tool keeps the light fill that reads as a tool rather than a
+    // pressed key, but gains an accent ring and an accent glyph (the icon's On
+    // pixmap). The fill alone sat too close to the hover shade to be noticed.
     return themedStyleSheet(QStringLiteral("QToolButton {"
                                           "  border: none;"
                                           "  border-radius: 9px;"
                                           "  background: transparent;"
                                           "}"
                                           "QToolButton:hover { background: @hoverStrong; }"
-                                          "QToolButton:checked { background: @selected; }"));
+                                          "QToolButton:checked {"
+                                          "  background: @selected;"
+                                          "  border: 2px solid @accent;"
+                                          "}"
+                                          "QToolButton:checked:hover { background: @selected; }"));
 }
 
 /// The refusal colour in the status bar. The dark theme carries a lighter red for

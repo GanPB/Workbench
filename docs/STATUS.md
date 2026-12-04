@@ -2,6 +2,26 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
+## Session 191 — the chosen tool is marked, not just shaded
+
+The floating tool card marked the active tool with `@selected`, a fill a few RGB steps away from
+its `@hoverStrong` hover shade. In the light theme the two were almost the same colour, so the
+chosen tool was easy to miss once the pointer moved away.
+
+A checked button now carries a **2 px accent ring** and its glyph is painted in the accent instead
+of the ordinary icon ink. `toolIcon()` supplies two `QIcon` states — `Normal/Off` in `@icon` and
+`Normal/On` in `@accent` — so `refreshIcons()` keeps both correct through a theme change and the
+button needs no custom painting. The fill is still `@selected` (the tests pin its lightness between
+`@pressed` and `@hoverStrong`), so the mark reads as a chosen tool rather than a pressed key.
+
+**Verified:** build clean; `ctest` 8/8. `ui_test` now compares the Line action's Off and On pixmaps
+and asserts the checked glyph's strongest pixel is at least 40 blue-biased steps above the idle one,
+which proves the accent variant is real rather than a fallback copy.
+
+**Not verified by eye:** the ring at 34 px and the accent glyph on the dark theme's slate fill; the
+test checks the pixels exist, not that the result looks balanced. The side rail that opens the side
+panels keeps its old hardcoded checked style.
+
 ## Session 190 — hover stops re-uploading the model, and history has a memory budget
 
 The first two items from session 189's list are done.
