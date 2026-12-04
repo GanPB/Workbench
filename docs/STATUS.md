@@ -2,6 +2,61 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
+## Session 181 — the tool card's hover is lighter
+
+Hovering a tool used the quiet `hover` role, which is tuned for menu items and buttons on an opaque
+surface; on the translucent card over the drawing it barely lifted, and on the dark card it was
+darker than the chosen tool. A `hoverStrong` role now sits between the card and the chosen tool:
+#e5edfa in the light theme and #42526f in the dark one, against the selected #dbe6f7 / #4c5d7e and
+the quiet hover #dce6f5 / #33405a. Only the palette's `:hover` rule moved; menus, lists, buttons and
+toolbar buttons keep `@hover`.
+
+**Verification:** build clean with no warnings; `ctest` 8/8, with new assertions that on the dark
+theme hover < hoverStrong < selected, and on the light theme hoverStrong is lighter than both the
+quiet hover and the chosen tool, so the card's three states keep their order.
+
+**Limits:** no frame was taken, so the step was chosen by number rather than by eye. Hovering a tool
+that is already chosen is now the card's two brightest states together; they are about ten levels
+apart in the dark theme, which the assertions allow but only a display can judge.
+
+## Session 180 — a chosen tool's fill is lighter
+
+The tool palette's checked button borrowed `@pressed`, so a selected tool and a button being pressed
+were the same shade and the selection read as a dent in the card. It is a role of its own now:
+`selected` is #dbe6f7 in the light theme (one step above the #cfdcef pressed shade) and #4c5d7e in
+the dark one (one step above #3d4c6a). Only the palette's `:checked` rule changed; `@pressed` still
+draws buttons and tool buttons that are being held down.
+
+**Verification:** build clean with no warnings; `ctest` 8/8, with a new assertion in both themes that
+`selected` is lighter than `pressed`, so the two cannot drift back together unnoticed.
+
+**Limits:** no frame was taken — "a bit lighter" is a judgement by number (about 11 levels of
+lightness in each theme), not by eye, and the exact step is easy to nudge if it is too little or too
+much. The side rail's own checked tint is still the translucent accent it had before the interface
+theme; it was left alone because it marks a panel being open rather than a tool being chosen.
+
+## Session 179 — the tool palette keeps its own glyph ink
+
+Session 178 moved every icon to the theme's ink. The floating tool palette should have kept the look
+it had in the previous dark interface, so `toolIcon` is back on its one fixed dark stroke (#343a46)
+while the command bar and the side rail keep `uiColors().icon`.
+
+The code says why that is not simply an oversight: the tool card floats over the canvas, whose
+colours the interface theme never changes, and the card is drawn at the translucency preference's
+alpha. What shows through it is therefore the light drawing rather than the theme's surface, which
+is not true of the opaque command bar the theme's ink is chosen for. `refreshIcons` still redraws the
+tools; it paints the same pixels, and keeping one path costs nothing.
+
+**Verification:** build clean with no warnings; `ctest` 8/8 (`ui_test` samples the Save action's
+glyph, which is a command-bar icon and still follows the theme, so the two inks are covered as two
+separate things).
+
+**Limits:** no frame was taken. At the shipped 20% translucency the dark card composites over the
+light canvas to roughly #515969, where the dark stroke is about 1.8:1 — legible as a shape rather
+than as a crisp line. If those glyphs read too faint, the honest fix is an ink chosen for the
+composited card instead of either of the two fixed colours, which needs the translucency at icon
+draw time.
+
 ## Session 178 — icons are drawn in the theme's ink
 
 The dark interface was readable except for its icons: every glyph in the command bar, the menus, the
@@ -326,7 +381,7 @@ by the test's palette change, not by a real OS theme switch.
   the documented headless GL route could not be used. The Windows exit prompt has not yet been
   checked on the machine where the contrast issue was reported.
 
-Last updated: 2026-12-04 (session 178: icons are drawn in the theme's ink)
+Last updated: 2026-12-04 (session 181: the tool card's hover is lighter)
 Current milestone: **M1–M6 — done**, feature-complete against the v1 scope in PROJECT_GUIDE §2
 The project is version **1.0.1** and has an install and packaging target. The Linux CI run is
 green (confirmed by the user).

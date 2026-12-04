@@ -34,7 +34,13 @@ UiColors lightColors()
     c.border = QColor(215, 223, 234);
     c.softBorder = QColor(230, 236, 244);
     c.hover = QColor(220, 230, 245);
+    // The tool card is drawn over the drawing, so its hover needs more lift than
+    // the quiet hover a menu item uses to be seen at all.
+    c.hoverStrong = QColor(229, 237, 250);
     c.pressed = QColor(207, 220, 239);
+    // A chosen tool has to stay readable while the pointer is elsewhere, so it
+    // sits a step above the pressed shade rather than on it.
+    c.selected = QColor(219, 230, 247);
     c.accent = QColor(58, 96, 168);
     c.accentText = QColor(255, 255, 255);
     c.accentHover = QColor(52, 89, 146);
@@ -74,7 +80,9 @@ UiColors darkColors()
     c.border = QColor(75, 88, 113);
     c.softBorder = QColor(52, 62, 80);
     c.hover = QColor(51, 64, 90);
+    c.hoverStrong = QColor(66, 82, 114);
     c.pressed = QColor(61, 76, 106);
+    c.selected = QColor(76, 93, 126);
     c.accent = QColor(111, 155, 224);
     c.accentText = QColor(15, 22, 34);
     c.accentHover = QColor(134, 173, 232);
@@ -129,7 +137,9 @@ QString applyColorTokens(QString sheet, const UiColors& c,
         {QStringLiteral("@border"), c.border.name()},
         {QStringLiteral("@softBorder"), c.softBorder.name()},
         {QStringLiteral("@hover"), c.hover.name()},
+        {QStringLiteral("@hoverStrong"), c.hoverStrong.name()},
         {QStringLiteral("@pressed"), c.pressed.name()},
+        {QStringLiteral("@selected"), c.selected.name()},
         {QStringLiteral("@accent"), c.accent.name()},
         {QStringLiteral("@accentText"), c.accentText.name()},
         {QStringLiteral("@accentHover"), c.accentHover.name()},

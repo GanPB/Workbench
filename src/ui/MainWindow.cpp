@@ -134,10 +134,14 @@ QIcon toolIcon(ToolKind kind)
 
     QPainter painter(&pixmap);
     painter.setRenderHint(QPainter::Antialiasing, true);
-    // The theme's glyph ink, not a fixed dark: on a dark bar a dark stroke is
-    // invisible. The icons are drawn once, so the shell redraws them when the
-    // theme changes (MainWindow::refreshIcons).
-    painter.setPen(QPen(uiColors().icon, 2.0, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+    // The tool card floats over the canvas, whose colours the interface theme
+    // never changes: its surface is the theme's card at the translucency
+    // preference's alpha, so what shows through it is the light drawing behind.
+    // The glyphs therefore keep the one dark stroke the palette has always used,
+    // rather than the bar ink, which is chosen for the opaque command bar. The
+    // side rail and the command bar use `uiColors().icon` for that reason.
+    const QColor ink(52, 58, 70);
+    painter.setPen(QPen(ink, 2.0, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
     painter.setBrush(Qt::NoBrush);
     painter.drawPath(wb::lucidePath(glyph));
     painter.end();
@@ -295,8 +299,8 @@ QString toolPaletteStyleSheet()
                                           "  border-radius: 9px;"
                                           "  background: transparent;"
                                           "}"
-                                          "QToolButton:hover { background: @hover; }"
-                                          "QToolButton:checked { background: @pressed; }"));
+                                          "QToolButton:hover { background: @hoverStrong; }"
+                                          "QToolButton:checked { background: @selected; }"));
 }
 
 /// The refusal colour in the status bar. The dark theme carries a lighter red for
@@ -896,9 +900,11 @@ void MainWindow::applyInterfaceTheme()
 
 void MainWindow::refreshIcons()
 {
-    // Every icon here is a pixmap painted in the theme's ink when it was built,
-    // so a theme change has to paint it again; the actions own them, and the
-    // buttons and menus show whatever the action carries.
+    // Every icon here is a pixmap painted when it was built, so a theme change
+    // has to paint it again; the actions own them, and the buttons and menus show
+    // whatever the action carries. The tool palette's glyphs keep their own ink,
+    // so for them this redraws the same pixels — it costs nothing and leaves one
+    // path rather than two.
     if (saveAct_) saveAct_->setIcon(commandIcon(CommandIcon::Save));
     if (saveAsAct_) saveAsAct_->setIcon(commandIcon(CommandIcon::SaveAs));
     if (undoAct_) undoAct_->setIcon(commandIcon(CommandIcon::Undo));

@@ -277,6 +277,11 @@ int main(int argc, char** argv)
           "disabled ink is lifted so it can still be read on a dark surface");
     check(uiColors().warning.lightness() > 120,
           "a refusal is a light red on the dark theme");
+    check(uiColors().selected.lightness() > uiColors().pressed.lightness(),
+          "a chosen tool's fill is lighter than the pressed shade on the dark theme");
+    check(uiColors().hoverStrong.lightness() > uiColors().hover.lightness() &&
+              uiColors().selected.lightness() > uiColors().hoverStrong.lightness(),
+          "the tool card's hover sits above the quiet hover and below the chosen tool");
     {
         PreferencesDialog darkTheme(PreferencesDialog::Settings{}, &window);
         auto* speed = darkTheme.findChild<QDoubleSpinBox*>(QStringLiteral("orbitSpeed"));
@@ -303,6 +308,11 @@ int main(int argc, char** argv)
     }
     check(app.palette().color(QPalette::Base).lightness() > 200,
           "the light theme puts the light palette back");
+    check(uiColors().selected.lightness() > uiColors().pressed.lightness(),
+          "a chosen tool's fill is lighter than the pressed shade on the light theme");
+    check(uiColors().hoverStrong.lightness() > uiColors().hover.lightness() &&
+              uiColors().hoverStrong.lightness() > uiColors().selected.lightness(),
+          "the tool card's hover is the lightest of the card's states on the light theme");
 
     // The live switch is the path a theme chosen in Preferences takes, and it is
     // where the icons matter: a glyph is a pixmap painted in the theme's ink, so a

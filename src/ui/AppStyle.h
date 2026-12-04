@@ -52,7 +52,9 @@ struct UiColors {
     QColor border;             ///< a control's outline
     QColor softBorder;         ///< hairlines between strips
     QColor hover;
+    QColor hoverStrong;        ///< a hover strong enough to read on the translucent tool card
     QColor pressed;
+    QColor selected;           ///< the fill behind a chosen tool, lighter than pressed
     QColor accent;             ///< the blue: focus, selection, primary buttons
     QColor accentText;         ///< text drawn on the accent
     QColor accentHover;
@@ -104,7 +106,8 @@ void applyAppStyle(QApplication& app, ThemeChoice choice = kDefaultThemeChoice,
 ///
 /// The tokens are `@window`, `@panel`, `@panelBorder`, `@surface`, `@bar`,
 /// `@ink`, `@muted`, `@hint`, `@faint`, `@border`, `@softBorder`, `@hover`,
-/// `@pressed`, `@accent`, `@accentText`, `@accentHover`, `@accentPressed`,
+/// `@hoverStrong`, `@pressed`, `@selected`, `@accent`, `@accentText`,
+/// `@accentHover`, `@accentPressed`,
 /// `@control`, `@controlText`, `@icon`, `@disabledSurface`, `@selectionFill`,
 /// `@selectionText`, `@scrollHandle`, `@scrollHandleHover`, `@tooltipSurface`,
 /// `@tooltipText` and `@warning`.
