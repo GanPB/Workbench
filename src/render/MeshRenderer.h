@@ -91,5 +91,8 @@ private:
 
     bool xray_ = false;
     float pixelScale_ = 1.0f;
+    /// The point the packed positions were made relative to, so the shader can
+    /// put them back in world space for a procedural finish.
+    glm::dvec3 reference_ = glm::dvec3(0.0);
     CuePalette cuePalette_ = CuePalette::Bright;
 };

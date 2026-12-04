@@ -110,6 +110,11 @@ public:
     bool setFaceColors(const std::vector<int>& faces, const Vec3& color);
     bool clearFaceColors(const std::vector<int>& faces);
 
+    /// Per-face finish, as one undo step. A wood face is a procedural plank drawn
+    /// from its world position, so the faces of one solid read as one piece
+    /// however they were selected. `FaceFinish::Plain` clears it.
+    bool setFaceFinishes(const std::vector<int>& faces, FaceFinish finish);
+
     /// Push/pull: extrudes `face` along its normal. Returns the new face index,
     /// or -1 when nothing changed. When the face is stitched to neighbours they
     /// move with it; if they cannot (only part of a shared edge travels) the

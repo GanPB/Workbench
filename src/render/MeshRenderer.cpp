@@ -15,15 +15,23 @@ layout(location = 0) in vec3 aPos;
 layout(location = 1) in vec3 aNormal;
 layout(location = 2) in float aMark;
 layout(location = 3) in vec4 aColor;
+layout(location = 4) in float aFinish;
 uniform mat4 uViewProj;
+// Positions are packed relative to the view's reference point, so this puts a
+// vertex back in world space for the finish's figure.
+uniform vec3 uReference;
 out vec3 vNormal;
 out float vMark;
 out vec4 vColor;
+out vec3 vWorld;
+out float vFinish;
 void main()
 {
     vNormal = aNormal;
     vMark = aMark;
     vColor = aColor;
+    vWorld = aPos + uReference;
+    vFinish = aFinish;
     gl_Position = uViewProj * vec4(aPos, 1.0);
 }
 )";
@@ -34,6 +42,8 @@ const char* kSolidFragmentShader = R"(#version 330 core
 in vec3 vNormal;
 in float vMark;
 in vec4 vColor;
+in vec3 vWorld;
+in float vFinish;
 out vec4 FragColor;
 
 uniform vec3 uBaseColor;
@@ -42,6 +52,61 @@ uniform float uAlpha;
 uniform float uDotScale;
 uniform vec3 uSelectedColor;
 uniform vec3 uHoverColor;
+
+float hash13(vec3 p)
+{
+    p = fract(p * 0.1031);
+    p += dot(p, p.yzx + 33.33);
+    return fract((p.x + p.y) * p.z);
+}
+
+float valueNoise(vec3 p)
+{
+    vec3 cell = floor(p);
+    vec3 f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    float n000 = hash13(cell + vec3(0.0, 0.0, 0.0));
+    float n100 = hash13(cell + vec3(1.0, 0.0, 0.0));
+    float n010 = hash13(cell + vec3(0.0, 1.0, 0.0));
+    float n110 = hash13(cell + vec3(1.0, 1.0, 0.0));
+    float n001 = hash13(cell + vec3(0.0, 0.0, 1.0));
+    float n101 = hash13(cell + vec3(1.0, 0.0, 1.0));
+    float n011 = hash13(cell + vec3(0.0, 1.0, 1.0));
+    float n111 = hash13(cell + vec3(1.0, 1.0, 1.0));
+    return mix(mix(mix(n000, n100, f.x), mix(n010, n110, f.x), f.y),
+               mix(mix(n001, n101, f.x), mix(n011, n111, f.x), f.y), f.z);
+}
+
+/// Three octaves. Enough figure to break up the rings without a texture lookup.
+float woodNoise(vec3 p)
+{
+    float total = 0.0;
+    float amplitude = 0.5;
+    for (int i = 0; i < 3; ++i) {
+        total += amplitude * valueNoise(p);
+        p *= 2.03;
+        amplitude *= 0.5;
+    }
+    return total;
+}
+
+/// The figure is a function of world position alone: the rings are cylinders
+/// about a log axis, so every face of one solid samples the same board and the
+/// grain runs unbroken across their shared edges instead of restarting per face.
+vec3 woodColor(vec3 world)
+{
+    vec3 axis = normalize(vec3(0.86, 0.50, 0.0));
+    float radial = length(cross(world, axis));
+    float wobble = woodNoise(vec3(world.x, world.y, world.z) * 1.6) - 0.5;
+    float rings = fract(radial * 5.0 + wobble * 1.5);
+    float band = smoothstep(0.55, 0.74, rings) * smoothstep(1.0, 0.86, rings);
+    float pores = woodNoise(world * 26.0);
+
+    vec3 light = vec3(0.78, 0.61, 0.38);
+    vec3 dark = vec3(0.52, 0.35, 0.19);
+    vec3 wood = mix(light, dark, 0.24 + 0.52 * band);
+    return wood * (0.90 + 0.20 * pores);
+}
 
 void main()
 {
@@ -52,8 +117,13 @@ void main()
     float fill = max(dot(normal, normalize(vec3(-0.55, 0.65, 0.25))), 0.0);
     float shade = 0.60 + 0.30 * key + 0.10 * fill;
 
-    // A flat face colour replaces the default grey.
-    vec3 base = vColor.a > 0.5 ? vColor.rgb : uBaseColor;
+    // A finished face is wood; otherwise a flat face colour replaces the default
+    // grey.
+    vec3 base = uBaseColor;
+    if (vFinish > 0.5)
+        base = woodColor(vWorld);
+    else if (vColor.a > 0.5)
+        base = vColor.rgb;
     vec3 color = base * shade;
 
     // Selection is a solid fill. Hover is a stipple: "a click would take this"
@@ -151,16 +221,19 @@ bool MeshRenderer::initialize(QOpenGLFunctions_3_3_Core* gl)
     gl->glBindVertexArray(solidVao_);
     gl->glBindBuffer(GL_ARRAY_BUFFER, solidVbo_);
     gl->glEnableVertexAttribArray(0);
-    gl->glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 11 * sizeof(float), nullptr);
+    gl->glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 12 * sizeof(float), nullptr);
     gl->glEnableVertexAttribArray(1);
-    gl->glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, 11 * sizeof(float),
+    gl->glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, 12 * sizeof(float),
                               reinterpret_cast<const void*>(3 * sizeof(float)));
     gl->glEnableVertexAttribArray(2);
-    gl->glVertexAttribPointer(2, 1, GL_FLOAT, GL_FALSE, 11 * sizeof(float),
+    gl->glVertexAttribPointer(2, 1, GL_FLOAT, GL_FALSE, 12 * sizeof(float),
                               reinterpret_cast<const void*>(6 * sizeof(float)));
     gl->glEnableVertexAttribArray(3);
-    gl->glVertexAttribPointer(3, 4, GL_FLOAT, GL_FALSE, 11 * sizeof(float),
+    gl->glVertexAttribPointer(3, 4, GL_FLOAT, GL_FALSE, 12 * sizeof(float),
                               reinterpret_cast<const void*>(7 * sizeof(float)));
+    gl->glEnableVertexAttribArray(4);
+    gl->glVertexAttribPointer(4, 1, GL_FLOAT, GL_FALSE, 12 * sizeof(float),
+                              reinterpret_cast<const void*>(11 * sizeof(float)));
     gl->glBindVertexArray(0);
 
     gl->glGenVertexArrays(1, &edgeVao_);
@@ -214,8 +287,9 @@ void MeshRenderer::setMesh(QOpenGLFunctions_3_3_Core* gl, const wb::RenderMesh& 
         if (face >= 0 && face < faceSlots) marks[face] = 2;
 
     // Interleave position, normal and mark for the solid pass.
+    reference_ = reference;
     std::vector<float> interleaved;
-    interleaved.reserve(mesh.trianglePositions.size() * 11 / 3);
+    interleaved.reserve(mesh.trianglePositions.size() * 12 / 3);
     const int vertices = static_cast<int>(mesh.trianglePositions.size() / 3);
     for (int i = 0; i < vertices; ++i) {
         const int triangle = i / 3;
@@ -246,6 +320,8 @@ void MeshRenderer::setMesh(QOpenGLFunctions_3_3_Core* gl, const wb::RenderMesh& 
             interleaved.push_back(1.0f);
             interleaved.push_back(0.0f);
         }
+        const bool hasFinish = i < static_cast<int>(mesh.triangleFinishes.size());
+        interleaved.push_back(hasFinish ? mesh.triangleFinishes[i] : 0.0f);
     }
 
     solidVertexCount_ = vertices;
@@ -301,6 +377,9 @@ void MeshRenderer::draw(QOpenGLFunctions_3_3_Core* gl, const glm::mat4& viewProj
         gl->glUniformMatrix4fv(solidProgram_.uniformLocation("uViewProj"), 1, GL_FALSE,
                                glm::value_ptr(viewProjection));
         solidProgram_.setUniformValue("uBaseColor", QVector3D(0.91f, 0.92f, 0.94f));
+        solidProgram_.setUniformValue("uReference", QVector3D(static_cast<float>(reference_.x),
+                                                             static_cast<float>(reference_.y),
+                                                             static_cast<float>(reference_.z)));
         solidProgram_.setUniformValue("uKeyDirection", QVector3D(0.35f, -0.55f, 0.76f));
         solidProgram_.setUniformValue("uAlpha", xray_ ? 0.25f : 1.0f);
         solidProgram_.setUniformValue("uDotScale", pixelScale_);

@@ -930,6 +930,15 @@ void testSplittingAFaceWithAnInnerLoop()
     check(mesh.faceColor(innerFace) == wb::Vec3(0.2, 0.7, 0.3), "the colour round-trips");
     mesh.clearFaceColor(innerFace);
     check(!mesh.hasFaceColor(innerFace), "the colour can be cleared");
+
+    // The finish rides on the same stable id, and setting it back to Plain is
+    // what clears it.
+    mesh.setFaceFinish(innerFace, wb::FaceFinish::Wood);
+    check(mesh.faceFinish(innerFace) == wb::FaceFinish::Wood,
+          "the inner face remembers its finish");
+    mesh.setFaceFinish(innerFace, wb::FaceFinish::Plain);
+    check(mesh.faceFinish(innerFace) == wb::FaceFinish::Plain,
+          "the finish can be cleared");
 }
 
 void testFilletingEdges()

@@ -2,6 +2,79 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
+## Session 183 — the finish gets a card of its own
+
+The wood finish could only be reached from the face context menu, which is the wrong place for
+something set on a whole object. This session gave it a panel in the side column, under Properties
+and Groups & Components.
+
+- **A new `FinishPanel`**, built like the other two cards: title, minimize button, two choices —
+  **Plain** and **Wood**, each with a painted swatch — and a line under them saying what is selected
+  and what it already carries. The checked choice is the selection's finish; a mixed selection leaves
+  both unchecked and says "Mixed finishes"; with no faces held both are disabled.
+- **One action for the whole selection.** A click emits the finish to the shell, which calls
+  `Document::setFaceFinishes` on every selected face as one undo step. Selecting a solid's faces, or a
+  collection through the Groups & Components panel, and clicking Wood finishes all of it at once.
+- **Reached from the right rail**, which gained a third icon (a grained board, drawn in the theme's
+  ink like the other two) and **View ▸ Finish**. The card is closed at start, like Groups &
+  Components. `layoutSidePanels` now lays out any number of open cards: each at its own height until
+  the column runs out, then all of them in proportion.
+- The live theme switch restyles the card with the other two panels, and Spanish covers the new
+  strings (`Finish` → "Acabado", `Plain` → "Liso", `Wood` → "Madera").
+
+**Verification:** build clean with no warnings; `ctest` 8/8. `ui_test` now builds a face, selects it,
+and clicks both choices through the panel: a fresh face reads as plain, both choices are disabled with
+nothing selected, Wood sets the finish and checks the Wood button, Plain clears it again, and the
+theme switch restyles the card.
+
+**Limits:** the panel does not change the finish itself. The board direction is still the shader's
+fixed axis, a finished face still has no colour of its own to choose, and the tone has not been judged
+on a display.
+
+## Session 182 — a wood finish, first slice
+
+The next-steps list had a per-object wood finish on it (session 166). This session built the part
+that makes an object read as one piece: a procedural plank whose grain is a field in world space, so
+it does not restart on each face, assignable and undoable like a face colour, and saved in the file.
+
+- **The model** has a `FaceFinish` beside the face colour (`Plain`, `Wood`), stored on the face's
+stable id in `Mesh` exactly as colours are, so it follows a face through topology rebuilds, travels
+with a duplicated face, and is cleared with the mesh. `Document::setFaceFinishes` applies it to the
+selected faces as one undo step.
+- **Triangulation** carries a per-vertex finish flag (`RenderMesh::triangleFinishes`), and the solid
+pass packs it as a fifth attribute — the interleave went from 11 to 12 floats per vertex.
+- **The shader draws it.** Value noise, three octaves, and rings measured as the distance from a log
+axis: `radial = length(cross(world, axis))` with a noise wobble, so the figure is a set of cylinders
+around one board direction. Because the figure is a function of **world position** — which the
+vertex shader rebuilds from the packed position plus `uReference` — every face of a solid samples
+the same board and the grain runs unbroken across shared edges. Wood replaces the flat face colour
+and the default grey; selection and hover still draw over it, so a finished face stays pickable.
+- **The file** format is version 7 with one `facefinish <face> wood` line per finished face; older
+files load with every face plain, and an unknown finish name is refused rather than ignored.
+- **The UI** puts **Wood Finish** and **Plain Finish** in the face context menu under the colour
+commands, with Spanish strings; `docs/USER_GUIDE.md` has a short "Finishing a face" section.
+
+**Verification:** build clean with no warnings; `ctest` 8/8. New checks: `kernel_test` (a finish is
+remembered on the stable id and cleared by `Plain`), `tools_test` (applied, round-tripped through
+the document, and undone), `io_test` (the finish comes back from the file, and an unmarked face comes
+back plain), and `render_smoke`, which draws a finished 1.2 x 0.9 m face in orthographic view and
+requires 40 000+ warm pixels (red well above blue) and a luminance spread of at least 25 between the
+deepest and lightest warm pixel — a flat fill fails it. That run reports 153 423 warm px and a
+luminance range of 89..132, so the grain is genuinely varying, and writes `render_wood.png`.
+
+**Limits, and what the next slice owes this feature:**
+- Assignment is per face. "Each object gets its own finish" is one step short: a group can be
+  selected and finished face by face, but there is no single action that finishes a whole solid or
+  collection, which is the convenience the brief asks for when a model has many objects.
+- The board directions and ring spacing are fixed in the shader (about five rings per metre along a
+  fixed axis). A per-object orientation, or a choice of a few woods, is not there yet.
+- The finish wins over the face colour, by design, so a coloured face that is finished shows wood and
+  gets its colour back when the finish is cleared — but `Properties` does not report which finish a
+  face carries, so the only feedback is the picture.
+- No frame was taken, so the tone is unjudged by eye: the lit face comes out around 89..132 luminance,
+  which is on the dark side for oak and is the first thing to look at on a display.
+- X-ray, selection and hover are covered only by the existing checks on unfinshed geometry.
+
 ## Session 181 — the tool card's hover is lighter
 
 Hovering a tool used the quiet `hover` role, which is tuned for menu items and buttons on an opaque
@@ -381,7 +454,7 @@ by the test's palette change, not by a real OS theme switch.
   the documented headless GL route could not be used. The Windows exit prompt has not yet been
   checked on the machine where the contrast issue was reported.
 
-Last updated: 2026-12-04 (session 181: the tool card's hover is lighter)
+Last updated: 2026-12-04 (session 183: the finish gets its own panel)
 Current milestone: **M1–M6 — done**, feature-complete against the v1 scope in PROJECT_GUIDE §2
 The project is version **1.0.1** and has an install and packaging target. The Linux CI run is
 green (confirmed by the user).
@@ -458,11 +531,12 @@ would not). A per-corner check would be stricter.
 5. **Small move polish.** A drag over the selection's own face lands within a few centimetres of a
 distant aim instead of exactly on it (session 117 limits). The height readout went in at session
 152, so what is left is that one precision case.
-6. **Per-object wood finish.** Add a wood-like skin alongside face colour. A square or box should
-   read as one coherent piece of wood across its visible faces, with grain that does not simply
-   repeat the same pattern independently on every face. Each object should get its own finish so
-   applying it remains simple when a model has many objects. The first success target is one
-   convincing object; a general material library is not required.
+6. **Per-object wood finish.** Started in session 182: a procedural wood finish that is assigned per
+   face, drawn from world position so a solid's faces share one board, saved in the file and
+   undoable. Session 183 added the Finish panel under the side cards, which applies one finish to
+   everything selected in one step. What is left is a per-object board direction (the axis and the
+   ~5 rings/m spacing are fixed in the shader) and a look at the tone on a display. A material
+   library is still not wanted.
 7. ~~**An interface theme option.**~~ Built in session 176, and made live with a Follow the system
    choice in session 177. What is left is a visual pass on Windows and a judgement on the dark
    table's contrast, both recorded in those sessions' limits.

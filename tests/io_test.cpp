@@ -35,6 +35,7 @@ wb::Document makeDocument()
     document.addText(wb::Vec3(4.0, 1.0, 0.0), wb::Vec3(4.0, 3.0, 0.0), "Name plate");
     document.addPoint(wb::Vec3(5.0, 5.0, 1.0));
     document.setFaceColors({0}, wb::Vec3(0.2, 0.7, 0.3));
+    document.setFaceFinishes({0}, wb::FaceFinish::Wood);
     document.createGroup({0}, "Walls 2");
     document.clearHistory();
     return document;
@@ -77,6 +78,11 @@ void roundTrip()
         check(all, "the corners are at their original positions");
         check(near(loaded.mesh().faceNormal(0).z, 1.0, 1e-9), "the face still points up");
     }
+
+    check(loaded.mesh().faceFinish(0) == wb::FaceFinish::Wood,
+          "the face finish comes back");
+    check(loaded.mesh().faceFinish(1) == wb::FaceFinish::Plain,
+          "a face without a finish stays plain");
 
     check(loaded.mesh().hasFaceColor(0), "the face colour comes back");
     if (loaded.mesh().hasFaceColor(0)) {

@@ -285,7 +285,7 @@ that is itself part of an opening's boundary is still refused.
   including Properties, Delete, Move, Push/Pull where applicable, Clear Selection, Zoom Extents,
   and Reset View.
 - Right-clicking any member of the current selection keeps the whole selection, so Delete, Move,
-  Colour and the group actions apply to everything selected. The menu header reports how many
+  Colour, Wood Finish and the group actions apply to everything selected. The menu header reports how many
   faces, edges or vertices are selected. Right-clicking unselected geometry replaces the selection
   with it, as before.
 - Press Delete to remove the selected faces, edges or vertices as one undo step. Deleting the
@@ -587,6 +587,25 @@ A line that follows a world axis is drawn in that axis's colour — red for X, g
 Z — whether the axis came from inference, a Shift lock, or a typed length. Any other direction
 stays in the normal ink colour.
 
+## Finishing a face
+
+Right-click chosen faces and pick **Wood Finish** to give them a plank surface, or **Plain Finish** to
+take it away. Each is one undo step, and the finish is separate from the face's colour: a face can
+carry both, and the finish is what shows.
+
+The same two choices are in the **Finish** panel, the card under Properties and Groups & Components
+that the right-hand rail's third icon opens (or **View ▸ Finish**). It works on the whole selection
+at once, so selecting a solid or a collection's faces and clicking **Wood** finishes all of them in
+one step; the line under the buttons says what is selected and what it already carries, and reads
+"Mixed finishes" when the faces disagree.
+
+The wood is drawn procedurally from the model's own coordinates rather than from a picture. That is
+what makes it read as one piece: the grain is a single field in space, so it runs continuously across
+the faces of a solid instead of starting again on each face, and the grain lines follow one board
+direction across the whole object. Two boxes in different places therefore look like two different
+boards. Nothing is stored as an image — the file records only which faces are finished, so it is a
+few bytes per face and comes back identical.
+
 ## Measurements and units
 
 The Measurements box accepts bare numbers in the active project unit:
@@ -640,7 +659,7 @@ group-level transform.
 - Two fillets that meet at a corner share a face there instead of blending into a rounded one. The
   second fillet goes through while its radius fits the first fillet's arc segments; a larger radius
   is refused. When a fillet is refused, the status line says which limit it hit.
-- There is no SketchUp file compatibility, parametric history, materials, or web stack.
+- There is no SketchUp file compatibility, parametric history, material library, or web stack.
 
 For architecture and design constraints, see [PROJECT_GUIDE.md](PROJECT_GUIDE.md). For the current
 implementation handoff, see [STATUS.md](STATUS.md).

@@ -26,6 +26,7 @@ class QTimer;
 class QToolButton;
 class PropertiesPanel;
 class CollectionsPanel;
+class FinishPanel;
 
 enum class ToolKind;
 
@@ -103,6 +104,7 @@ private:
     void activateTool(ToolKind tool);
     void setPropertiesVisible(bool visible);
     void setCollectionsVisible(bool visible);
+    void setFinishVisible(bool visible);
     void refreshCollections();
     void updateMeasurementPreview();
     void showAutoSaveToast(const QString& fileName);
@@ -149,6 +151,7 @@ private:
     Viewport* viewport_ = nullptr;
     PropertiesPanel* propertiesPanel_ = nullptr;
     CollectionsPanel* collectionsPanel_ = nullptr;
+    FinishPanel* finishPanel_ = nullptr;
     /// The icon rail on the right that reopens the side panels.
     QFrame* sidePalette_ = nullptr;
     /// The floating tool palette, a child of the viewport so it overlays the
@@ -200,6 +203,7 @@ private:
     QAction* resetViewAct_ = nullptr;
     QAction* propertiesAct_ = nullptr;
     QAction* collectionsAct_ = nullptr;
+    QAction* finishAct_ = nullptr;
     QAction* xrayAct_ = nullptr;
     QAction* referenceLinesAct_ = nullptr;
     QAction* cursorDotAct_ = nullptr;

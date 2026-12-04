@@ -45,6 +45,7 @@
 #include "io/document_io.h"
 #include "render/Viewport.h"
 #include "ui/CollectionsPanel.h"
+#include "ui/FinishPanel.h"
 #include "ui/LucideIcons.h"
 #include "ui/PreferencesDialog.h"
 #include "ui/ProjectLibrary.h"
@@ -148,9 +149,12 @@ QIcon toolIcon(ToolKind kind)
     return QIcon(pixmap);
 }
 
+/// Which side panel an icon stands for.
+enum class PanelIcon { Properties, Collections, Finish };
+
 /// Icon for a side panel button: a list for properties, stacked cards for the
-/// groups and components.
-QIcon panelIcon(bool collections)
+/// groups and components, a grained board for the finish.
+QIcon panelIcon(PanelIcon which)
 {
     constexpr int logical = 24;
     QPixmap pixmap(logical * 2, logical * 2);
@@ -163,16 +167,26 @@ QIcon panelIcon(bool collections)
     painter.setPen(QPen(ink, 1.7, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
     painter.setBrush(Qt::NoBrush);
 
-    if (collections) {
-        // Two offset cards: a group of faces.
-        painter.drawRoundedRect(QRectF(4.0, 3.0, 12.0, 10.0), 2.0, 2.0);
-        painter.drawRoundedRect(QRectF(8.0, 11.0, 12.0, 10.0), 2.0, 2.0);
-    } else {
-        // A properties sheet with three lines of readout.
-        painter.drawRoundedRect(QRectF(5.0, 3.0, 14.0, 18.0), 2.5, 2.5);
-        painter.drawLine(QPointF(9.0, 8.0), QPointF(15.0, 8.0));
-        painter.drawLine(QPointF(9.0, 12.0), QPointF(15.0, 12.0));
-        painter.drawLine(QPointF(9.0, 16.0), QPointF(13.0, 16.0));
+    switch (which) {
+        case PanelIcon::Collections:
+            // Two offset cards: a group of faces.
+            painter.drawRoundedRect(QRectF(4.0, 3.0, 12.0, 10.0), 2.0, 2.0);
+            painter.drawRoundedRect(QRectF(8.0, 11.0, 12.0, 10.0), 2.0, 2.0);
+            break;
+        case PanelIcon::Finish:
+            // A board seen end on, with the grain running across it.
+            painter.drawRoundedRect(QRectF(3.0, 5.5, 18.0, 13.0), 2.5, 2.5);
+            painter.drawLine(QPointF(6.4, 9.4), QPointF(17.6, 9.4));
+            painter.drawLine(QPointF(6.4, 13.2), QPointF(17.6, 13.2));
+            painter.drawLine(QPointF(10.0, 17.0), QPointF(14.0, 17.0));
+            break;
+        case PanelIcon::Properties:
+            // A properties sheet with three lines of readout.
+            painter.drawRoundedRect(QRectF(5.0, 3.0, 14.0, 18.0), 2.5, 2.5);
+            painter.drawLine(QPointF(9.0, 8.0), QPointF(15.0, 8.0));
+            painter.drawLine(QPointF(9.0, 12.0), QPointF(15.0, 12.0));
+            painter.drawLine(QPointF(9.0, 16.0), QPointF(13.0, 16.0));
+            break;
     }
 
     painter.end();
@@ -508,6 +522,12 @@ void MainWindow::createActions()
     collectionsAct_->setStatusTip(tr("Show the document's groups and components."));
     connect(collectionsAct_, &QAction::toggled, this, &MainWindow::setCollectionsVisible);
 
+    finishAct_ = new QAction(tr("&Finish"), this);
+    finishAct_->setCheckable(true);
+    finishAct_->setChecked(false);
+    finishAct_->setStatusTip(tr("Show the finish panel for the selected faces."));
+    connect(finishAct_, &QAction::toggled, this, &MainWindow::setFinishVisible);
+
     aboutAct_ = new QAction(tr("&About Workbench"), this);
     connect(aboutAct_, &QAction::triggered, this, &MainWindow::about);
 }
@@ -606,6 +626,7 @@ void MainWindow::createMenus()
     viewMenu->addSeparator();
     viewMenu->addAction(propertiesAct_);
     viewMenu->addAction(collectionsAct_);
+    viewMenu->addAction(finishAct_);
 
     // The three display toggles are settings, so they live on the Preferences
     // Display page and are not menu items as well: one place to change them, not
@@ -895,6 +916,7 @@ void MainWindow::applyInterfaceTheme()
     if (alertLabel_) alertLabel_->setStyleSheet(alertStyleSheet());
     if (propertiesPanel_) propertiesPanel_->restyle();
     if (collectionsPanel_) collectionsPanel_->restyle();
+    if (finishPanel_) finishPanel_->restyle();
     refreshIcons();
 }
 
@@ -910,8 +932,9 @@ void MainWindow::refreshIcons()
     if (undoAct_) undoAct_->setIcon(commandIcon(CommandIcon::Undo));
     if (redoAct_) redoAct_->setIcon(commandIcon(CommandIcon::Redo));
     if (zoomExtentsAct_) zoomExtentsAct_->setIcon(commandIcon(CommandIcon::ZoomExtents));
-    if (propertiesAct_) propertiesAct_->setIcon(panelIcon(false));
-    if (collectionsAct_) collectionsAct_->setIcon(panelIcon(true));
+    if (propertiesAct_) propertiesAct_->setIcon(panelIcon(PanelIcon::Properties));
+    if (collectionsAct_) collectionsAct_->setIcon(panelIcon(PanelIcon::Collections));
+    if (finishAct_) finishAct_->setIcon(panelIcon(PanelIcon::Finish));
 
     for (const ToolEntry& entry : kTools) {
         QAction* action = toolActions_.value(QString::fromUtf8(entry.name), nullptr);
@@ -1304,8 +1327,9 @@ void MainWindow::createSidePanels()
     rail->setHorizontalSpacing(0);
     rail->setVerticalSpacing(4);
 
-    propertiesAct_->setIcon(panelIcon(false));
-    collectionsAct_->setIcon(panelIcon(true));
+    propertiesAct_->setIcon(panelIcon(PanelIcon::Properties));
+    collectionsAct_->setIcon(panelIcon(PanelIcon::Collections));
+    finishAct_->setIcon(panelIcon(PanelIcon::Finish));
 
     const auto addButton = [this, rail](QAction* action, const QString& tooltip) {
         auto* button = new QToolButton(sidePalette_);
@@ -1320,6 +1344,7 @@ void MainWindow::createSidePanels()
     };
     addButton(propertiesAct_, tr("Properties"));
     addButton(collectionsAct_, tr("Groups & Components"));
+    addButton(finishAct_, tr("Finish"));
 
     collectionsPanel_ = new CollectionsPanel(viewport_);
     auto* panelShadow = new QGraphicsDropShadowEffect(collectionsPanel_);
@@ -1340,6 +1365,35 @@ void MainWindow::createSidePanels()
     });
     connect(collectionsPanel_, &CollectionsPanel::facesSelected, this,
             [this](const std::vector<int>& faces) { viewport_->selectFaces(faces); });
+
+    // The finish card sits under the other two: it finishes whatever is being
+    // held, so it belongs beside the panels that say what that is.
+    finishPanel_ = new FinishPanel(viewport_);
+    auto* finishShadow = new QGraphicsDropShadowEffect(finishPanel_);
+    finishShadow->setBlurRadius(22);
+    finishShadow->setOffset(0, 5);
+    finishShadow->setColor(QColor(28, 38, 58, 80));
+    finishPanel_->setGraphicsEffect(finishShadow);
+    finishPanel_->setVisible(false);
+
+    connect(finishPanel_, &FinishPanel::collapseRequested, this, [this] {
+        setFinishVisible(false);
+    });
+    connect(finishPanel_, &FinishPanel::finishRequested, this, [this](wb::FaceFinish finish) {
+        const std::vector<int> faces = viewport_->document().selection().faces;
+        if (faces.empty()) return;
+        if (!viewport_->document().setFaceFinishes(faces, finish)) {
+            // Nothing changed, so there is nothing to redraw; the panel already
+            // shows what the faces carry.
+            return;
+        }
+        viewport_->refreshView();
+        refreshProperties();
+        updateWindowTitle();
+        showStatusMessage(finish == wb::FaceFinish::Wood ? tr("Wood finish applied.")
+                                                         : tr("Plain finish applied."),
+                          2000);
+    });
 }
 
 void MainWindow::setPropertiesVisible(bool visible)
@@ -1368,6 +1422,16 @@ void MainWindow::setCollectionsVisible(bool visible)
         collectionsAct_->setChecked(visible);
 }
 
+void MainWindow::setFinishVisible(bool visible)
+{
+    if (!finishPanel_) return;
+    finishPanel_->setVisible(visible);
+    if (visible) finishPanel_->setDocument(viewport_->document());
+    layoutSidePanels();
+
+    if (finishAct_ && finishAct_->isChecked() != visible) finishAct_->setChecked(visible);
+}
+
 void MainWindow::layoutSidePanels()
 {
     if (!viewport_ || viewport_->width() <= 0 || viewport_->height() <= 0) return;
@@ -1390,33 +1454,47 @@ void MainWindow::layoutSidePanels()
     const int x = std::max(kEdge, viewport_->width() - kEdge - railWidth - width);
     const int available = std::max(160, viewport_->height() - 2 * kEdge);
 
-    const bool showProperties = propertiesPanel_ && propertiesPanel_->isVisible();
-    const bool showCollections = collectionsPanel_ && collectionsPanel_->isVisible();
-    const int gap = showProperties && showCollections ? kGap : 0;
+    // The three cards stack in this order, each at the height it asks for until
+    // the column runs out; then they share what there is in proportion, so no
+    // card is pushed off the top or the bottom.
+    struct Card {
+        QWidget* panel;
+        int minimum;
+        int height;
+    };
+    Card cards[] = {
+        {propertiesPanel_, 190, 0},
+        {collectionsPanel_, 220, 0},
+        {finishPanel_, 170, 0},
+    };
 
-    int propertiesHeight =
-        showProperties ? std::clamp(propertiesPanel_->sizeHint().height(), 190, available) : 0;
-    int collectionsHeight =
-        showCollections ? std::clamp(collectionsPanel_->sizeHint().height(), 220, available) : 0;
+    int open = 0;
+    int wanted = 0;
+    for (Card& card : cards) {
+        if (!card.panel || !card.panel->isVisible()) continue;
+        card.height =
+            std::clamp(card.panel->sizeHint().height(), card.minimum, available);
+        ++open;
+        wanted += card.height;
+    }
+    const int gaps = std::max(0, open - 1) * kGap;
 
-    // Two open panels share the height instead of overlapping.
-    if (propertiesHeight + collectionsHeight + gap > available && propertiesHeight > 0 &&
-        collectionsHeight > 0) {
-        const double scale = static_cast<double>(available - gap) /
-                             static_cast<double>(propertiesHeight + collectionsHeight);
-        propertiesHeight = std::max(120, static_cast<int>(propertiesHeight * scale));
-        collectionsHeight = std::max(120, static_cast<int>(collectionsHeight * scale));
+    if (wanted + gaps > available && wanted > 0) {
+        const double scale = static_cast<double>(available - gaps) / static_cast<double>(wanted);
+        wanted = 0;
+        for (Card& card : cards) {
+            if (card.height <= 0) continue;
+            card.height = std::max(120, static_cast<int>(card.height * scale));
+            wanted += card.height;
+        }
     }
 
-    int y = std::max(kEdge, (viewport_->height() - (propertiesHeight + collectionsHeight + gap)) / 2);
-    if (showProperties) {
-        propertiesPanel_->setGeometry(x, y, width, propertiesHeight);
-        propertiesPanel_->raise();
-        y += propertiesHeight + gap;
-    }
-    if (showCollections) {
-        collectionsPanel_->setGeometry(x, y, width, collectionsHeight);
-        collectionsPanel_->raise();
+    int y = std::max(kEdge, (viewport_->height() - (wanted + gaps)) / 2);
+    for (Card& card : cards) {
+        if (card.height <= 0) continue;
+        card.panel->setGeometry(x, y, width, card.height);
+        card.panel->raise();
+        y += card.height + kGap;
     }
 
     // Keep the rail clickable: a panel never covers it.
@@ -1428,6 +1506,7 @@ void MainWindow::refreshProperties()
     if (propertiesPanel_ && viewport_)
         propertiesPanel_->setDocument(viewport_->document(), viewport_->unit());
     if (collectionsPanel_ && collectionsPanel_->isVisible()) collectionsPanel_->refresh();
+    if (finishPanel_) finishPanel_->setDocument(viewport_->document());
 }
 
 void MainWindow::refreshCollections()

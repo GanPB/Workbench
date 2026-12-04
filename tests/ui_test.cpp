@@ -11,6 +11,7 @@
 #include <QKeyEvent>
 #include <QLineEdit>
 #include <QPixmap>
+#include <QPushButton>
 #include <QMetaObject>
 #include <QMouseEvent>
 #include <QPalette>
@@ -30,6 +31,7 @@
 #include "ui/AppStyle.h"
 #include "ui/MainWindow.h"
 #include "ui/PreferencesDialog.h"
+#include "ui/FinishPanel.h"
 #include "ui/PropertiesPanel.h"
 
 namespace {
@@ -353,10 +355,51 @@ int main(int argc, char** argv)
         }
         auto* panel = window.findChild<PropertiesPanel*>();
         check(panel != nullptr, "the window owns its properties panel");
+        auto* finishPanel = window.findChild<FinishPanel*>();
+        check(finishPanel != nullptr, "the window owns a finish panel");
         window.setInterfaceTheme(ThemeChoice::Dark);
         if (panel)
             check(panel->styleSheet().contains(uiColors().panel.name()),
                   "the live switch restyles the side panel");
+        if (finishPanel)
+            check(finishPanel->styleSheet().contains(uiColors().panel.name()),
+                  "the live switch restyles the finish panel");
+    }
+
+    // The finish card under the side panels: closed until asked for, and the two
+    // choices act on the whole selection as one step when they are used.
+    {
+        FinishPanel* finish = window.findChild<FinishPanel*>();
+        auto* plain = finish ? finish->findChild<QPushButton*>(QStringLiteral("finishPlain"))
+                             : nullptr;
+        auto* wood = finish ? finish->findChild<QPushButton*>(QStringLiteral("finishWood"))
+                            : nullptr;
+        check(plain != nullptr && wood != nullptr, "the finish panel offers plain and wood");
+        if (plain && wood) {
+            check(!finish->isVisible(), "the finish panel starts closed");
+            check(!wood->isEnabled(), "with nothing selected there is nothing to finish");
+
+            wb::Document& model = window.viewport()->document();
+            check(model.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(1.0, 0.0, 0.0),
+                                    wb::Vec3(1.0, 1.0, 0.0), wb::Vec3(0.0, 1.0, 0.0)}),
+                  "a face is drawn for the finish panel");
+            window.viewport()->selectFaces({0});
+            finish->setDocument(model);
+            check(wood->isEnabled(), "a selected face can be finished");
+            check(plain->isChecked() && !wood->isChecked(), "a fresh face reads as plain");
+
+            wood->click();
+            check(model.mesh().faceFinish(0) == wb::FaceFinish::Wood,
+                  "clicking Wood finishes the selected face");
+            check(wood->isChecked() && !plain->isChecked(),
+                  "the panel shows the finish it just applied");
+
+            plain->click();
+            check(model.mesh().faceFinish(0) == wb::FaceFinish::Plain,
+                  "clicking Plain clears the finish");
+            check(plain->isChecked() && !wood->isChecked(),
+                  "the panel goes back to plain");
+        }
     }
     window.setInterfaceTheme(ThemeChoice::Light);
     check(appTheme() == Theme::Light, "the window can go back to the light theme");

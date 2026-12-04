@@ -3481,6 +3481,12 @@ void coplanarOverlapAndSpanningLine()
           "the face colour round-trips");
     check(spanned.undo(), "the colour change is undoable");
     check(!spanned.mesh().hasFaceColor(0), "undo clears the colour");
+
+    check(spanned.setFaceFinishes({0}, wb::FaceFinish::Wood), "a wood finish is applied");
+    check(spanned.mesh().faceFinish(0) == wb::FaceFinish::Wood,
+          "the finish round-trips through the document");
+    check(spanned.undo(), "the finish change is undoable");
+    check(spanned.mesh().faceFinish(0) == wb::FaceFinish::Plain, "undo clears the finish");
 }
 
 /// The arc tool samples a three-point arc into a polyline, and labels can be

@@ -1273,6 +1273,8 @@ bool Document::copyFaces(const std::vector<int>& faces, const Vec3& delta)
                                                                                 loops.end()));
         if (duplicateFace < 0) return false;
         if (mesh_.hasFaceColor(face)) copied.setFaceColor(duplicateFace, mesh_.faceColor(face));
+        if (mesh_.faceFinish(face) != FaceFinish::Plain)
+            copied.setFaceFinish(duplicateFace, mesh_.faceFinish(face));
         newFaces.push_back(duplicateFace);
     }
 
@@ -1543,6 +1545,30 @@ bool Document::addPolyline(const std::vector<Vec3>& points)
     if (!changed) return false;
 
     reconcileEntities(selected);
+    record(before);
+    touch();
+    return true;
+}
+
+bool Document::setFaceFinishes(const std::vector<int>& faces, FaceFinish finish)
+{
+    std::vector<int> ids;
+    for (int face : faces) {
+        const int id = mesh_.faceId(face);
+        if (id >= 0 && std::find(ids.begin(), ids.end(), id) == ids.end()) ids.push_back(id);
+    }
+    if (ids.empty()) return false;
+
+    const Snapshot before = snapshot();
+    bool changed = false;
+    for (int id : ids) {
+        const int face = mesh_.faceIndexById(id);
+        if (face < 0 || mesh_.faceFinish(face) == finish) continue;
+        mesh_.setFaceFinish(face, finish);
+        changed = true;
+    }
+    if (!changed) return false;
+
     record(before);
     touch();
     return true;

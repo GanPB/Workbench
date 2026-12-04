@@ -2698,6 +2698,30 @@ void Viewport::contextMenuEvent(QContextMenuEvent* event)
                     update();
                 }
             });
+
+            // The finish sits beside the colour: both belong to the faces being
+            // held, and both are one undo step. Wood is a procedural plank drawn
+            // from world position, so a whole object reads as one board.
+            menu.addSeparator();
+            QAction* woodAction = menu.addAction(tr("Wood Finish"));
+            connect(woodAction, &QAction::triggered, this, [this] {
+                if (document_.setFaceFinishes(document_.selection().faces,
+                                              wb::FaceFinish::Wood)) {
+                    rebuildModel();
+                    updateOverlay();
+                    update();
+                }
+            });
+
+            QAction* plainAction = menu.addAction(tr("Plain Finish"));
+            connect(plainAction, &QAction::triggered, this, [this] {
+                if (document_.setFaceFinishes(document_.selection().faces,
+                                              wb::FaceFinish::Plain)) {
+                    rebuildModel();
+                    updateOverlay();
+                    update();
+                }
+            });
         }
 
         QAction* clearAction = menu.addAction(tr("Clear Selection"));

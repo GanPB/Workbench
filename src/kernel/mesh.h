@@ -29,6 +29,15 @@ enum class FilletRefusal {
     RebuildFailed
 };
 
+/// What a face is finished with, beside its flat colour. `Wood` is drawn by the
+/// renderer as a procedural plank: the figure is a function of world position,
+/// so the faces of one solid share it and it runs unbroken across their shared
+/// edges. Stored by stable face id, like the colour, so it survives splits.
+enum class FaceFinish {
+    Plain,
+    Wood,
+};
+
 /// Why `extrudeFace` refused. A push/pull that the step rule cannot build is a
 /// deliberate answer, not a failure, and the tool reports it instead of the
 /// face simply not moving.
@@ -135,6 +144,11 @@ public:
     bool hasFaceColor(int face) const;
     /// The face's colour, or black when it has none. Check `hasFaceColor`.
     Vec3 faceColor(int face) const;
+
+    /// Per-face finish, stored on the face's stable id like the colour. Setting
+    /// `Plain` is the same as clearing it.
+    void setFaceFinish(int face, FaceFinish finish);
+    FaceFinish faceFinish(int face) const;
 
     /// Inserts a vertex on the edge starting at `halfEdge`, at the point on that
     /// segment closest to `position`. The vertex is inserted into both adjacent
@@ -434,6 +448,8 @@ private:
     std::unordered_map<CellKey, std::vector<int>, CellKeyHash> spatialHash_;
     /// Keyed by stable face id so a colour follows its face through rebuilds.
     std::unordered_map<int, Vec3> faceColors_;
+    /// The same, for the finish. Plain faces are absent rather than stored.
+    std::unordered_map<int, FaceFinish> faceFinishes_;
 };
 
 }  // namespace wb

@@ -1091,6 +1091,56 @@ int main(int argc, char** argv)
         }
     }
 
+    // --- A wood finish: warm, and a figure rather than a flat colour --------
+    // The figure is a function of world position, so the faces of one solid
+    // sample one board; this check holds the part a picture would show at a
+    // glance, which is that a finished face is brown and its grain varies.
+    {
+        wb::Document finished;
+        finished.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(1.2, 0.0, 0.0),
+                          wb::Vec3(1.2, 0.9, 0.0), wb::Vec3(0.0, 0.9, 0.0)});
+        finished.setFaceFinishes({0}, wb::FaceFinish::Wood);
+
+        Camera woodCamera;
+        woodCamera.setViewport(kWidth, kHeight);
+        woodCamera.setOrthographic(true);
+        woodCamera.setTarget({0.6, 0.45, 0.0});
+        woodCamera.setDistance(2.0);
+
+        meshRenderer.setMesh(&gl, wb::triangulate(finished.mesh()));
+        meshRenderer.setOverlay(&gl, {});
+        renderFrame(gl, grid, woodCamera, &meshRenderer);
+        const QImage woodFrame = fbo.toImage().convertToFormat(QImage::Format_RGB32);
+        woodFrame.save(QStringLiteral("render_wood.png"));
+
+        int woodPixels = 0;
+        int finest = 0;
+        int deepest = 255;
+        for (int y = 0; y < kHeight; ++y) {
+            const auto* line = reinterpret_cast<const QRgb*>(woodFrame.constScanLine(y));
+            for (int x = 0; x < kWidth; ++x) {
+                const QRgb pixel = line[x];
+                // Wood is warm: red well above blue, unlike the grey model face
+                // and the cool clear colour behind it.
+                if (qRed(pixel) - qBlue(pixel) < 40) continue;
+                ++woodPixels;
+                const int lum = luminance(pixel);
+                finest = std::max(finest, lum);
+                deepest = std::min(deepest, lum);
+            }
+        }
+        std::printf("render_smoke: wood face %d warm px, luminance %d..%d\n", woodPixels,
+                    deepest, finest);
+        if (woodPixels < 40000) {
+            std::printf("render_smoke: the wood face is not on screen or not warm\n");
+            ok = false;
+        }
+        if (finest - deepest < 25) {
+            std::printf("render_smoke: the wood face has no grain, it is one flat tone\n");
+            ok = false;
+        }
+    }
+
     std::printf("render_smoke: %s\n", ok ? "PASS" : "FAIL");
     std::fflush(stdout);
     return ok ? 0 : 1;
