@@ -2,6 +2,466 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
+## Session 192 — prepare version 1.0.2
+
+Bumped `project(Workbench VERSION ...)` to **1.0.2** for the next tagged release. Since 1.0.1 the
+work is sessions 186–191: a Paint tool and materials card (colours, four wood species, surfaces and
+patterns), wood grain that reads as boards, the tool palette showing the tool a swatch started, the
+hover and undo performance work, and an accent ring and glyph on the chosen tool.
+
+**Verification before tagging:** Debug build clean, `ctest` 8/8, and a Release `cpack` runs the
+install rules and names the Linux archive `Workbench-1.0.2-Linux.tar.gz`.
+
+The tag is `v1.0.2` on `main`; `main` is fast-forwarded to `origin/main` and then given the `dev`
+merge before tagging, because the two histories had diverged while releases were merged by pull
+request.
+
+## Session 191 — the chosen tool is marked, not just shaded
+
+The floating tool card marked the active tool with `@selected`, a fill a few RGB steps away from
+its `@hoverStrong` hover shade. In the light theme the two were almost the same colour, so the
+chosen tool was easy to miss once the pointer moved away.
+
+A checked button now carries a **2 px accent ring** and its glyph is painted in the accent instead
+of the ordinary icon ink. `toolIcon()` supplies two `QIcon` states — `Normal/Off` in `@icon` and
+`Normal/On` in `@accent` — so `refreshIcons()` keeps both correct through a theme change and the
+button needs no custom painting. The fill is still `@selected` (the tests pin its lightness between
+`@pressed` and `@hoverStrong`), so the mark reads as a chosen tool rather than a pressed key.
+
+**Verified:** build clean; `ctest` 8/8. `ui_test` now compares the Line action's Off and On pixmaps
+and asserts the checked glyph's strongest pixel is at least 40 blue-biased steps above the idle one,
+which proves the accent variant is real rather than a fallback copy.
+
+**Not verified by eye:** the ring at 34 px and the accent glyph on the dark theme's slate fill; the
+test checks the pixels exist, not that the result looks balanced. The side rail that opens the side
+panels keeps its old hardcoded checked style.
+
+## Session 190 — hover stops re-uploading the model, and history has a memory budget
+
+The first two items from session 189's list are done.
+
+- **Selection and hover marks own a buffer.** The renderer used to interleave a per-vertex cue
+  mark into the solid vertex data, so any hover or selection change had to retriangulate the whole
+  document, re-pack every buffer and upload the model again (5.5 MB at 20k faces, 13.7 MB at 50k).
+  `MeshRenderer` now keeps the static attributes at 11 floats a vertex and puts the mark in a
+  separate dynamic buffer; `setFaceMarks()` rewrites only that buffer, from the per-triangle face
+  ids kept by the last `setMesh()`. `Viewport::updateHighlight()` calls it instead of
+  `rebuildModel()`, borrowing the widget's context when the change arrives outside `paintGL`. A
+  hover now touches a few hundred kilobytes to a couple of megabytes instead of the whole model.
+  `render_smoke` exercises this route directly: it uploads the mesh with no marks and then selects
+  `topFace` through `setFaceMarks`, and still requires the selection fill to read blue.
+- **Undo is bounded by memory as well as steps.** `Mesh::memoryFootprint()` accounts for the vertex,
+  half-edge and face arrays, each face's openings, and the edge-slot, material and spatial-hash
+  maps. `Document::record()` sums that over the history after every edit and drops the oldest
+  snapshots until the stack fits `kMaxUndoBytes` (256 MB), always keeping the newest so one edit
+  can still be undone. The step cap stays at 100 for small documents.
+
+**Measured** (Release `-O2`, headless, temporary benchmark removed afterwards): a 20k-face mesh is
+**17.5 MB per snapshot**, so 100 steps would be 1.7 GB — close to the 1.9 GB RSS session 189 saw. A
+real 5k-face document built through `Document::addFace` peaked at **460 MB RSS** instead of growing
+without bound, and after 100 material edits it held **72 undo steps** in **440 MB**, at 11.2 ms per
+edit. Undoing all 72 took 147 ms.
+
+**Verified:** build clean; `ctest` 8/8, including the new `setFaceMarks` path in `render_smoke`.
+
+**Still open:** `Document::addFace` is still quadratic (5,000 separate faces took 27.4 s to draw in
+the benchmark), and picking still scans every face. The per-command undo deltas from session 189's
+list would remove the remaining snapshot cost entirely.
+
+## Session 189 — performance baseline at 1k–50k faces
+
+Measured headless on one core, Release (`-O2`), with a temporary benchmark built from the kernel,
+model and inference sources (not committed; the file and binary were removed afterwards). Faces
+were a grid of separate quads built through `Mesh::addFaceWelded` to measure steady-state work:
+
+| faces | triangulate | pickFace | one material edit (snapshot) | undo | save |
+|---|---|---|---|---|---|
+| 1,000 | 0.25 ms | 0.07 ms | 0.86 ms | 0.38 ms | 2.2 ms |
+| 5,000 | 1.5 ms | 0.33 ms | 5.8 ms | 3.3 ms | 13 ms |
+| 20,000 | 10.7 ms | 1.3 ms | 27.6 ms | 24.1 ms | 57 ms |
+| 50,000 | 27.8 ms | 3.4 ms | 83.9 ms | 85.8 ms | 143 ms |
+
+Undo history at 20,000 faces costs about **20 MB per step** (1.9 GB RSS for 100 edits), because each
+edit snapshots the whole document. Drawing through `Document::addFace` is **quadratic** in the number
+of faces: 1,000 separate faces took 0.59 s, 2,000 took 2.6 s — each add scans every existing face for
+containment/overlap.
+
+Also measured: a hover or selection change re-runs `triangulate` and re-packs/re-uploads every buffer
+(5.5 MB of solid vertices at 20k, 13.7 MB at 50k). Verdict: fine at sketch scale (≤5k faces), but
+20k+ needs work. First priorities, in order: per-command undo instead of whole-model snapshots (or a
+byte-bounded history), cache the render mesh by revision and update only the per-vertex mark on
+hover/selection, and index faces for `addFace`/picking instead of scanning them all.
+
+## Session 188 — wood that reads as a board
+
+The four wood finishes were flat colour fields with rings around a world axis. The shader now
+models a slab cut off-centre from a log, so the rings reach the face as **cathedral arcs** whose
+spacing wanders along the length, with **sparse knots** (dark eyes and halos on a 0.8 m cell grid),
+**pores stretched along the board** instead of isotropic noise, and **end grain** on faces cut
+across the log, where the rings close around the pith. Species still set the two tones; they also
+set ring spacing and how strongly the figure wanders (pine broad and lively, mahogany tight and
+calm). The panel's wood samples gained a third grain line and a knot so they match.
+
+**Verification:** build clean; `ctest` 8/8, including `render_smoke`'s oak (warm, varied) and walnut
+(darker) samples. `ui_test` and `io_test` are unchanged and still pass.
+
+**Limits:** no display review, so the grain and knots are sampled, not judged by eye.
+
+## Session 187 — pattern materials, and the palette shows the tool it started
+
+- **A Patterns category** in the materials card: **Checker** (charcoal/bone tiles), **Stripes**
+  (diagonal teal on cream) and **Herringbone** (diagonal parquet with dark seams). All three are
+  procedural and laid out on the face's own plane via `faceUv`, like the brick, so a pattern stays
+  square on walls and floors.
+- `FaceFinish` gained `Checker`, `Stripes` and `Herringbone` at the end, so the earlier codes the
+  shader branches on do not move. The file format is version 10 and writes them by name.
+- **The floating palette now follows a programmatic tool change.** Selecting a swatch activates
+  Paint, and `activateTool` now checks the matching palette action, so the bucket is shown as the
+  running tool instead of only being the one receiving clicks.
+
+**Verification:** build clean; `ctest` 8/8. `ui_test` clicks a pattern swatch, checks the face took
+it and that Paint is both running and reflected in the palette; `io_test` round-trips a checker
+finish; `render_smoke` renders a checker face and requires both its light and dark tones.
+
+**Limits:** no display review, so the patterns have been sampled but not judged by eye.
+
+## Session 186 — wood species, and a swatch picks up the bucket
+
+- **The materials panel gained a Wood category** with four species: Oak, Walnut, Pine and
+  Mahogany, each a procedural board with its own tone and grain spacing in the shader. Surfaces
+  (Plain, Brick, Concrete) is its own category now, so the card reads Colors / Wood / Surfaces.
+- **`FaceFinish::Wood` became `FaceFinish::Oak`**, with Walnut, Pine and Mahogany added. The file
+  format is version 9 and writes the species by name; a version 7 or 8 file's `wood` reads as oak,
+  so nothing is lost.
+- **Choosing any swatch now activates the Paint tool**, so the next face clicked takes the material
+  just chosen. The bucket also moved to the end of the floating palette, after Text, instead of
+  sitting third after the eraser.
+
+**Verification:** build clean with no warnings; `ctest` 8/8. `ui_test` checks the wood species and
+that an oak click leaves the Paint tool running; `render_smoke` draws a walnut face and checks it
+is warm but darker than the oak, alongside the existing oak, brick and concrete samples; `io_test`
+round-trips a brick finish and tools_test still covers material replacement.
+
+**Limits:** not judged on a display. The face right-click menu still offers a single **Wood
+Finish**, which now means oak.
+
+## Session 185 — a paint tool, a materials palette, and one side card at a time
+
+The Fill texture work reached its next shape: instead of two choices (Plain/Wood), the card is now a
+materials palette with categories, and a Paint tool applies the chosen swatch to faces.
+
+- **`Material`** (`model/document.h`) is a flat colour, a procedural finish, or nothing. A face shows
+  one or the other, so `Document::applyMaterial` sets the chosen one and clears the other in **one
+  undo step**. Plain clears both. `FaceFinish` gained `Brick` and `Concrete`; their enum values are
+  the codes packed into `triangleFinishes`, so `Plain` stays zero and the shader branches on the
+  number.
+- **The Paint tool** (bucket, default key B) clicks a face and fills it with the shell's active
+  material. It follows the same point-acquisition/pick path as the eraser and is Qt-free.
+- **The panel is now Materials**, with **Colors** (eight flat swatches) and **Textures** (Plain,
+  Wood, Brick, Concrete) and painted samples. A swatch click fills the selection and arms the Paint
+  tool; swatches stay enabled with nothing selected so a paint colour can be chosen up front. The
+  status line reports the selection's material, or "Mixed materials".
+- **One side card at a time**: opening Properties, Groups & Components or Materials closes whichever
+  of the other two is open, using the explicit hidden state so it also holds before the window is
+  shown.
+- **Renderer**: brick courses (normal-projected axes, offset rows, mortar) and concrete (fbm body and
+  pores) are procedural functions of world position like the wood. The file format is version 8 and
+  writes each finish by name; older files still load.
+- Spanish covers the new strings and the tool name (Pintar), and the guide's finish section is now
+  "Filling faces with materials".
+
+**Verification:** build clean with no warnings; `ctest` 8/8. `tools_test` checks that a colour and a
+finish replace each other and that Plain clears both; `io_test` round-trips a brick finish; `ui_test`
+checks the colour/texture swatches, brick application, and that opening Materials closes Properties;
+`render_smoke` now draws brick and concrete faces and samples them (warm mortar courses; neutral,
+varied concrete).
+
+**Limits:** no display review this session, so the palette's layout and the new textures have not
+been judged by eye — only sampled and compiled. The face right-click menu still uses the older
+`setFaceColors`/`setFaceFinishes`, which can leave both a colour and a finish on one face; the panel
+and Paint tool do not.
+
+## Session 184 — the tool palette's glyphs follow the theme
+
+The floating tool card's icons kept a fixed dark stroke (52, 58, 70) from before the themes, so on
+the dark theme they were dark ink on the dark card and nearly disappeared. `toolIcon` now paints with
+`uiColors().icon`, the same ink the command bar, side rail and side-panel buttons already use: dark
+on the light card, light (219, 227, 240) on the dark one. `refreshIcons` already ran on a live theme
+change, so the palette repaints with the rest of the chrome and no new wiring was needed.
+
+**Verification:** build clean with no warnings; `ui_test` passes. Not checked on a display: the
+contrast of the repainted glyphs against the translucent dark card.
+
+## Session 183 — the finish gets a card of its own
+
+The wood finish could only be reached from the face context menu, which is the wrong place for
+something set on a whole object. This session gave it a panel in the side column, under Properties
+and Groups & Components.
+
+- **A new `FinishPanel`**, built like the other two cards: title, minimize button, two choices —
+  **Plain** and **Wood**, each with a painted swatch — and a line under them saying what is selected
+  and what it already carries. The checked choice is the selection's finish; a mixed selection leaves
+  both unchecked and says "Mixed finishes"; with no faces held both are disabled.
+- **One action for the whole selection.** A click emits the finish to the shell, which calls
+  `Document::setFaceFinishes` on every selected face as one undo step. Selecting a solid's faces, or a
+  collection through the Groups & Components panel, and clicking Wood finishes all of it at once.
+- **Reached from the right rail**, which gained a third icon (a grained board, drawn in the theme's
+  ink like the other two) and **View ▸ Finish**. The card is closed at start, like Groups &
+  Components. `layoutSidePanels` now lays out any number of open cards: each at its own height until
+  the column runs out, then all of them in proportion.
+- The live theme switch restyles the card with the other two panels, and Spanish covers the new
+  strings (`Finish` → "Acabado", `Plain` → "Liso", `Wood` → "Madera").
+
+**Verification:** build clean with no warnings; `ctest` 8/8. `ui_test` now builds a face, selects it,
+and clicks both choices through the panel: a fresh face reads as plain, both choices are disabled with
+nothing selected, Wood sets the finish and checks the Wood button, Plain clears it again, and the
+theme switch restyles the card.
+
+**Limits:** the panel does not change the finish itself. The board direction is still the shader's
+fixed axis, a finished face still has no colour of its own to choose, and the tone has not been judged
+on a display.
+
+## Session 182 — a wood finish, first slice
+
+The next-steps list had a per-object wood finish on it (session 166). This session built the part
+that makes an object read as one piece: a procedural plank whose grain is a field in world space, so
+it does not restart on each face, assignable and undoable like a face colour, and saved in the file.
+
+- **The model** has a `FaceFinish` beside the face colour (`Plain`, `Wood`), stored on the face's
+stable id in `Mesh` exactly as colours are, so it follows a face through topology rebuilds, travels
+with a duplicated face, and is cleared with the mesh. `Document::setFaceFinishes` applies it to the
+selected faces as one undo step.
+- **Triangulation** carries a per-vertex finish flag (`RenderMesh::triangleFinishes`), and the solid
+pass packs it as a fifth attribute — the interleave went from 11 to 12 floats per vertex.
+- **The shader draws it.** Value noise, three octaves, and rings measured as the distance from a log
+axis: `radial = length(cross(world, axis))` with a noise wobble, so the figure is a set of cylinders
+around one board direction. Because the figure is a function of **world position** — which the
+vertex shader rebuilds from the packed position plus `uReference` — every face of a solid samples
+the same board and the grain runs unbroken across shared edges. Wood replaces the flat face colour
+and the default grey; selection and hover still draw over it, so a finished face stays pickable.
+- **The file** format is version 7 with one `facefinish <face> wood` line per finished face; older
+files load with every face plain, and an unknown finish name is refused rather than ignored.
+- **The UI** puts **Wood Finish** and **Plain Finish** in the face context menu under the colour
+commands, with Spanish strings; `docs/USER_GUIDE.md` has a short "Finishing a face" section.
+
+**Verification:** build clean with no warnings; `ctest` 8/8. New checks: `kernel_test` (a finish is
+remembered on the stable id and cleared by `Plain`), `tools_test` (applied, round-tripped through
+the document, and undone), `io_test` (the finish comes back from the file, and an unmarked face comes
+back plain), and `render_smoke`, which draws a finished 1.2 x 0.9 m face in orthographic view and
+requires 40 000+ warm pixels (red well above blue) and a luminance spread of at least 25 between the
+deepest and lightest warm pixel — a flat fill fails it. That run reports 153 423 warm px and a
+luminance range of 89..132, so the grain is genuinely varying, and writes `render_wood.png`.
+
+**Limits, and what the next slice owes this feature:**
+- Assignment is per face. "Each object gets its own finish" is one step short: a group can be
+  selected and finished face by face, but there is no single action that finishes a whole solid or
+  collection, which is the convenience the brief asks for when a model has many objects.
+- The board directions and ring spacing are fixed in the shader (about five rings per metre along a
+  fixed axis). A per-object orientation, or a choice of a few woods, is not there yet.
+- The finish wins over the face colour, by design, so a coloured face that is finished shows wood and
+  gets its colour back when the finish is cleared — but `Properties` does not report which finish a
+  face carries, so the only feedback is the picture.
+- No frame was taken, so the tone is unjudged by eye: the lit face comes out around 89..132 luminance,
+  which is on the dark side for oak and is the first thing to look at on a display.
+- X-ray, selection and hover are covered only by the existing checks on unfinshed geometry.
+
+## Session 181 — the tool card's hover is lighter
+
+Hovering a tool used the quiet `hover` role, which is tuned for menu items and buttons on an opaque
+surface; on the translucent card over the drawing it barely lifted, and on the dark card it was
+darker than the chosen tool. A `hoverStrong` role now sits between the card and the chosen tool:
+#e5edfa in the light theme and #42526f in the dark one, against the selected #dbe6f7 / #4c5d7e and
+the quiet hover #dce6f5 / #33405a. Only the palette's `:hover` rule moved; menus, lists, buttons and
+toolbar buttons keep `@hover`.
+
+**Verification:** build clean with no warnings; `ctest` 8/8, with new assertions that on the dark
+theme hover < hoverStrong < selected, and on the light theme hoverStrong is lighter than both the
+quiet hover and the chosen tool, so the card's three states keep their order.
+
+**Limits:** no frame was taken, so the step was chosen by number rather than by eye. Hovering a tool
+that is already chosen is now the card's two brightest states together; they are about ten levels
+apart in the dark theme, which the assertions allow but only a display can judge.
+
+## Session 180 — a chosen tool's fill is lighter
+
+The tool palette's checked button borrowed `@pressed`, so a selected tool and a button being pressed
+were the same shade and the selection read as a dent in the card. It is a role of its own now:
+`selected` is #dbe6f7 in the light theme (one step above the #cfdcef pressed shade) and #4c5d7e in
+the dark one (one step above #3d4c6a). Only the palette's `:checked` rule changed; `@pressed` still
+draws buttons and tool buttons that are being held down.
+
+**Verification:** build clean with no warnings; `ctest` 8/8, with a new assertion in both themes that
+`selected` is lighter than `pressed`, so the two cannot drift back together unnoticed.
+
+**Limits:** no frame was taken — "a bit lighter" is a judgement by number (about 11 levels of
+lightness in each theme), not by eye, and the exact step is easy to nudge if it is too little or too
+much. The side rail's own checked tint is still the translucent accent it had before the interface
+theme; it was left alone because it marks a panel being open rather than a tool being chosen.
+
+## Session 179 — the tool palette keeps its own glyph ink
+
+Session 178 moved every icon to the theme's ink. The floating tool palette should have kept the look
+it had in the previous dark interface, so `toolIcon` is back on its one fixed dark stroke (#343a46)
+while the command bar and the side rail keep `uiColors().icon`.
+
+The code says why that is not simply an oversight: the tool card floats over the canvas, whose
+colours the interface theme never changes, and the card is drawn at the translucency preference's
+alpha. What shows through it is therefore the light drawing rather than the theme's surface, which
+is not true of the opaque command bar the theme's ink is chosen for. `refreshIcons` still redraws the
+tools; it paints the same pixels, and keeping one path costs nothing.
+
+**Verification:** build clean with no warnings; `ctest` 8/8 (`ui_test` samples the Save action's
+glyph, which is a command-bar icon and still follows the theme, so the two inks are covered as two
+separate things).
+
+**Limits:** no frame was taken. At the shipped 20% translucency the dark card composites over the
+light canvas to roughly #515969, where the dark stroke is about 1.8:1 — legible as a shape rather
+than as a crisp line. If those glyphs read too faint, the honest fix is an ink chosen for the
+composited card instead of either of the two fixed colours, which needs the translucency at icon
+draw time.
+
+## Session 178 — icons are drawn in the theme's ink
+
+The dark interface was readable except for its icons: every glyph in the command bar, the menus, the
+tool palette and the side rail was painted with a fixed dark stroke (`QColor(52, 58, 70)`) at build
+time, so on a dark bar they were nearly invisible.
+
+- **A `icon` role** in `UiColors` (`src/ui/AppStyle`): #343a46 in the light theme — the exact colour
+the glyphs had, so nothing shifts there — and #dbe3f0 in the dark one, deliberately a little softer
+than the text ink because a 2 px stroke reads heavier than a letter.
+- **The three glyph painters** (`toolIcon`, `panelIcon`, `commandIcon` in `src/ui/MainWindow.cpp`)
+now take their ink from `uiColors()`, and the Save As icon's under-stroke behind the pencil is the
+bar's own surface rather than `Qt::white`, so the crossing point erases to whatever the bar is.
+- **`MainWindow::refreshIcons()`** redraws every icon — the five command actions, both side-panel
+actions and each tool in `kTools` — because an icon is a pixmap that carries the colour it was
+painted with and the palette cannot reach it. `applyInterfaceTheme()` calls it, so a theme chosen in
+Preferences and a system scheme change both redraw the bars.
+- **`MainWindow::setInterfaceTheme(ThemeChoice)`** is now the public way to change the theme: it
+stores the choice and applies it, and `editPreferences` uses it. That closes session 177's limit:
+`ui_test` drives the live switch through it instead of only applying the style directly.
+
+**Verification:** build clean with no warnings; `ctest` 8/8. `ui_test` now switches the built window
+to dark and back and samples the Save action's glyph: the brightest opaque pixel must be light
+(> 150) on the dark theme and the darkest must be dark (< 100) on the light one, which fails if the
+icon keeps the ink it was painted with; it also requires the live switch to restyle the properties
+panel's own stylesheet.
+
+**Limits:** no frame was taken, so the chosen ink was not judged by eye — a glyph at #dbe3f0 on the
+#232b3a bar is a ratio of about 10:1, but whether it reads too bright beside the text is a judgement
+for a display. Disabled icons are left to the style's own fading (`generatedIconPixmap`), which is
+fed by the theme palette but not asserted here. The window's title-bar icons and the installer are
+untouched.
+
+## Session 177 — the theme follows the system and changes at once
+
+Session 176 shipped Light and Dark with one cost: a chosen theme only landed at the next start,
+because the panels write their own stylesheets when they are built. That is gone, and the theme can
+now follow the operating system.
+
+- **`ThemeChoice`** (`src/ui/AppStyle`) splits what the user picked from what is drawn: Light, Dark,
+or **Follow the system**. `themeKey`/`themeChoiceFromKey` store "light"/"dark"/"system", and
+`resolveTheme` asks `QStyleHints::colorScheme()` for the system answer (guarded by
+`QT_VERSION >= 6.5`; before that, following the system is the light theme, and CMake still accepts
+6.4). `applyAppStyle` takes the choice and resolves it, so everything downstream keeps reading one
+resolved `Theme`.
+- **The switch is live.** `MainWindow::applyInterfaceTheme` re-applies the application sheet and
+palette, then asks every surface that styled itself to do it again: `PropertiesPanel::restyle`,
+`CollectionsPanel::restyle`, the tool palette's button sheet (now a named helper, used by both the
+builder and the switch), the status bar's refusal colour, and a repaint of the palette's own card.
+Accepting Preferences with a different theme calls it before the "Preferences saved" message.
+- **Following the system follows it while the window is open.** The shell connects
+`QStyleHints::colorSchemeChanged` and re-applies when the choice is System. The palette keeper
+re-resolves on every platform palette change too, instead of reusing the theme resolved at the last
+apply, since under that choice a platform palette change is the signal that the scheme moved.
+- **Dark table contrast pass.** Secondary and disabled ink were lifted (`muted` #bcc8d9, `hint`
+#a1aec2, `faint` #8895aa) to clear the 4:1 the old values missed on the dark surfaces, and borders
+were lightened (`border` #4b5871, `panelBorder` #46536b) so a field's outline and a card's edge are
+visible rather than almost the fill. The refusal colour is a role now (`warning`), a light red on the
+dark theme.
+
+**Verification:** build clean with no warnings; `ctest` 8/8 (`render_smoke` runs against
+`DISPLAY=:1`; `xvfb-run` is still not installed). `ui_test` now checks the three theme choices and
+what the dialog returns for each, the shipped default, key round-tripping and the unknown-key
+fallback, that following the system resolves to a real theme, the dark palette, the lifted disabled
+ink and lightened warning, a combo popup following the theme (not just its closed field), and that a
+`PropertiesPanel` built dark carries the dark panel colour and picks up the light one after
+`restyle()`. `language_test` passes with the new Spanish strings for Follow the system and the
+reworded tooltip, and with the stale restart sentence removed. A scratch-`XDG_CONFIG_HOME` start with
+`display/theme=dark` printed nothing, so the tuned sheet still parses.
+
+**Limits:** the live switch is covered at the style and panel level, not through the modal
+Preferences dialog, because `MainWindow::applyInterfaceTheme` is private and the suite does not drive
+the dialog; the wiring from the accepted dialog to it is the one line that no test executes. The
+system-following path was exercised by resolving the choice, not by moving a real OS scheme. No frame
+was taken, so the tuned dark table is still unjudged by eye. `docs/USER_GUIDE.md` describes the three
+choices and that a theme applies at once.
+
+## Session 176 — the interface has a light and a dark theme
+
+The next-steps list had an interface theme on it (session 175). It is built: **Display -> Interface
+-> Interface theme** offers **Light** and **Dark**, and the choice is stored as `display/theme`.
+The editor is not part of it — the canvas keeps its backdrop, grid and model colours.
+
+- **One colour table per theme** (`UiColors` in `src/ui/AppStyle`): 27 roles — window, panel,
+surface, ink, muted, hint, faint, borders, hover, pressed, accent and its text, control, disabled
+surface, text selection, scroll handles, tooltip, warning, shadow. `uiColors()` returns the active
+theme's table, so nothing draws a colour it looked up anywhere else.
+- **The stylesheet is a template.** `@ink`, `@surface`, `@accent` and the rest are replaced from that
+table, by `themedStyleSheet` for the application sheet and for every widget that keeps its own
+(properties panel, collections panel, both start-window surfaces, the preferences dialog's cards,
+the tool palette's buttons, the combo popups). The command bar's translucent background is the
+theme's own bar surface at the preference's alpha. One consequence worth knowing: the sheet no
+longer has a `%1`, so the alpha is written into the token.
+- **The palette follows the theme.** `appPalette(theme)` builds it from the same roles, and
+`LightPaletteKeeper` became `PaletteKeeper`: it puts the *active theme's* palette back when the
+platform replaces it, which keeps session 174's Windows fix without hard-coding light. A dark
+theme therefore supplies its own dark palette rather than letting Windows' dark one show through.
+- **The chrome that paints itself** moved onto the table too: the tool palette's card and its
+buttons, the start window's project cards and the placeholder cube (delegate painting), and the
+status bar's refusal colour, which needed a lighter red on a dark bar and is now a `warning` role.
+- **The theme is applied at start, like the language.** `main()` reads it before the start window
+exists, because a panel writes its stylesheet once when it is built. Choosing a theme in
+Preferences stores it and says it changes next time; `MainWindow` keeps the stored value
+(`theme_`) apart from the one the window was drawn in (`appliedTheme_`), so accepting Preferences
+with a new theme cannot restyle the application sheet while the panels keep the old colours.
+
+**Verification:** build clean with no warnings; `ctest` 8/8 with a real display available
+(`render_smoke` included — `xvfb-run` is not installed here, plain `ctest` found `DISPLAY=:1`).
+`ui_test` now checks that Display offers the theme, that choosing Dark is what the dialog returns,
+that applying it darkens `QPalette::Base` and the colour table, that a spin box the stylesheet does
+not draw takes the dark surface, that a theme key round-trips and an unknown one reads as light, and
+that applying Light restores the light palette before the existing Windows-palette check runs.
+`language_test` passes with the new Spanish entries. `QT_QPA_PLATFORM=offscreen ./build/workbench`
+started against a scratch `XDG_CONFIG_HOME` holding `display/theme=dark` and printed nothing, so the
+dark sheet parses and the dark start does not warn.
+
+**Limits:** no frame was taken, so the dark table's contrast is unjudged by eye — the accent on the
+panels, the disabled ink, and the combo popups under a dark Fusion style are the places to look. The
+restart rule is the honest cost of panels styling themselves once; a live switch would mean a
+`restyle()` on four widgets. The auto-save toast keeps its light-green surface in both themes. The
+installer and the Windows look are unchanged and still unchecked on Windows.
+
+## Session 175 — record an interface theme option as a next step
+
+Asked how hard an interface theme option would be, with the editor left as it is, and to keep it
+on the next-steps list. No code changed: the note was candidate item 7, and session 176 built it.
+
+- **What already helps.** `src/ui/AppStyle` is one stylesheet and one palette built from one list
+of colours, and `MainWindow::applyChromeTranslucency` already re-runs `applyAppStyle` while the
+app is open, so a theme would ride the same path a preference change uses today.
+- **What it would cost.** The colours become a small named set (a `Theme`), the choice goes in
+`QSettings` as `display/theme`, Preferences gets a control on the Display page beside Bar
+translucency, and `appLightPalette()`/`LightPaletteKeeper` become theme-aware. That is the whole
+plumbing; the rest is Spanish strings, `language_test`, and a `ui_test` check.
+- **Why it is not just plumbing.** The palette was made light on purpose in session 174 to stop
+Windows' dark controls showing through, so a theme must keep that guarantee rather than hand the
+palette back to the platform, and "follow the system theme" is the one option that fights it.
+- **What stays put.** The canvas clear colour is hard-coded in `src/render/Viewport.cpp` and
+`ProjectLibrary.cpp`, not taken from `AppStyle`, so the editor can keep its light backdrop however
+the interface is themed.
+- **Verification:** `git diff --check` passes. No build or tests were needed for this
+documentation-only edit.
+
 ## Session 174 — one light palette for the whole interface
 
 Windows in its dark theme gave the application a dark palette while Workbench's surfaces stayed
@@ -184,7 +644,7 @@ by the test's palette change, not by a real OS theme switch.
   the documented headless GL route could not be used. The Windows exit prompt has not yet been
   checked on the machine where the contrast issue was reported.
 
-Last updated: 2026-12-04 (session 174: one light palette for the whole interface)
+Last updated: 2026-12-04 (session 183: the finish gets its own panel)
 Current milestone: **M1–M6 — done**, feature-complete against the v1 scope in PROJECT_GUIDE §2
 The project is version **1.0.1** and has an install and packaging target. The Linux CI run is
 green (confirmed by the user).
@@ -261,11 +721,15 @@ would not). A per-corner check would be stricter.
 5. **Small move polish.** A drag over the selection's own face lands within a few centimetres of a
 distant aim instead of exactly on it (session 117 limits). The height readout went in at session
 152, so what is left is that one precision case.
-6. **Per-object wood finish.** Add a wood-like skin alongside face colour. A square or box should
-   read as one coherent piece of wood across its visible faces, with grain that does not simply
-   repeat the same pattern independently on every face. Each object should get its own finish so
-   applying it remains simple when a model has many objects. The first success target is one
-   convincing object; a general material library is not required.
+6. **Per-object wood finish.** Started in session 182: a procedural wood finish that is assigned per
+   face, drawn from world position so a solid's faces share one board, saved in the file and
+   undoable. Session 183 added the Finish panel under the side cards, which applies one finish to
+   everything selected in one step. What is left is a per-object board direction (the axis and the
+   ~5 rings/m spacing are fixed in the shader) and a look at the tone on a display. A material
+   library is still not wanted.
+7. ~~**An interface theme option.**~~ Built in session 176, and made live with a Follow the system
+   choice in session 177. What is left is a visual pass on Windows and a judgement on the dark
+   table's contrast, both recorded in those sessions' limits.
 
 ## Session 154 — a guide can be picked and deleted
 

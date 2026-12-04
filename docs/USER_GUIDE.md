@@ -103,6 +103,13 @@ value is 20%, which lets a little of what is underneath show without the icons l
 command bar sits on the window's own background, so the effect there is slight; the palette floats
 over the drawing, where the grid is what comes through.
 
+**Display -> Interface -> Interface theme** draws the interface in **Light** or **Dark**, or lets it
+**follow the system**'s own light or dark setting. It covers the window, the menus and bars, the
+panels, the dialogs and the floating tool palette; the drawing keeps its own backdrop, grid and model
+colours, so a dark interface does not change what the model looks like. Unlike the interface
+language, a theme is applied as soon as it is chosen, and a window that follows the system changes
+with the system while it is open.
+
 ## The command bar
 
 Directly under the menu bar sits a row of icons for the commands used most often: Save and Save As,
@@ -278,7 +285,7 @@ that is itself part of an opening's boundary is still refused.
   including Properties, Delete, Move, Push/Pull where applicable, Clear Selection, Zoom Extents,
   and Reset View.
 - Right-clicking any member of the current selection keeps the whole selection, so Delete, Move,
-  Colour and the group actions apply to everything selected. The menu header reports how many
+  Colour, Wood Finish and the group actions apply to everything selected. The menu header reports how many
   faces, edges or vertices are selected. Right-clicking unselected geometry replaces the selection
   with it, as before.
 - Press Delete to remove the selected faces, edges or vertices as one undo step. Deleting the
@@ -580,6 +587,40 @@ A line that follows a world axis is drawn in that axis's colour — red for X, g
 Z — whether the axis came from inference, a Shift lock, or a typed length. Any other direction
 stays in the normal ink colour.
 
+## Filling faces with materials
+
+The **Materials** panel — the right-hand rail's third icon, or **View ▸ Materials** — holds the
+fill choices in four categories. **Colors** is a flat palette; **Wood** has four boards (**Oak**,
+**Walnut**, **Pine** and **Mahogany**); **Surfaces** offers **Plain**, **Brick** and **Concrete**;
+**Patterns** adds **Checker**, **Stripes** and **Herringbone**.
+Click a swatch to fill the whole selection in one undo step. That click also switches to the
+**Paint** tool (B), so the next face clicked is filled with the same material — a colour or texture
+can be painted face by face without choosing it again.
+
+A colour and a texture are alternatives: filling a face with one clears the other, so the material
+shown as checked is exactly what the face is drawn with. **Plain** clears both and returns the face
+to the model's own grey. The line under the swatches says what the selection carries, or "Mixed
+materials" when its faces disagree.
+
+The textures are drawn procedurally from the model's own coordinates rather than from pictures. That
+is what makes one object read as one piece: the grain, brick courses or concrete grain are single
+fields in space, so they run continuously across the faces of a solid instead of starting again on
+each face. The woods are boards cut off-centre from a shared log, so the growth rings arrive as
+cathedral arcs, with a slow wander, the occasional knot, and fine pores stretched along the board;
+a face cut across the log shows end grain instead, its rings closing around the pith. Each species
+sets its own tone, ring spacing and figure — walnut tight and dark, pine broad and pale, oak
+mid-brown, mahogany deep red — so two boxes in different places look like two different boards.
+Brick keeps its courses level and offset on walls and floors alike, and the checker, stripe and
+herringbone patterns are laid out on the face's own plane, so they stay square rather than stretching
+along one world axis. Nothing is stored as an image — the file records only which material each face
+carries, so it is a few bytes per face and comes back identical.
+
+Only one of **Properties**, **Groups & Components** and **Materials** is open at a time: opening
+one minimizes the other, so the right-hand column always shows the card just asked for.
+
+The older **Wood Finish** and **Plain Finish** commands are still in the face right-click menu, and
+the face-colour commands beside them.
+
 ## Measurements and units
 
 The Measurements box accepts bare numbers in the active project unit:
@@ -633,7 +674,7 @@ group-level transform.
 - Two fillets that meet at a corner share a face there instead of blending into a rounded one. The
   second fillet goes through while its radius fits the first fillet's arc segments; a larger radius
   is refused. When a fillet is refused, the status line says which limit it hit.
-- There is no SketchUp file compatibility, parametric history, materials, or web stack.
+- There is no SketchUp file compatibility, parametric history, material library, or web stack.
 
 For architecture and design constraints, see [PROJECT_GUIDE.md](PROJECT_GUIDE.md). For the current
 implementation handoff, see [STATUS.md](STATUS.md).

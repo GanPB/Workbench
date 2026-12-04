@@ -13,6 +13,7 @@
 #include <QFrame>
 #include <QGraphicsDropShadowEffect>
 #include <QGridLayout>
+#include <QGuiApplication>
 #include <QInputDialog>
 #include <QFileInfo>
 #include <QHBoxLayout>
@@ -30,6 +31,7 @@
 #include <QSettings>
 #include <QShowEvent>
 #include <QStatusBar>
+#include <QStyleHints>
 #include <QTimer>
 #include <QToolBar>
 #include <QToolButton>
@@ -43,6 +45,7 @@
 #include "io/document_io.h"
 #include "render/Viewport.h"
 #include "ui/CollectionsPanel.h"
+#include "ui/FinishPanel.h"
 #include "ui/LucideIcons.h"
 #include "ui/PreferencesDialog.h"
 #include "ui/ProjectLibrary.h"
@@ -78,6 +81,10 @@ const ToolEntry kTools[] = {
     {"Offset", "", true, ToolKind::Offset, "F"},
     {"Fillet", "", true, ToolKind::Fillet, "I"},
     {"Text", "", true, ToolKind::Text, "X"},
+    // Paint closes the palette: it is the tool driven from the materials card,
+    // so it sits beside the last of the shape tools rather than among the
+    // eraser and the drawing tools.
+    {"Paint", "", true, ToolKind::Paint, "B"},
 };
 
 /// Takes the single-key tool shortcuts away and gives them back. A label can
@@ -105,11 +112,13 @@ void setToolShortcutsSuspended(const QList<QAction*>& actions, bool suspended)
 QIcon toolIcon(ToolKind kind)
 {
     wb::LucideGlyph glyph = wb::LucideGlyph::MousePointer;
+    bool paintBucket = false;
     switch (kind) {
         case ToolKind::Select:
         case ToolKind::None:
             break;
         case ToolKind::Eraser: glyph = wb::LucideGlyph::Eraser; break;
+        case ToolKind::Paint: paintBucket = true; break;
         case ToolKind::Line: glyph = wb::LucideGlyph::Slash; break;
         case ToolKind::Rectangle: glyph = wb::LucideGlyph::Square; break;
         case ToolKind::Circle: glyph = wb::LucideGlyph::Circle; break;
@@ -125,24 +134,57 @@ QIcon toolIcon(ToolKind kind)
         case ToolKind::Text: glyph = wb::LucideGlyph::Type; break;
     }
 
-    constexpr int logical = 24;
-    QPixmap pixmap(logical * 2, logical * 2);
-    pixmap.setDevicePixelRatio(2.0);
-    pixmap.fill(Qt::transparent);
+    // Two states: the ordinary ink for an idle tool, and the accent for the
+    // chosen one, so the glyph itself says which tool is active even before the
+    // ring around the button is noticed.
+    const auto paintGlyph = [paintBucket, glyph](const QColor& ink) {
+        constexpr int logical = 24;
+        QPixmap pixmap(logical * 2, logical * 2);
+        pixmap.setDevicePixelRatio(2.0);
+        pixmap.fill(Qt::transparent);
 
-    QPainter painter(&pixmap);
-    painter.setRenderHint(QPainter::Antialiasing, true);
-    const QColor ink(52, 58, 70);
-    painter.setPen(QPen(ink, 2.0, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
-    painter.setBrush(Qt::NoBrush);
-    painter.drawPath(wb::lucidePath(glyph));
-    painter.end();
-    return QIcon(pixmap);
+        QPainter painter(&pixmap);
+        painter.setRenderHint(QPainter::Antialiasing, true);
+        // The card is the theme's own surface, so the glyphs take the theme's
+        // icon ink like the command bar's: a dark stroke reads on the light card
+        // and disappears on the dark one. What shows through the card is the
+        // canvas at the translucency preference's alpha, but the card itself is
+        // what the strokes sit against.
+        painter.setPen(QPen(ink, 2.0, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        painter.setBrush(Qt::NoBrush);
+        if (paintBucket) {
+            // Lucide has no paint bucket this code can reuse: the pail, its rim
+            // and the handle over it are drawn here in the same 24 x 24 space.
+            QPainterPath bucket;
+            bucket.moveTo(6.0, 5.0);
+            bucket.lineTo(18.0, 5.0);
+            bucket.lineTo(16.0, 20.5);
+            bucket.lineTo(8.0, 20.5);
+            bucket.closeSubpath();
+            bucket.moveTo(5.0, 10.5);
+            bucket.lineTo(19.0, 10.5);
+            bucket.moveTo(7.5, 5.0);
+            bucket.cubicTo(8.6, 1.4, 15.4, 1.4, 16.5, 5.0);
+            painter.drawPath(bucket);
+        } else {
+            painter.drawPath(wb::lucidePath(glyph));
+        }
+        painter.end();
+        return pixmap;
+    };
+
+    QIcon icon;
+    icon.addPixmap(paintGlyph(uiColors().icon), QIcon::Normal, QIcon::Off);
+    icon.addPixmap(paintGlyph(uiColors().accent), QIcon::Normal, QIcon::On);
+    return icon;
 }
 
+/// Which side panel an icon stands for.
+enum class PanelIcon { Properties, Collections, Finish };
+
 /// Icon for a side panel button: a list for properties, stacked cards for the
-/// groups and components.
-QIcon panelIcon(bool collections)
+/// groups and components, a grained board for the finish.
+QIcon panelIcon(PanelIcon which)
 {
     constexpr int logical = 24;
     QPixmap pixmap(logical * 2, logical * 2);
@@ -151,20 +193,30 @@ QIcon panelIcon(bool collections)
 
     QPainter painter(&pixmap);
     painter.setRenderHint(QPainter::Antialiasing, true);
-    const QColor ink(52, 58, 70);
+    const QColor ink = uiColors().icon;
     painter.setPen(QPen(ink, 1.7, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
     painter.setBrush(Qt::NoBrush);
 
-    if (collections) {
-        // Two offset cards: a group of faces.
-        painter.drawRoundedRect(QRectF(4.0, 3.0, 12.0, 10.0), 2.0, 2.0);
-        painter.drawRoundedRect(QRectF(8.0, 11.0, 12.0, 10.0), 2.0, 2.0);
-    } else {
-        // A properties sheet with three lines of readout.
-        painter.drawRoundedRect(QRectF(5.0, 3.0, 14.0, 18.0), 2.5, 2.5);
-        painter.drawLine(QPointF(9.0, 8.0), QPointF(15.0, 8.0));
-        painter.drawLine(QPointF(9.0, 12.0), QPointF(15.0, 12.0));
-        painter.drawLine(QPointF(9.0, 16.0), QPointF(13.0, 16.0));
+    switch (which) {
+        case PanelIcon::Collections:
+            // Two offset cards: a group of faces.
+            painter.drawRoundedRect(QRectF(4.0, 3.0, 12.0, 10.0), 2.0, 2.0);
+            painter.drawRoundedRect(QRectF(8.0, 11.0, 12.0, 10.0), 2.0, 2.0);
+            break;
+        case PanelIcon::Finish:
+            // A board seen end on, with the grain running across it.
+            painter.drawRoundedRect(QRectF(3.0, 5.5, 18.0, 13.0), 2.5, 2.5);
+            painter.drawLine(QPointF(6.4, 9.4), QPointF(17.6, 9.4));
+            painter.drawLine(QPointF(6.4, 13.2), QPointF(17.6, 13.2));
+            painter.drawLine(QPointF(10.0, 17.0), QPointF(14.0, 17.0));
+            break;
+        case PanelIcon::Properties:
+            // A properties sheet with three lines of readout.
+            painter.drawRoundedRect(QRectF(5.0, 3.0, 14.0, 18.0), 2.5, 2.5);
+            painter.drawLine(QPointF(9.0, 8.0), QPointF(15.0, 8.0));
+            painter.drawLine(QPointF(9.0, 12.0), QPointF(15.0, 12.0));
+            painter.drawLine(QPointF(9.0, 16.0), QPointF(13.0, 16.0));
+            break;
     }
 
     painter.end();
@@ -185,7 +237,7 @@ QIcon commandIcon(CommandIcon which)
 
     QPainter painter(&pixmap);
     painter.setRenderHint(QPainter::Antialiasing, true);
-    const QColor ink(52, 58, 70);
+    const QColor ink = uiColors().icon;
     painter.setPen(QPen(ink, 2.0, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
     painter.setBrush(Qt::NoBrush);
 
@@ -210,7 +262,10 @@ QIcon commandIcon(CommandIcon which)
             painter.save();
             painter.translate(12.4, 12.4);
             painter.scale(0.46, 0.46);
-            painter.setPen(QPen(Qt::white, 4.0, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+            // The under-stroke has to be the surface the icon sits on, or the
+            // pencil's crossing point shows the floppy's edge through it.
+            painter.setPen(QPen(uiColors().barSurface, 4.0, Qt::SolidLine, Qt::RoundCap,
+                                Qt::RoundJoin));
             painter.drawPath(pencil);
             painter.setPen(QPen(ink, 2.0, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
             painter.drawPath(pencil);
@@ -267,8 +322,10 @@ protected:
         // Mostly opaque, so the tools stay readable as a panel, with as much of
         // the grid showing through as the preference asks for. The border keeps
         // an edge in a flat theme.
-        painter.fillPath(surface, QColor(252, 253, 255, surfaceAlpha_));
-        painter.setPen(QPen(QColor(110, 124, 146), 1.0));
+        const UiColors& colors = uiColors();
+        painter.fillPath(surface, QColor(colors.surface.red(), colors.surface.green(),
+                                         colors.surface.blue(), surfaceAlpha_));
+        painter.setPen(QPen(colors.muted, 1.0));
         painter.setBrush(Qt::NoBrush);
         painter.drawPath(surface);
     }
@@ -276,6 +333,66 @@ protected:
 private:
     int surfaceAlpha_ = 255;
 };
+
+/// The buttons on the tool card. Pulled out of the builder so a theme change can
+/// hand the palette the same rules again.
+QString toolPaletteStyleSheet()
+{
+    // A chosen tool keeps the light fill that reads as a tool rather than a
+    // pressed key, but gains an accent ring and an accent glyph (the icon's On
+    // pixmap). The fill alone sat too close to the hover shade to be noticed.
+    return themedStyleSheet(QStringLiteral("QToolButton {"
+                                          "  border: none;"
+                                          "  border-radius: 9px;"
+                                          "  background: transparent;"
+                                          "}"
+                                          "QToolButton:hover { background: @hoverStrong; }"
+                                          "QToolButton:checked {"
+                                          "  background: @selected;"
+                                          "  border: 2px solid @accent;"
+                                          "}"
+                                          "QToolButton:checked:hover { background: @selected; }"));
+}
+
+/// The refusal colour in the status bar. The dark theme carries a lighter red for
+/// it, because a dark red cannot be read on a dark bar.
+QString alertStyleSheet()
+{
+    return QStringLiteral("color: %1; font-weight: 600; padding-left: 8px;")
+        .arg(uiColors().warning.name());
+}
+
+/// The palette's own name for a material, translated. Every colour shares one
+/// name: the swatch is its identity, and its hex would not help anyone.
+QString materialName(const wb::Material& material)
+{
+    if (material.kind == wb::Material::Kind::Color)
+        return QCoreApplication::translate("MainWindow", "Colour");
+    if (material.kind == wb::Material::Kind::Finish) {
+        switch (material.finish) {
+        case wb::FaceFinish::Oak:
+            return QCoreApplication::translate("MainWindow", "Oak");
+        case wb::FaceFinish::Walnut:
+            return QCoreApplication::translate("MainWindow", "Walnut");
+        case wb::FaceFinish::Pine:
+            return QCoreApplication::translate("MainWindow", "Pine");
+        case wb::FaceFinish::Mahogany:
+            return QCoreApplication::translate("MainWindow", "Mahogany");
+        case wb::FaceFinish::Brick:
+            return QCoreApplication::translate("MainWindow", "Brick");
+        case wb::FaceFinish::Concrete:
+            return QCoreApplication::translate("MainWindow", "Concrete");
+        case wb::FaceFinish::Checker:
+            return QCoreApplication::translate("MainWindow", "Checker");
+        case wb::FaceFinish::Stripes:
+            return QCoreApplication::translate("MainWindow", "Stripes");
+        case wb::FaceFinish::Herringbone:
+            return QCoreApplication::translate("MainWindow", "Herringbone");
+        case wb::FaceFinish::Plain: break;
+        }
+    }
+    return QCoreApplication::translate("MainWindow", "Plain");
+}
 
 }  // namespace
 
@@ -294,8 +411,7 @@ MainWindow::MainWindow(QWidget* parent)
     // temporary message in its own foreground colour, and recolouring the bar
     // would recolour the face count beside it too.
     alertLabel_ = new QLabel(this);
-    alertLabel_->setStyleSheet(QStringLiteral("color: #c62828; font-weight: 600;"
-                                              " padding-left: 8px;"));
+    alertLabel_->setStyleSheet(alertStyleSheet());
     alertLabel_->hide();
     statusBar()->addWidget(alertLabel_, 0);
 
@@ -347,6 +463,14 @@ MainWindow::MainWindow(QWidget* parent)
     autoSaveTimer_ = new QTimer(this);
     connect(autoSaveTimer_, &QTimer::timeout, this, &MainWindow::autoSave);
     applyAutoSaveInterval();
+
+#if QT_VERSION >= QT_VERSION_CHECK(6, 5, 0)
+    // Following the system means following it while the window is open: the
+    // platform says when its scheme changed, and the theme is chosen again.
+    connect(QGuiApplication::styleHints(), &QStyleHints::colorSchemeChanged, this, [this] {
+        if (themeChoice_ == ThemeChoice::System) applyInterfaceTheme();
+    });
+#endif
 
     refreshStatus();
 
@@ -467,6 +591,12 @@ void MainWindow::createActions()
     collectionsAct_->setStatusTip(tr("Show the document's groups and components."));
     connect(collectionsAct_, &QAction::toggled, this, &MainWindow::setCollectionsVisible);
 
+    finishAct_ = new QAction(tr("&Materials"), this);
+    finishAct_->setCheckable(true);
+    finishAct_->setChecked(false);
+    finishAct_->setStatusTip(tr("Show the materials panel for the selected faces."));
+    connect(finishAct_, &QAction::toggled, this, &MainWindow::setFinishVisible);
+
     aboutAct_ = new QAction(tr("&About Workbench"), this);
     connect(aboutAct_, &QAction::triggered, this, &MainWindow::about);
 }
@@ -565,6 +695,7 @@ void MainWindow::createMenus()
     viewMenu->addSeparator();
     viewMenu->addAction(propertiesAct_);
     viewMenu->addAction(collectionsAct_);
+    viewMenu->addAction(finishAct_);
 
     // The three display toggles are settings, so they live on the Preferences
     // Display page and are not menu items as well: one place to change them, not
@@ -669,8 +800,9 @@ void MainWindow::applyChromeTranslucency()
     // One number, two surfaces. The command bar's background is in the
     // application stylesheet, so restyling the app is what changes it; the
     // palette paints its own card, so it takes the value directly.
+    //
     if (auto* app = qobject_cast<QApplication*>(QCoreApplication::instance()))
-        applyAppStyle(*app, chromeTranslucency_);
+        applyAppStyle(*app, themeChoice_, chromeTranslucency_);
     if (toolPalette_)
         static_cast<ToolPalette*>(toolPalette_)->setSurfaceTranslucency(chromeTranslucency_);
 }
@@ -715,6 +847,14 @@ void MainWindow::loadPreferences()
                               kDefaultChromeTranslucency)
                        .toInt(),
                    0, 100);
+
+    // The interface theme, the same setting main() read before the start window
+    // was built. It lives here too because the shell is what changes it, draws it
+    // and saves it.
+    themeChoice_ = themeChoiceFromKey(settings
+                                          .value(QStringLiteral("display/theme"),
+                                                 themeKey(kDefaultThemeChoice))
+                                          .toString());
     applyChromeTranslucency();
 
     // The switch, and one of the intervals the dialog offers or the shipped one:
@@ -759,6 +899,7 @@ void MainWindow::savePreferences() const
     settings.setValue(QStringLiteral("display/cursorDot"), cursorDotAct_->isChecked());
     settings.setValue(QStringLiteral("display/mutedSelection"), viewport_->mutedSelection());
     settings.setValue(QStringLiteral("display/chromeTranslucency"), chromeTranslucency_);
+    settings.setValue(QStringLiteral("display/theme"), themeKey(themeChoice_));
     settings.setValue(QStringLiteral("document/autoSaveEnabled"), autoSaveEnabled_);
     settings.setValue(QStringLiteral("document/autoSaveMinutes"), autoSaveMinutes_);
     settings.setValue(QStringLiteral("document/autoSaveNotification"),
@@ -821,6 +962,53 @@ void MainWindow::applyToolShortcuts(const QVector<QPair<QString, QString>>& shor
     }
 }
 
+void MainWindow::setInterfaceTheme(ThemeChoice choice)
+{
+    themeChoice_ = choice;
+    applyInterfaceTheme();
+}
+
+void MainWindow::applyInterfaceTheme()
+{
+    // One path for both ways the theme can change: a choice made in Preferences,
+    // and the system's scheme moving while the choice is Follow the system. The
+    // application sheet and palette are re-applied here; everything that wrote
+    // its own stylesheet is asked to write it again; and the card that paints
+    // itself is repainted.
+    if (auto* app = qobject_cast<QApplication*>(QCoreApplication::instance()))
+        applyAppStyle(*app, themeChoice_, chromeTranslucency_);
+
+    if (toolPalette_) {
+        toolPalette_->setStyleSheet(toolPaletteStyleSheet());
+        toolPalette_->update();
+    }
+    if (alertLabel_) alertLabel_->setStyleSheet(alertStyleSheet());
+    if (propertiesPanel_) propertiesPanel_->restyle();
+    if (collectionsPanel_) collectionsPanel_->restyle();
+    if (finishPanel_) finishPanel_->restyle();
+    refreshIcons();
+}
+
+void MainWindow::refreshIcons()
+{
+    // Every icon here is a pixmap painted when it was built, so a theme change
+    // has to paint it again; the actions own them, and the buttons and menus show
+    // whatever the action carries.
+    if (saveAct_) saveAct_->setIcon(commandIcon(CommandIcon::Save));
+    if (saveAsAct_) saveAsAct_->setIcon(commandIcon(CommandIcon::SaveAs));
+    if (undoAct_) undoAct_->setIcon(commandIcon(CommandIcon::Undo));
+    if (redoAct_) redoAct_->setIcon(commandIcon(CommandIcon::Redo));
+    if (zoomExtentsAct_) zoomExtentsAct_->setIcon(commandIcon(CommandIcon::ZoomExtents));
+    if (propertiesAct_) propertiesAct_->setIcon(panelIcon(PanelIcon::Properties));
+    if (collectionsAct_) collectionsAct_->setIcon(panelIcon(PanelIcon::Collections));
+    if (finishAct_) finishAct_->setIcon(panelIcon(PanelIcon::Finish));
+
+    for (const ToolEntry& entry : kTools) {
+        QAction* action = toolActions_.value(QString::fromUtf8(entry.name), nullptr);
+        if (action) action->setIcon(toolIcon(entry.kind));
+    }
+}
+
 void MainWindow::editPreferences()
 {
     const Camera& camera = viewport_->camera();
@@ -833,6 +1021,7 @@ void MainWindow::editPreferences()
     current.cursorDot = cursorDotAct_->isChecked();
     current.mutedSelection = viewport_->mutedSelection();
     current.chromeTranslucency = chromeTranslucency_;
+    current.theme = themeKey(themeChoice_);
     current.autoSaveEnabled = autoSaveEnabled_;
     current.autoSaveMinutes = autoSaveMinutes_;
     current.autoSaveNotification = autoSaveNotificationEnabled_;
@@ -868,6 +1057,11 @@ void MainWindow::editPreferences()
 
     const bool languageChanged = chosen.language != language_;
     language_ = chosen.language;
+
+    // Unlike the language, a theme can be drawn again in place: every surface that
+    // keeps its own stylesheet has a restyle for exactly this.
+    const bool themeChanged = chosen.theme != themeKey(themeChoice_);
+    if (themeChanged) setInterfaceTheme(themeChoiceFromKey(chosen.theme));
 
     savePreferences();
     showStatusMessage(tr("Preferences saved."), 2000);
@@ -937,14 +1131,7 @@ void MainWindow::createToolBar()
     // viewport keeps the full window width and the tools hover on top of it.
     toolPalette_ = new ToolPalette(viewport_);
     static_cast<ToolPalette*>(toolPalette_)->setSurfaceTranslucency(chromeTranslucency_);
-    toolPalette_->setStyleSheet(QStringLiteral(
-        "QToolButton {"
-        "  border: none;"
-        "  border-radius: 9px;"
-        "  background: transparent;"
-        "}"
-        "QToolButton:hover { background: rgba(58, 96, 168, 32); }"
-        "QToolButton:checked { background: rgba(58, 96, 168, 64); }"));
+    toolPalette_->setStyleSheet(toolPaletteStyleSheet());
 
     auto* shadow = new QGraphicsDropShadowEffect(toolPalette_);
     shadow->setBlurRadius(22);
@@ -1101,8 +1288,22 @@ void MainWindow::layoutAutoSaveToast()
 void MainWindow::activateTool(ToolKind tool)
 {
     measurements_->clear();
+    // The Paint tool always starts with the swatch shown as chosen, even if the
+    // panel has not been opened since the last material was picked.
+    if (tool == ToolKind::Paint) viewport_->setPaintMaterial(activeMaterial_);
     viewport_->setTool(tool);
     viewport_->setFocus();
+
+    // A tool can be started from outside the palette — a materials swatch starts
+    // Paint — and the palette still has to show which tool is running. The
+    // actions are an exclusive group, so checking one clears the rest.
+    for (const ToolEntry& entry : kTools) {
+        if (entry.kind != tool) continue;
+        if (QAction* action = toolActions_.value(QString::fromUtf8(entry.name), nullptr)) {
+            if (!action->isChecked()) action->setChecked(true);
+        }
+        break;
+    }
 
     // Leaving the Text tool gives back any keys a label box took away; while the
     // tool is merely selected they were never taken (textEntryChanged above).
@@ -1207,8 +1408,9 @@ void MainWindow::createSidePanels()
     rail->setHorizontalSpacing(0);
     rail->setVerticalSpacing(4);
 
-    propertiesAct_->setIcon(panelIcon(false));
-    collectionsAct_->setIcon(panelIcon(true));
+    propertiesAct_->setIcon(panelIcon(PanelIcon::Properties));
+    collectionsAct_->setIcon(panelIcon(PanelIcon::Collections));
+    finishAct_->setIcon(panelIcon(PanelIcon::Finish));
 
     const auto addButton = [this, rail](QAction* action, const QString& tooltip) {
         auto* button = new QToolButton(sidePalette_);
@@ -1223,6 +1425,7 @@ void MainWindow::createSidePanels()
     };
     addButton(propertiesAct_, tr("Properties"));
     addButton(collectionsAct_, tr("Groups & Components"));
+    addButton(finishAct_, tr("Materials"));
 
     collectionsPanel_ = new CollectionsPanel(viewport_);
     auto* panelShadow = new QGraphicsDropShadowEffect(collectionsPanel_);
@@ -1243,11 +1446,58 @@ void MainWindow::createSidePanels()
     });
     connect(collectionsPanel_, &CollectionsPanel::facesSelected, this,
             [this](const std::vector<int>& faces) { viewport_->selectFaces(faces); });
+
+    // The materials card fills whatever is being held, so it belongs beside the
+    // panels that say what that is. The three side cards are mutually exclusive:
+    // calling one open closes the others.
+    finishPanel_ = new FinishPanel(viewport_);
+    auto* finishShadow = new QGraphicsDropShadowEffect(finishPanel_);
+    finishShadow->setBlurRadius(22);
+    finishShadow->setOffset(0, 5);
+    finishShadow->setColor(QColor(28, 38, 58, 80));
+    finishPanel_->setGraphicsEffect(finishShadow);
+    finishPanel_->setVisible(false);
+
+    connect(finishPanel_, &FinishPanel::collapseRequested, this, [this] {
+        setFinishVisible(false);
+    });
+    connect(finishPanel_, &FinishPanel::materialRequested, this,
+            [this](wb::Material material) {
+                // The choice is remembered even with nothing selected: that is
+                // what the Paint tool uses on the next face.
+                activeMaterial_ = material;
+                viewport_->setPaintMaterial(material);
+                // Picking a swatch is also picking up the bucket: the next
+                // face clicked takes the material just chosen.
+                activateTool(ToolKind::Paint);
+
+                const std::vector<int> faces = viewport_->document().selection().faces;
+                if (faces.empty() ||
+                    !viewport_->document().applyMaterial(faces, material)) {
+                    // Nothing changed, so there is nothing to redraw; the panel
+                    // already shows what the faces carry.
+                    return;
+                }
+                viewport_->refreshView();
+                refreshProperties();
+                updateWindowTitle();
+                showStatusMessage(tr("%1 applied.").arg(materialName(material)), 2000);
+            });
+
+    viewport_->setPaintMaterial(activeMaterial_);
 }
 
 void MainWindow::setPropertiesVisible(bool visible)
 {
     if (!propertiesPanel_) return;
+    // One card at a time: the column is for the panel the user asked for, not a
+    // stack that pushes the card they were reading off the screen.
+    if (visible) {
+        // `isHidden` rather than `isVisible`: a card whose window is not on
+        // screen yet is still logically open, and opening another must close it.
+        if (collectionsPanel_ && !collectionsPanel_->isHidden()) setCollectionsVisible(false);
+        if (finishPanel_ && !finishPanel_->isHidden()) setFinishVisible(false);
+    }
     propertiesPanel_->setVisible(visible);
     if (visible) {
         layoutSidePanels();
@@ -1263,12 +1513,30 @@ void MainWindow::setPropertiesVisible(bool visible)
 void MainWindow::setCollectionsVisible(bool visible)
 {
     if (!collectionsPanel_) return;
+    if (visible) {
+        if (propertiesPanel_ && !propertiesPanel_->isHidden()) setPropertiesVisible(false);
+        if (finishPanel_ && !finishPanel_->isHidden()) setFinishVisible(false);
+    }
     collectionsPanel_->setVisible(visible);
     if (visible) refreshCollections();
     layoutSidePanels();
 
     if (collectionsAct_ && collectionsAct_->isChecked() != visible)
         collectionsAct_->setChecked(visible);
+}
+
+void MainWindow::setFinishVisible(bool visible)
+{
+    if (!finishPanel_) return;
+    if (visible) {
+        if (propertiesPanel_ && !propertiesPanel_->isHidden()) setPropertiesVisible(false);
+        if (collectionsPanel_ && !collectionsPanel_->isHidden()) setCollectionsVisible(false);
+    }
+    finishPanel_->setVisible(visible);
+    if (visible) finishPanel_->setDocument(viewport_->document());
+    layoutSidePanels();
+
+    if (finishAct_ && finishAct_->isChecked() != visible) finishAct_->setChecked(visible);
 }
 
 void MainWindow::layoutSidePanels()
@@ -1293,33 +1561,47 @@ void MainWindow::layoutSidePanels()
     const int x = std::max(kEdge, viewport_->width() - kEdge - railWidth - width);
     const int available = std::max(160, viewport_->height() - 2 * kEdge);
 
-    const bool showProperties = propertiesPanel_ && propertiesPanel_->isVisible();
-    const bool showCollections = collectionsPanel_ && collectionsPanel_->isVisible();
-    const int gap = showProperties && showCollections ? kGap : 0;
+    // Only one card is open at a time, but the layout still handles any number:
+    // each at the height it asks for until the column runs out, then all of them
+    // in proportion, so no card is pushed off the top or the bottom.
+    struct Card {
+        QWidget* panel;
+        int minimum;
+        int height;
+    };
+    Card cards[] = {
+        {propertiesPanel_, 190, 0},
+        {collectionsPanel_, 220, 0},
+        {finishPanel_, 170, 0},
+    };
 
-    int propertiesHeight =
-        showProperties ? std::clamp(propertiesPanel_->sizeHint().height(), 190, available) : 0;
-    int collectionsHeight =
-        showCollections ? std::clamp(collectionsPanel_->sizeHint().height(), 220, available) : 0;
+    int open = 0;
+    int wanted = 0;
+    for (Card& card : cards) {
+        if (!card.panel || !card.panel->isVisible()) continue;
+        card.height =
+            std::clamp(card.panel->sizeHint().height(), card.minimum, available);
+        ++open;
+        wanted += card.height;
+    }
+    const int gaps = std::max(0, open - 1) * kGap;
 
-    // Two open panels share the height instead of overlapping.
-    if (propertiesHeight + collectionsHeight + gap > available && propertiesHeight > 0 &&
-        collectionsHeight > 0) {
-        const double scale = static_cast<double>(available - gap) /
-                             static_cast<double>(propertiesHeight + collectionsHeight);
-        propertiesHeight = std::max(120, static_cast<int>(propertiesHeight * scale));
-        collectionsHeight = std::max(120, static_cast<int>(collectionsHeight * scale));
+    if (wanted + gaps > available && wanted > 0) {
+        const double scale = static_cast<double>(available - gaps) / static_cast<double>(wanted);
+        wanted = 0;
+        for (Card& card : cards) {
+            if (card.height <= 0) continue;
+            card.height = std::max(120, static_cast<int>(card.height * scale));
+            wanted += card.height;
+        }
     }
 
-    int y = std::max(kEdge, (viewport_->height() - (propertiesHeight + collectionsHeight + gap)) / 2);
-    if (showProperties) {
-        propertiesPanel_->setGeometry(x, y, width, propertiesHeight);
-        propertiesPanel_->raise();
-        y += propertiesHeight + gap;
-    }
-    if (showCollections) {
-        collectionsPanel_->setGeometry(x, y, width, collectionsHeight);
-        collectionsPanel_->raise();
+    int y = std::max(kEdge, (viewport_->height() - (wanted + gaps)) / 2);
+    for (Card& card : cards) {
+        if (card.height <= 0) continue;
+        card.panel->setGeometry(x, y, width, card.height);
+        card.panel->raise();
+        y += card.height + kGap;
     }
 
     // Keep the rail clickable: a panel never covers it.
@@ -1331,6 +1613,7 @@ void MainWindow::refreshProperties()
     if (propertiesPanel_ && viewport_)
         propertiesPanel_->setDocument(viewport_->document(), viewport_->unit());
     if (collectionsPanel_ && collectionsPanel_->isVisible()) collectionsPanel_->refresh();
+    if (finishPanel_) finishPanel_->setDocument(viewport_->document());
 }
 
 void MainWindow::refreshCollections()

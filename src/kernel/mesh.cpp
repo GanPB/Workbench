@@ -194,6 +194,26 @@ NeighbourEffect neighbourEffect(const Mesh& mesh, const std::vector<int>& loop, 
 
 }  // namespace
 
+std::size_t Mesh::memoryFootprint() const
+{
+    std::size_t bytes = vertices_.capacity() * sizeof(Vertex) +
+                        halfEdges_.capacity() * sizeof(HalfEdge) +
+                        faces_.capacity() * sizeof(Face);
+    for (const Face& face : faces_) bytes += face.holes.capacity() * sizeof(int);
+
+    // Map nodes carry the key, the value and the tree links; the exact layout
+    // is the standard library's, so this is an estimate that only has to be
+    // close enough to bound the history.
+    bytes += edgeSlots_.size() * (sizeof(std::pair<int, int>) + sizeof(std::array<int, 2>) +
+                                  3 * sizeof(void*));
+    bytes += faceColors_.size() * (sizeof(std::pair<const int, Vec3>) + 3 * sizeof(void*));
+    bytes += faceFinishes_.size() *
+             (sizeof(std::pair<const int, FaceFinish>) + 3 * sizeof(void*));
+    bytes += spatialHash_.size() * (sizeof(CellKey) + sizeof(std::vector<int>) +
+                                    3 * sizeof(void*));
+    return bytes;
+}
+
 // ---------------------------------------------------------------------------
 // Vertices
 // ---------------------------------------------------------------------------
@@ -486,6 +506,22 @@ Vec3 Mesh::faceColor(int face) const
     if (face < 0 || face >= faceCount()) return Vec3(0.0);
     const auto it = faceColors_.find(faces_[face].id);
     return it == faceColors_.end() ? Vec3(0.0) : it->second;
+}
+
+void Mesh::setFaceFinish(int face, FaceFinish finish)
+{
+    if (face < 0 || face >= faceCount()) return;
+    if (finish == FaceFinish::Plain)
+        faceFinishes_.erase(faces_[face].id);
+    else
+        faceFinishes_[faces_[face].id] = finish;
+}
+
+FaceFinish Mesh::faceFinish(int face) const
+{
+    if (face < 0 || face >= faceCount()) return FaceFinish::Plain;
+    const auto it = faceFinishes_.find(faces_[face].id);
+    return it == faceFinishes_.end() ? FaceFinish::Plain : it->second;
 }
 
 void Mesh::bounds(Vec3& min, Vec3& max) const
@@ -4034,6 +4070,7 @@ void Mesh::clear()
     edgeSlots_.clear();
     spatialHash_.clear();
     faceColors_.clear();
+    faceFinishes_.clear();
     nextVertexId_ = 0;
     nextEdgeId_ = 0;
     nextFaceId_ = 0;

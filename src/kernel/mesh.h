@@ -29,6 +29,27 @@ enum class FilletRefusal {
     RebuildFailed
 };
 
+/// What a face is finished with, beside its flat colour. The four woods are
+/// procedural planks whose figure is a function of world position, so the faces
+/// of one solid share a board and its grain runs unbroken across their shared
+/// edges; the species differ in tone and in how tight the grain runs. `Brick`
+/// and `Concrete` are procedural too, drawn the same way. Stored by stable face
+/// id, like the colour, so it survives splits. The value is also the code packed
+/// into `RenderMesh::triangleFinishes`, so `Plain` has to stay zero and the
+/// order is what the shader branches on.
+enum class FaceFinish {
+    Plain,
+    Oak,
+    Walnut,
+    Pine,
+    Mahogany,
+    Brick,
+    Concrete,
+    Checker,
+    Stripes,
+    Herringbone,
+};
+
 /// Why `extrudeFace` refused. A push/pull that the step rule cannot build is a
 /// deliberate answer, not a failure, and the tool reports it instead of the
 /// face simply not moving.
@@ -135,6 +156,11 @@ public:
     bool hasFaceColor(int face) const;
     /// The face's colour, or black when it has none. Check `hasFaceColor`.
     Vec3 faceColor(int face) const;
+
+    /// Per-face finish, stored on the face's stable id like the colour. Setting
+    /// `Plain` is the same as clearing it.
+    void setFaceFinish(int face, FaceFinish finish);
+    FaceFinish faceFinish(int face) const;
 
     /// Inserts a vertex on the edge starting at `halfEdge`, at the point on that
     /// segment closest to `position`. The vertex is inserted into both adjacent
@@ -279,6 +305,11 @@ public:
     int edgeCount() const { return static_cast<int>(edgeSlots_.size()); }
     int faceCount() const { return static_cast<int>(faces_.size()); }
     int halfEdgeCount() const { return static_cast<int>(halfEdges_.size()); }
+
+    /// Bytes of heap this mesh is holding, near enough to decide whether an undo
+    /// snapshot is worth keeping. Counts the vertex, half-edge and face arrays,
+    /// each face's openings, and the edge-slot and material maps.
+    std::size_t memoryFootprint() const;
 
     const std::vector<Vertex>& vertices() const { return vertices_; }
     const std::vector<HalfEdge>& halfEdges() const { return halfEdges_; }
@@ -434,6 +465,8 @@ private:
     std::unordered_map<CellKey, std::vector<int>, CellKeyHash> spatialHash_;
     /// Keyed by stable face id so a colour follows its face through rebuilds.
     std::unordered_map<int, Vec3> faceColors_;
+    /// The same, for the finish. Plain faces are absent rather than stored.
+    std::unordered_map<int, FaceFinish> faceFinishes_;
 };
 
 }  // namespace wb

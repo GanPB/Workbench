@@ -1,3 +1,4 @@
+#include <QAbstractItemView>
 #include <QAction>
 #include <QApplication>
 #include <QCheckBox>
@@ -6,8 +7,11 @@
 #include <QCoreApplication>
 #include <QDoubleSpinBox>
 #include <QFileInfo>
+#include <QImage>
 #include <QKeyEvent>
 #include <QLineEdit>
+#include <QPixmap>
+#include <QPushButton>
 #include <QMetaObject>
 #include <QMouseEvent>
 #include <QPalette>
@@ -17,14 +21,18 @@
 #include <QToolBar>
 #include <QToolButton>
 
+#include <algorithm>
 #include <cstdio>
 #include <string>
 
 #include "io/document_io.h"
 #include "model/document.h"
 #include "render/Viewport.h"
+#include "ui/AppStyle.h"
 #include "ui/MainWindow.h"
 #include "ui/PreferencesDialog.h"
+#include "ui/FinishPanel.h"
+#include "ui/PropertiesPanel.h"
 
 namespace {
 
@@ -228,6 +236,273 @@ int main(int argc, char** argv)
         autoSaveSwitch->setChecked(true);
         check(!autoSaveInterval->isHidden(), "turning it back on shows the interval again");
     }
+
+    // The interface theme is one table of colours for the whole chrome, and the
+    // palette moves with it: a field a platform style paints itself has to follow
+    // the theme, or a dark window would keep white inputs. The editor is not part
+    // of it.
+    {
+        PreferencesDialog lightPreferences(PreferencesDialog::Settings{}, &window);
+        auto* theme =
+            lightPreferences.findChild<QComboBox*>(QStringLiteral("uiTheme"));
+        check(theme != nullptr, "Display offers an interface theme");
+        if (theme) {
+            check(theme->currentData().toString() == QStringLiteral("light"),
+                  "the interface starts on the light theme");
+            check(theme->findData(QStringLiteral("system")) >= 0,
+                  "the theme can follow the system");
+            theme->setCurrentIndex(theme->findData(QStringLiteral("dark")));
+            check(lightPreferences.settings().theme == QStringLiteral("dark"),
+                  "choosing Dark is what the dialog returns");
+            theme->setCurrentIndex(theme->findData(QStringLiteral("system")));
+            check(lightPreferences.settings().theme == QStringLiteral("system"),
+                  "choosing Follow the system is what the dialog returns");
+        }
+    }
+    check(themeKey(kDefaultThemeChoice) == QStringLiteral("light"),
+          "the shipped theme choice is the light one");
+    check(themeChoiceFromKey(themeKey(ThemeChoice::System)) == ThemeChoice::System,
+          "a theme key round-trips");
+    check(themeChoiceFromKey(QStringLiteral("neon")) == kDefaultThemeChoice,
+          "an unknown theme is the default");
+    // Whatever the platform answers, following the system resolves to one of the
+    // two themes rather than to nothing.
+    check(resolveTheme(ThemeChoice::System) == Theme::Light ||
+              resolveTheme(ThemeChoice::System) == Theme::Dark,
+          "following the system resolves to a real theme");
+
+    applyAppStyle(app, ThemeChoice::Dark);
+    check(app.palette().color(QPalette::Base).lightness() < 100,
+          "the dark theme gives the application a dark palette");
+    check(uiColors().surface.lightness() < 100, "the dark theme's colour table is dark");
+    check(uiColors().faint.lightness() > 100,
+          "disabled ink is lifted so it can still be read on a dark surface");
+    check(uiColors().warning.lightness() > 120,
+          "a refusal is a light red on the dark theme");
+    check(uiColors().selected.lightness() > uiColors().pressed.lightness(),
+          "a chosen tool's fill is lighter than the pressed shade on the dark theme");
+    check(uiColors().hoverStrong.lightness() > uiColors().hover.lightness() &&
+              uiColors().selected.lightness() > uiColors().hoverStrong.lightness(),
+          "the tool card's hover sits above the quiet hover and below the chosen tool");
+    {
+        PreferencesDialog darkTheme(PreferencesDialog::Settings{}, &window);
+        auto* speed = darkTheme.findChild<QDoubleSpinBox*>(QStringLiteral("orbitSpeed"));
+        check(speed != nullptr, "Camera offers the orbit speed field");
+        if (speed)
+            check(speed->palette().color(QPalette::Base).lightness() < 100,
+                  "the dark theme reaches a field the stylesheet does not draw");
+        auto* combo = darkTheme.findChild<QComboBox*>(QStringLiteral("uiTheme"));
+        if (combo)
+            check(combo->view()->palette().color(QPalette::Base).lightness() < 100,
+                  "a combo popup follows the dark theme");
+    }
+    // A panel writes its own stylesheet when it is built, so a theme change has
+    // to reach it through restyle() rather than through the application sheet.
+    {
+        PropertiesPanel panel;
+        check(panel.styleSheet().contains(uiColors().panel.name()),
+              "a panel styles itself from the active theme");
+        applyAppStyle(app, ThemeChoice::Light);
+        panel.restyle();
+        check(uiColors().panel.lightness() > 200 &&
+                  panel.styleSheet().contains(uiColors().panel.name()),
+              "restyling a panel follows a theme change");
+    }
+    check(app.palette().color(QPalette::Base).lightness() > 200,
+          "the light theme puts the light palette back");
+    check(uiColors().selected.lightness() > uiColors().pressed.lightness(),
+          "a chosen tool's fill is lighter than the pressed shade on the light theme");
+    check(uiColors().hoverStrong.lightness() > uiColors().hover.lightness() &&
+              uiColors().hoverStrong.lightness() > uiColors().selected.lightness(),
+          "the tool card's hover is the lightest of the card's states on the light theme");
+
+    // A chosen tool also carries a glyph of its own, in the accent rather than
+    // the ordinary ink, so it reads at a glance even against the light fill.
+    {
+        QAction* line = nullptr;
+        for (QAction* action : window.findChildren<QAction*>()) {
+            if (action->text() == QStringLiteral("Line")) line = action;
+        }
+        check(line != nullptr, "the Line tool action exists");
+        if (line) {
+            const auto accentBias = [](const QImage& image) {
+                int best = -999;
+                for (int y = 0; y < image.height(); ++y) {
+                    for (int x = 0; x < image.width(); ++x) {
+                        const QRgb pixel = image.pixel(x, y);
+                        if (qAlpha(pixel) == 0) continue;
+                        best = std::max(best, qBlue(pixel) - qRed(pixel));
+                    }
+                }
+                return best;
+            };
+            const QImage idle =
+                line->icon().pixmap(24, 24, QIcon::Normal, QIcon::Off).toImage();
+            const QImage chosen =
+                line->icon().pixmap(24, 24, QIcon::Normal, QIcon::On).toImage();
+            check(idle != chosen, "a checked tool has its own glyph");
+            check(accentBias(chosen) > accentBias(idle) + 40,
+                  "the checked glyph takes the accent colour");
+        }
+    }
+
+    // The live switch is the path a theme chosen in Preferences takes, and it is
+    // where the icons matter: a glyph is a pixmap painted in the theme's ink, so a
+    // dark bar would otherwise keep dark icons on it.
+    window.setInterfaceTheme(ThemeChoice::Dark);
+    check(appTheme() == Theme::Dark, "a theme chosen at run time is the one drawn");
+    {
+        QAction* save = nullptr;
+        for (QAction* action : window.findChildren<QAction*>()) {
+            if (action->text() == QStringLiteral("&Save")) save = action;
+        }
+        check(save != nullptr && !save->icon().isNull(),
+              "the command bar's Save action has an icon");
+        if (save) {
+            // Sampled rather than judged: the stroke is the brightest opaque pixel
+            // in the glyph, and on the light theme it is a dark one.
+            const QImage glyph = save->icon().pixmap(24, 24).toImage();
+            int brightest = 0;
+            for (int y = 0; y < glyph.height(); ++y) {
+                for (int x = 0; x < glyph.width(); ++x) {
+                    const QColor pixel = glyph.pixelColor(x, y);
+                    if (pixel.alpha() < 128) continue;
+                    brightest = std::max(brightest, pixel.lightness());
+                }
+            }
+            check(brightest > 150, "a dark interface draws light icons");
+            window.setInterfaceTheme(ThemeChoice::Light);
+            const QImage lightGlyph = save->icon().pixmap(24, 24).toImage();
+            int darkestInLight = 255;
+            for (int y = 0; y < lightGlyph.height(); ++y) {
+                for (int x = 0; x < lightGlyph.width(); ++x) {
+                    const QColor pixel = lightGlyph.pixelColor(x, y);
+                    if (pixel.alpha() < 128) continue;
+                    darkestInLight = std::min(darkestInLight, pixel.lightness());
+                }
+            }
+            check(darkestInLight < 100, "the light interface draws dark icons again");
+        }
+        auto* panel = window.findChild<PropertiesPanel*>();
+        check(panel != nullptr, "the window owns its properties panel");
+        auto* finishPanel = window.findChild<FinishPanel*>();
+        check(finishPanel != nullptr, "the window owns a finish panel");
+        window.setInterfaceTheme(ThemeChoice::Dark);
+        if (panel)
+            check(panel->styleSheet().contains(uiColors().panel.name()),
+                  "the live switch restyles the side panel");
+        if (finishPanel)
+            check(finishPanel->styleSheet().contains(uiColors().panel.name()),
+                  "the live switch restyles the finish panel");
+    }
+
+    // The materials card under the side panels: closed until asked for, grouped
+    // into colours and textures, and each choice acts on the whole selection as
+    // one step when it is used.
+    {
+        FinishPanel* finish = window.findChild<FinishPanel*>();
+        auto* plain = finish ? finish->findChild<QPushButton*>(QStringLiteral("finishPlain"))
+                             : nullptr;
+        auto* oak = finish
+                        ? finish->findChild<QPushButton*>(QStringLiteral("materialOak"))
+                        : nullptr;
+        auto* walnut = finish
+                           ? finish->findChild<QPushButton*>(QStringLiteral("materialWalnut"))
+                           : nullptr;
+        auto* brick = finish
+                          ? finish->findChild<QPushButton*>(QStringLiteral("materialBrick"))
+                          : nullptr;
+        auto* concrete = finish
+                             ? finish->findChild<QPushButton*>(QStringLiteral("materialConcrete"))
+                             : nullptr;
+        auto* color = finish
+                          ? finish->findChild<QPushButton*>(QStringLiteral("materialColor0"))
+                          : nullptr;
+        auto* pattern = finish
+                            ? finish->findChild<QPushButton*>(QStringLiteral("materialChecker"))
+                            : nullptr;
+        check(plain != nullptr && oak != nullptr && walnut != nullptr && brick != nullptr &&
+                  concrete != nullptr && color != nullptr && pattern != nullptr,
+              "the materials panel offers plain, wood species, surfaces, patterns and colours");
+        if (plain && oak && walnut && brick && concrete && color && pattern) {
+            check(!finish->isVisible(), "the materials panel starts closed");
+            check(oak->isEnabled(), "a swatch can be chosen before anything is selected");
+
+            wb::Document& model = window.viewport()->document();
+            check(model.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(1.0, 0.0, 0.0),
+                                    wb::Vec3(1.0, 1.0, 0.0), wb::Vec3(0.0, 1.0, 0.0)}),
+                  "a face is drawn for the materials panel");
+            window.viewport()->selectFaces({0});
+            finish->setDocument(model);
+            check(oak->isEnabled(), "a selected face can be filled");
+            check(plain->isChecked() && !oak->isChecked(), "a fresh face reads as plain");
+
+            oak->click();
+            check(model.mesh().faceFinish(0) == wb::FaceFinish::Oak,
+                  "clicking Oak finishes the selected face");
+            check(oak->isChecked() && !plain->isChecked(),
+                  "the panel shows the finish it just applied");
+            check(window.viewport()->tool() == ToolKind::Paint,
+                  "choosing a swatch activates the Paint tool");
+            QAction* paintAction = nullptr;
+            for (QToolButton* button : window.findChildren<QToolButton*>()) {
+                if (button->defaultAction() &&
+                    button->defaultAction()->text() == QStringLiteral("Paint"))
+                    paintAction = button->defaultAction();
+            }
+            check(paintAction != nullptr, "the floating palette has a Paint action");
+            if (paintAction)
+                check(paintAction->isChecked(),
+                      "the floating palette shows Paint as the running tool");
+
+            brick->click();
+            check(model.mesh().faceFinish(0) == wb::FaceFinish::Brick,
+                  "clicking Brick replaces the finish with brickwork");
+            check(brick->isChecked() && !oak->isChecked(),
+                  "the panel checks the brick swatch");
+
+            pattern->click();
+            check(model.mesh().faceFinish(0) == wb::FaceFinish::Checker,
+                  "clicking a pattern fills the selection with it");
+            check(pattern->isChecked() && !brick->isChecked(),
+                  "the panel checks the pattern swatch");
+            check(window.viewport()->tool() == ToolKind::Paint,
+                  "the Paint tool stays the running tool after a pattern click");
+
+            plain->click();
+            check(model.mesh().faceFinish(0) == wb::FaceFinish::Plain,
+                  "clicking Plain clears the fill");
+            check(plain->isChecked() && !pattern->isChecked(),
+                  "the panel goes back to plain");
+        }
+    }
+
+    // Only one side card is open at a time: opening one puts the others away.
+    {
+        const auto actionText = [&window](const QString& text) -> QAction* {
+            for (QAction* action : window.findChildren<QAction*>()) {
+                if (action->text() == text) return action;
+            }
+            return nullptr;
+        };
+        QAction* propertiesAction = actionText(QStringLiteral("&Properties"));
+        QAction* materialsAction = actionText(QStringLiteral("&Materials"));
+        auto* propertiesPanel = window.findChild<PropertiesPanel*>();
+        auto* finishPanel = window.findChild<FinishPanel*>();
+        check(propertiesAction != nullptr && materialsAction != nullptr,
+              "the side cards have menu actions");
+        if (propertiesAction && materialsAction && propertiesPanel && finishPanel) {
+            propertiesAction->setChecked(true);
+            check(propertiesPanel->isVisibleTo(&window), "Properties opens");
+            materialsAction->setChecked(true);
+            check(propertiesPanel->isVisibleTo(&window) == false,
+                  "opening Materials closes Properties");
+            check(finishPanel->isVisibleTo(&window), "Materials opens");
+            materialsAction->setChecked(false);
+        }
+    }
+    window.setInterfaceTheme(ThemeChoice::Light);
+    check(appTheme() == Theme::Light, "the window can go back to the light theme");
 
     // Windows in its dark theme hands the application a dark palette, and the
     // Preferences dialog's native-drawn controls (spin box fields, combo boxes,

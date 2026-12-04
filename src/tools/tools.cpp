@@ -1853,6 +1853,38 @@ Prompt EraserTool::prompt(Unit) const
 }
 
 // ---------------------------------------------------------------------------
+// Paint
+// ---------------------------------------------------------------------------
+
+void PaintTool::activate()
+{
+    hoveredFace_ = -1;
+}
+
+void PaintTool::findFace(const InferQuery& query)
+{
+    hoveredFace_ = -1;
+    if (!query.camera || !query.mesh) return;
+    hoveredFace_ = pickFace(*query.mesh, *query.camera, query.screen);
+}
+
+void PaintTool::hover(const InferQuery& query) { findFace(query); }
+
+bool PaintTool::click(const InferQuery& query)
+{
+    findFace(query);
+    // Plain is not a coat of paint: the panel clears a face itself, and a click
+    // of the bucket with nothing chosen must not spend an undo step on nothing.
+    if (hoveredFace_ < 0 || material_.kind == Material::Kind::None) return false;
+    return document_.applyMaterial({hoveredFace_}, material_);
+}
+
+Prompt PaintTool::prompt() const
+{
+    return {"Paint: click a face to fill it with the chosen colour or texture"};
+}
+
+// ---------------------------------------------------------------------------
 // Circle / polygon
 // ---------------------------------------------------------------------------
 

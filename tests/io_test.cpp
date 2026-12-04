@@ -35,6 +35,7 @@ wb::Document makeDocument()
     document.addText(wb::Vec3(4.0, 1.0, 0.0), wb::Vec3(4.0, 3.0, 0.0), "Name plate");
     document.addPoint(wb::Vec3(5.0, 5.0, 1.0));
     document.setFaceColors({0}, wb::Vec3(0.2, 0.7, 0.3));
+    document.setFaceFinishes({0}, wb::FaceFinish::Oak);
     document.createGroup({0}, "Walls 2");
     document.clearHistory();
     return document;
@@ -78,12 +79,50 @@ void roundTrip()
         check(near(loaded.mesh().faceNormal(0).z, 1.0, 1e-9), "the face still points up");
     }
 
+    check(loaded.mesh().faceFinish(0) == wb::FaceFinish::Oak,
+          "the face finish comes back");
+    check(loaded.mesh().faceFinish(1) == wb::FaceFinish::Plain,
+          "a face without a finish stays plain");
+
     check(loaded.mesh().hasFaceColor(0), "the face colour comes back");
     if (loaded.mesh().hasFaceColor(0)) {
         check(near(loaded.mesh().faceColor(0).x, 0.2) &&
                   near(loaded.mesh().faceColor(0).y, 0.7) &&
                   near(loaded.mesh().faceColor(0).z, 0.3),
               "the face colour round-trips");
+    }
+
+    // Every finish is written by name, so brick and concrete survive a file the
+    // same way wood does.
+    {
+        wb::Document brick;
+        check(brick.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(1.0, 0.0, 0.0),
+                             wb::Vec3(1.0, 1.0, 0.0), wb::Vec3(0.0, 1.0, 0.0)}),
+              "a face is drawn for the brick file");
+        check(brick.applyMaterial({0}, wb::Material::finishOf(wb::FaceFinish::Brick)),
+              "a brick finish is applied");
+
+        std::stringstream brickStream;
+        std::string brickError;
+        check(wb::saveDocument(brick, brickStream, &brickError),
+              "saving the brick file succeeds: " + brickError);
+        wb::Document brickLoaded;
+        check(wb::loadDocument(brickLoaded, brickStream, &brickError),
+              "loading the brick file succeeds: " + brickError);
+        check(brickLoaded.mesh().faceFinish(0) == wb::FaceFinish::Brick,
+              "the brick finish comes back");
+
+        check(brick.applyMaterial({0}, wb::Material::finishOf(wb::FaceFinish::Checker)),
+              "a checker finish is applied");
+        std::stringstream checkerStream;
+        std::string checkerError;
+        check(wb::saveDocument(brick, checkerStream, &checkerError),
+              "saving the checker file succeeds: " + checkerError);
+        wb::Document checkerLoaded;
+        check(wb::loadDocument(checkerLoaded, checkerStream, &checkerError),
+              "loading the checker file succeeds: " + checkerError);
+        check(checkerLoaded.mesh().faceFinish(0) == wb::FaceFinish::Checker,
+              "the checker finish comes back");
     }
 
     check(loaded.looseEdges().size() == 1, "the loose edge comes back");

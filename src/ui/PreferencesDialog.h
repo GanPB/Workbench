@@ -48,6 +48,10 @@ public:
         /// How much of the window shows through the command bar and the tool
         /// palette, as a percentage: 0 draws them solid.
         int chromeTranslucency = kDefaultChromeTranslucency;
+        /// The interface theme's stored key ("light", "dark"). Like the language
+        /// it only takes effect the next time the app starts, because the panels
+        /// write their own stylesheets when they are built.
+        QString theme = QStringLiteral("light");
         /// Whether a modified document is written to its own file while it is
         /// open, and how often: one of `kAutoSaveMinutes`.
         bool autoSaveEnabled = true;
@@ -81,6 +85,7 @@ private:
     QCheckBox* cursorDot_ = nullptr;
     QComboBox* cues_ = nullptr;
     QSpinBox* chromeTranslucency_ = nullptr;
+    QComboBox* theme_ = nullptr;
     QCheckBox* autoSaveEnabled_ = nullptr;
     QCheckBox* autoSaveNotification_ = nullptr;
     QComboBox* autoSave_ = nullptr;

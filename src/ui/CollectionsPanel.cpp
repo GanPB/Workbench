@@ -1,5 +1,7 @@
 #include "CollectionsPanel.h"
 
+#include "ui/AppStyle.h"
+
 #include <QFrame>
 #include <QHBoxLayout>
 #include <QInputDialog>
@@ -23,6 +25,26 @@ constexpr int kComponentRole = Qt::UserRole + 1;
 
 }  // namespace
 
+void CollectionsPanel::applyStyle()
+{
+    setStyleSheet(themedStyleSheet(QStringLiteral(
+        "#collectionsPanel { background: @panel; border: 1px solid @panelBorder; "
+        "border-radius: 15px; }"
+        "QLabel#collectionsTitle { color: @ink; font-size: 14px; font-weight: 600; }"
+        "QListWidget { background: @surface; border: 1px solid @border; border-radius: 8px; "
+        "color: @ink; font-size: 12px; }"
+        "QPushButton { background: @control; border: 1px solid @border; border-radius: 7px; "
+        "color: @controlText; padding: 4px 10px; }"
+        "QPushButton:hover { background: @hover; }"
+        "QToolButton { border: none; color: @muted; font-size: 16px; padding: 1px 6px; }"
+        "QToolButton:hover { background: @hover; border-radius: 4px; }")));
+}
+
+void CollectionsPanel::restyle()
+{
+    applyStyle();
+}
+
 CollectionsPanel::CollectionsPanel(QWidget* parent)
     : QWidget(parent)
 {
@@ -30,17 +52,7 @@ CollectionsPanel::CollectionsPanel(QWidget* parent)
     setMaximumWidth(420);
     setObjectName(QStringLiteral("collectionsPanel"));
     setAttribute(Qt::WA_StyledBackground, true);
-    setStyleSheet(QStringLiteral(
-        "#collectionsPanel { background: #f7f9fc; border: 1px solid #b9c5d5; "
-        "border-radius: 15px; }"
-        "QLabel#collectionsTitle { color: #273449; font-size: 14px; font-weight: 600; }"
-        "QListWidget { background: #ffffff; border: 1px solid #d7dfea; border-radius: 8px; "
-        "color: #273449; font-size: 12px; }"
-        "QPushButton { background: #eef3fb; border: 1px solid #cfd9e6; border-radius: 7px; "
-        "color: #2b3a51; padding: 4px 10px; }"
-        "QPushButton:hover { background: #dce6f5; }"
-        "QToolButton { border: none; color: #526176; font-size: 16px; padding: 1px 6px; }"
-        "QToolButton:hover { background: #dce6f5; border-radius: 4px; }"));
+    applyStyle();
 
     auto* layout = new QVBoxLayout(this);
     layout->setContentsMargins(14, 12, 14, 14);

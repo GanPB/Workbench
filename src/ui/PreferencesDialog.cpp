@@ -193,6 +193,18 @@ PreferencesDialog::PreferencesDialog(const Settings& current, QWidget* parent)
     // the window for the command bar.
     auto* interfaceBox = new QGroupBox(tr("Interface"), displayTab);
     auto* interfaceForm = new QFormLayout(interfaceBox);
+    theme_ = new QComboBox(interfaceBox);
+    styleComboBoxPopup(theme_);
+    theme_->addItem(tr("Light"), themeKey(ThemeChoice::Light));
+    theme_->addItem(tr("Dark"), themeKey(ThemeChoice::Dark));
+    theme_->addItem(tr("Follow the system"), themeKey(ThemeChoice::System));
+    theme_->setObjectName(QStringLiteral("uiTheme"));
+    const int chosenTheme = theme_->findData(themeKey(themeChoiceFromKey(current.theme)));
+    if (chosenTheme >= 0) theme_->setCurrentIndex(chosenTheme);
+    theme_->setToolTip(tr("Draws the menus, bars, panels and dialogs in this theme, as soon as\n"
+                          "it is chosen. Follow the system uses the operating system's light\n"
+                          "or dark setting. The editor keeps its own colours."));
+    interfaceForm->addRow(tr("Interface theme:"), theme_);
     chromeTranslucency_ = new QSpinBox(interfaceBox);
     chromeTranslucency_->setRange(0, 80);
     chromeTranslucency_->setSingleStep(5);
@@ -260,7 +272,7 @@ PreferencesDialog::PreferencesDialog(const Settings& current, QWidget* parent)
     pageList->setUniformItemSizes(true);
     // The same blue the floating tool palette uses for its checked buttons, so
     // the selected page reads as part of the app rather than a default list.
-    pageList->setStyleSheet(QStringLiteral(
+    pageList->setStyleSheet(themedStyleSheet(QStringLiteral(
         "QListWidget {"
         "  border: none;"
         "  background: transparent;"
@@ -270,17 +282,17 @@ PreferencesDialog::PreferencesDialog(const Settings& current, QWidget* parent)
         "QListWidget::item {"
         "  padding: 9px 12px;"
         "  border-radius: 7px;"
-        "  color: #333a46;"
+        "  color: @ink;"
         "  border-left: 3px solid transparent;"
         "}"
         "QListWidget::item:hover {"
-        "  background: #e8edf5;"
+        "  background: @hover;"
         "}"
         "QListWidget::item:selected {"
-        "  background: #e5edf9;"
-        "  color: #263b5a;"
-        "  border-left: 3px solid #3a60a8;"
-        "}"));
+        "  background: @hover;"
+        "  color: @ink;"
+        "  border-left: 3px solid @accent;"
+        "}")));
     pageList->addItem(tr("General"));
     pageList->addItem(tr("Camera"));
     pageList->addItem(tr("Display"));
@@ -335,26 +347,26 @@ PreferencesDialog::PreferencesDialog(const Settings& current, QWidget* parent)
     auto* footerRule = new QFrame(this);
     footerRule->setFrameShape(QFrame::HLine);
     footerRule->setFrameShadow(QFrame::Plain);
-    footerRule->setStyleSheet(QStringLiteral("color: #e3e9f1;"));
+    footerRule->setStyleSheet(themedStyleSheet(QStringLiteral("color: @softBorder;")));
     layout->addWidget(footerRule);
     layout->addWidget(buttons);
 
     // This dialog has a local stylesheet for its navigation and page cards.
     // Set its own text and surface colours too, rather than relying on the
     // platform palette inherited by native controls on Windows.
-    setStyleSheet(QStringLiteral(
-        "QDialog#preferencesDialog { background: #eef1f6; color: #273449; }"
+    setStyleSheet(themedStyleSheet(QStringLiteral(
+        "QDialog#preferencesDialog { background: @window; color: @ink; }"
         "QDialog#preferencesDialog QLabel, QDialog#preferencesDialog QCheckBox,"
-        " QDialog#preferencesDialog QRadioButton { color: #273449; }"
+        " QDialog#preferencesDialog QRadioButton { color: @ink; }"
         "QDialog#preferencesDialog QComboBox, QDialog#preferencesDialog QSpinBox,"
         " QDialog#preferencesDialog QDoubleSpinBox,"
-        " QDialog#preferencesDialog QKeySequenceEdit { color: #273449; }"
+        " QDialog#preferencesDialog QKeySequenceEdit { color: @ink; }"
         "QDialog#preferencesDialog QComboBox QAbstractItemView {"
-        "  background: #ffffff; color: #273449; }"
-        "QFrame#preferencesNavigation { background: #f2f5fa; border: 1px solid #e1e7f0;"
+        "  background: @surface; color: @ink; }"
+        "QFrame#preferencesNavigation { background: @panel; border: 1px solid @border;"
         " border-radius: 12px; }"
-        "QFrame#preferencesContent { background: #ffffff; border: 1px solid #e1e7f0;"
-        " border-radius: 12px; }"));
+        "QFrame#preferencesContent { background: @surface; border: 1px solid @border;"
+        " border-radius: 12px; }")));
 }
 
 void PreferencesDialog::restoreDefaults()
@@ -366,6 +378,7 @@ void PreferencesDialog::restoreDefaults()
     referenceLines_->setChecked(false);
     cursorDot_->setChecked(false);
     if (cues_) cues_->setCurrentIndex(0);
+    if (theme_) theme_->setCurrentIndex(theme_->findData(themeKey(kDefaultThemeChoice)));
     if (chromeTranslucency_) chromeTranslucency_->setValue(kDefaultChromeTranslucency);
     if (autoSaveEnabled_) autoSaveEnabled_->setChecked(true);
     if (autoSaveNotification_) autoSaveNotification_->setChecked(true);
@@ -397,6 +410,8 @@ PreferencesDialog::Settings PreferencesDialog::settings() const
     chosen.mutedSelection = cues_ && cues_->currentIndex() == 1;
     chosen.chromeTranslucency = chromeTranslucency_ ? chromeTranslucency_->value()
                                                     : kDefaultChromeTranslucency;
+    chosen.theme = theme_ ? themeKey(themeChoiceFromKey(theme_->currentData().toString()))
+                          : themeKey(kDefaultThemeChoice);
     chosen.autoSaveEnabled = !autoSaveEnabled_ || autoSaveEnabled_->isChecked();
     chosen.autoSaveNotification = !autoSaveNotification_ || autoSaveNotification_->isChecked();
     chosen.autoSaveMinutes = autoSave_ && autoSave_->currentData().isValid()

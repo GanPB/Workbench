@@ -1,6 +1,8 @@
 #pragma once
 
+#include <QColor>
 #include <QPalette>
+#include <QString>
 
 class QApplication;
 class QComboBox;
@@ -10,29 +12,106 @@ class QComboBox;
 /// the two bars always agree; see MainWindow::applyChromeTranslucency.
 inline constexpr int kDefaultChromeTranslucency = 20;
 
-/// Applies Workbench's own look to the whole application: one palette of ink,
-/// muted text, borders and the palette's blue, used by the menus, the status
-/// bar, buttons, inputs, group boxes, lists and scroll bars.
-///
-/// The panels and the floating tool palettes keep their own stylesheets, which
-/// are more specific and win over this one. This is the floor, not the ceiling:
-/// anything that would otherwise be the platform's default grey comes from here.
+/// Which colours the interface is drawn in. This is the chrome only — the
+/// window, menus, bars, panels, dialogs and the floating tool palette. The
+/// canvas keeps its own backdrop and model colours whatever the theme is, so a
+/// theme never reaches the editor.
+enum class Theme { Light, Dark };
+
+/// What the user picked. It is separate from `Theme` because one of the choices
+/// is not a palette: following the system means asking the platform which of the
+/// two to draw, now and whenever it changes.
+enum class ThemeChoice { Light, Dark, System };
+
+inline constexpr ThemeChoice kDefaultThemeChoice = ThemeChoice::Light;
+
+/// The recorded key for a choice ("light", "dark", "system") and back. An
+/// unknown or empty key reads as the default, so a settings file from another
+/// version still starts on something it can draw.
+QString themeKey(ThemeChoice choice);
+ThemeChoice themeChoiceFromKey(const QString& key);
+
+/// The palette a choice names right now. `System` asks the platform's colour
+/// scheme, which is the only choice whose answer can change while the app runs.
+Theme resolveTheme(ThemeChoice choice);
+
+/// The interface's colours, gathered by role. One table per theme, used by the
+/// application stylesheet, the palette and the widgets that paint or style
+/// themselves, so a theme cannot be half applied and a menu cannot drift from a
+/// panel.
+struct UiColors {
+    QColor window;             ///< the surface behind every panel
+    QColor panel;              ///< a docked panel's card
+    QColor panelBorder;        ///< that card's outline
+    QColor surface;            ///< fields, menus, lists, cards
+    QColor barSurface;         ///< menu bar, status bar, bottom strip
+    QColor ink;                ///< primary text
+    QColor muted;              ///< secondary text
+    QColor hint;               ///< quiet notes and captions
+    QColor faint;              ///< disabled text and quiet rules
+    QColor border;             ///< a control's outline
+    QColor softBorder;         ///< hairlines between strips
+    QColor hover;
+    QColor hoverStrong;        ///< a hover strong enough to read on the translucent tool card
+    QColor pressed;
+    QColor selected;           ///< the fill behind a chosen tool, lighter than pressed
+    QColor accent;             ///< the blue: focus, selection, primary buttons
+    QColor accentText;         ///< text drawn on the accent
+    QColor accentHover;
+    QColor accentPressed;
+    QColor control;            ///< a push button's face
+    QColor controlText;
+    QColor icon;               ///< the stroke of a drawn glyph (Lucide outlines)
+    QColor disabledSurface;
+    QColor selectionFill;      ///< selected text inside a field
+    QColor selectionText;
+    QColor scrollHandle;
+    QColor scrollHandleHover;
+    QColor tooltipSurface;
+    QColor tooltipText;
+    QColor warning;            ///< a refusal, which must not read as ordinary text
+    QColor shadow;
+};
+
+/// The active theme's colours. `applyAppStyle` sets them, and the shell calls
+/// that before it builds any window, so a widget can build its own stylesheet
+/// from the same roles the application sheet uses.
+const UiColors& uiColors();
+
+/// The theme the interface is currently drawn in: the resolved answer, so a
+/// running app that follows the system reports the light or dark theme it is
+/// actually drawing.
+Theme appTheme();
+
+/// The palette for a theme: the roles a control paints itself with. The
+/// stylesheet cannot reach those parts (a spin box's field and arrows, a check
+/// box's indicator, a combo box's closed field), so every theme carries its own
+/// palette rather than leaving them to the platform.
+QPalette appPalette(Theme theme);
+
+/// Applies a theme to the whole application: its stylesheet, its palette, and
+/// the filter that puts the palette back when the platform replaces it. Safe to
+/// call again at any time — that is how a theme change lands without a restart,
+/// and how following the system follows it.
 ///
 /// `chromeTranslucency` is the percentage of the window left visible through the
 /// command bar (0-100). The menus, the status bar and the bottom strip stay
 /// opaque whatever it is.
-void applyAppStyle(QApplication& app, int chromeTranslucency = kDefaultChromeTranslucency);
+void applyAppStyle(QApplication& app, ThemeChoice choice = kDefaultThemeChoice,
+                   int chromeTranslucency = kDefaultChromeTranslucency);
 
-/// The palette behind the stylesheet: the same surfaces and ink, as a QPalette.
+/// Replaces the colour tokens in a widget's own stylesheet with the active
+/// theme's colours, so a panel keeps one readable set of rules instead of
+/// repeating hex values that would go stale the moment a theme was added.
 ///
-/// The stylesheet cannot reach the controls that draw themselves (a spin box's
-/// field and arrows, a check box's indicator, a combo box's closed field), and
-/// those take their colours from the palette. Windows in its dark theme hands
-/// the application a dark palette, which turns those parts dark inside
-/// Workbench's light surfaces, with dark ink on them. `applyAppStyle` therefore
-/// installs this palette for the whole application, and puts it back when the
-/// platform replaces it.
-QPalette appLightPalette();
+/// The tokens are `@window`, `@panel`, `@panelBorder`, `@surface`, `@bar`,
+/// `@ink`, `@muted`, `@hint`, `@faint`, `@border`, `@softBorder`, `@hover`,
+/// `@hoverStrong`, `@pressed`, `@selected`, `@accent`, `@accentText`,
+/// `@accentHover`, `@accentPressed`,
+/// `@control`, `@controlText`, `@icon`, `@disabledSurface`, `@selectionFill`,
+/// `@selectionText`, `@scrollHandle`, `@scrollHandleHover`, `@tooltipSurface`,
+/// `@tooltipText` and `@warning`.
+QString themedStyleSheet(const QString& sheet);
 
 /// Gives combo-box popup lists explicit colours, since some Windows styles
 /// ignore the application palette while drawing the popup.

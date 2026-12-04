@@ -975,7 +975,11 @@ int main(int argc, char** argv)
         extrudeCamera.setTarget({2.0, 1.5, 1.0});
         extrudeCamera.setDistance(14.0);
 
-        meshRenderer.setMesh(&gl, wb::triangulate(extruded.mesh()), {topFace});
+        // The marks arrive through their own path, exactly as a hover or a
+        // selection change does, so this also covers the route that no longer
+        // retriangulates or re-uploads the model.
+        meshRenderer.setMesh(&gl, wb::triangulate(extruded.mesh()));
+        meshRenderer.setFaceMarks(&gl, {topFace}, {});
         meshRenderer.setOverlay(&gl, {});
         renderFrame(gl, grid, extrudeCamera, &meshRenderer);
 
@@ -1088,6 +1092,222 @@ int main(int argc, char** argv)
                 std::printf("render_smoke: the dot grid did not follow the pixel scale\n");
                 ok = false;
             }
+        }
+    }
+
+    // --- A wood finish: warm, and a figure rather than a flat colour --------
+    // The figure is a function of world position, so the faces of one solid
+    // sample one board; this check holds the part a picture would show at a
+    // glance, which is that a finished face is brown and its grain varies.
+    {
+        wb::Document finished;
+        finished.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(1.2, 0.0, 0.0),
+                          wb::Vec3(1.2, 0.9, 0.0), wb::Vec3(0.0, 0.9, 0.0)});
+        finished.setFaceFinishes({0}, wb::FaceFinish::Oak);
+
+        Camera woodCamera;
+        woodCamera.setViewport(kWidth, kHeight);
+        woodCamera.setOrthographic(true);
+        woodCamera.setTarget({0.6, 0.45, 0.0});
+        woodCamera.setDistance(2.0);
+
+        meshRenderer.setMesh(&gl, wb::triangulate(finished.mesh()));
+        meshRenderer.setOverlay(&gl, {});
+        renderFrame(gl, grid, woodCamera, &meshRenderer);
+        const QImage woodFrame = fbo.toImage().convertToFormat(QImage::Format_RGB32);
+        woodFrame.save(QStringLiteral("render_wood.png"));
+
+        int woodPixels = 0;
+        int finest = 0;
+        int deepest = 255;
+        for (int y = 0; y < kHeight; ++y) {
+            const auto* line = reinterpret_cast<const QRgb*>(woodFrame.constScanLine(y));
+            for (int x = 0; x < kWidth; ++x) {
+                const QRgb pixel = line[x];
+                // Wood is warm: red well above blue, unlike the grey model face
+                // and the cool clear colour behind it.
+                if (qRed(pixel) - qBlue(pixel) < 40) continue;
+                ++woodPixels;
+                const int lum = luminance(pixel);
+                finest = std::max(finest, lum);
+                deepest = std::min(deepest, lum);
+            }
+        }
+        std::printf("render_smoke: wood face %d warm px, luminance %d..%d\n", woodPixels,
+                    deepest, finest);
+        if (woodPixels < 40000) {
+            std::printf("render_smoke: the wood face is not on screen or not warm\n");
+            ok = false;
+        }
+        if (finest - deepest < 25) {
+            std::printf("render_smoke: the wood face has no grain, it is one flat tone\n");
+            ok = false;
+        }
+    }
+
+    // --- Brick and concrete: the two textures beside wood -------------------
+    // These are new shader branches, so they are sampled like the wood: brick
+    // has to read warm with light mortar courses between them, and concrete has
+    // to be a neutral grey with some variation rather than one flat tone.
+    {
+        wb::Document textured;
+        textured.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(1.2, 0.0, 0.0),
+                          wb::Vec3(1.2, 0.9, 0.0), wb::Vec3(0.0, 0.9, 0.0)});
+
+        Camera faceCamera;
+        faceCamera.setViewport(kWidth, kHeight);
+        faceCamera.setOrthographic(true);
+        faceCamera.setTarget({0.6, 0.45, 0.0});
+        faceCamera.setDistance(2.0);
+
+        textured.applyMaterial({0}, wb::Material::finishOf(wb::FaceFinish::Brick));
+        meshRenderer.setMesh(&gl, wb::triangulate(textured.mesh()));
+        meshRenderer.setOverlay(&gl, {});
+        renderFrame(gl, grid, faceCamera, &meshRenderer);
+        const QImage brickFrame = fbo.toImage().convertToFormat(QImage::Format_RGB32);
+        brickFrame.save(QStringLiteral("render_brick.png"));
+
+        int warmPixels = 0;
+        int brickLightest = 0;
+        int brickDarkest = 255;
+        for (int y = 0; y < kHeight; ++y) {
+            const auto* line = reinterpret_cast<const QRgb*>(brickFrame.constScanLine(y));
+            for (int x = 0; x < kWidth; ++x) {
+                const QRgb pixel = line[x];
+                if (qRed(pixel) - qBlue(pixel) < 25) continue;
+                ++warmPixels;
+                const int lum = luminance(pixel);
+                brickLightest = std::max(brickLightest, lum);
+                brickDarkest = std::min(brickDarkest, lum);
+            }
+        }
+        std::printf("render_smoke: brick face %d warm px, luminance %d..%d\n", warmPixels,
+                    brickDarkest, brickLightest);
+        if (warmPixels < 30000) {
+            std::printf("render_smoke: the brick face is not on screen or not warm\n");
+            ok = false;
+        }
+        if (brickLightest - brickDarkest < 25) {
+            std::printf("render_smoke: the brick face has no courses, it is one flat tone\n");
+            ok = false;
+        }
+
+        textured.applyMaterial({0}, wb::Material::finishOf(wb::FaceFinish::Concrete));
+        meshRenderer.setMesh(&gl, wb::triangulate(textured.mesh()));
+        meshRenderer.setOverlay(&gl, {});
+        renderFrame(gl, grid, faceCamera, &meshRenderer);
+        const QImage concreteFrame = fbo.toImage().convertToFormat(QImage::Format_RGB32);
+        concreteFrame.save(QStringLiteral("render_concrete.png"));
+
+        int greyPixels = 0;
+        int concreteLightest = 0;
+        int concreteDarkest = 255;
+        for (int y = 0; y < kHeight; ++y) {
+            const auto* line = reinterpret_cast<const QRgb*>(concreteFrame.constScanLine(y));
+            for (int x = 0; x < kWidth; ++x) {
+                const QRgb pixel = line[x];
+                if (std::abs(qRed(pixel) - qBlue(pixel)) > 14) continue;
+                const int lum = luminance(pixel);
+                if (lum < 70 || lum > 230) continue;
+                ++greyPixels;
+                concreteLightest = std::max(concreteLightest, lum);
+                concreteDarkest = std::min(concreteDarkest, lum);
+            }
+        }
+        std::printf("render_smoke: concrete face %d grey px, luminance %d..%d\n", greyPixels,
+                    concreteDarkest, concreteLightest);
+        if (greyPixels < 30000) {
+            std::printf("render_smoke: the concrete face is not on screen or not grey\n");
+            ok = false;
+        }
+        if (concreteLightest - concreteDarkest < 6) {
+            std::printf("render_smoke: the concrete face has no grain, it is one flat tone\n");
+            ok = false;
+        }
+    }
+
+    // --- Walnut: the species table, not just one brown board ----------------
+    // The second wood has to be visibly darker than the oak above, which is the
+    // part of "more wood types" a picture would show at a glance.
+    {
+        wb::Document walnutDoc;
+        walnutDoc.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(1.2, 0.0, 0.0),
+                           wb::Vec3(1.2, 0.9, 0.0), wb::Vec3(0.0, 0.9, 0.0)});
+        walnutDoc.applyMaterial({0}, wb::Material::finishOf(wb::FaceFinish::Walnut));
+
+        Camera walnutCamera;
+        walnutCamera.setViewport(kWidth, kHeight);
+        walnutCamera.setOrthographic(true);
+        walnutCamera.setTarget({0.6, 0.45, 0.0});
+        walnutCamera.setDistance(2.0);
+
+        meshRenderer.setMesh(&gl, wb::triangulate(walnutDoc.mesh()));
+        meshRenderer.setOverlay(&gl, {});
+        renderFrame(gl, grid, walnutCamera, &meshRenderer);
+        const QImage walnutFrame = fbo.toImage().convertToFormat(QImage::Format_RGB32);
+        walnutFrame.save(QStringLiteral("render_walnut.png"));
+
+        int walnutPixels = 0;
+        int walnutLightest = 0;
+        for (int y = 0; y < kHeight; ++y) {
+            const auto* line = reinterpret_cast<const QRgb*>(walnutFrame.constScanLine(y));
+            for (int x = 0; x < kWidth; ++x) {
+                const QRgb pixel = line[x];
+                if (qRed(pixel) - qBlue(pixel) < 25) continue;
+                ++walnutPixels;
+                walnutLightest = std::max(walnutLightest, luminance(pixel));
+            }
+        }
+        std::printf("render_smoke: walnut face %d warm px, brightest %d\n", walnutPixels,
+                    walnutLightest);
+        if (walnutPixels < 30000) {
+            std::printf("render_smoke: the walnut face is not on screen or not warm\n");
+            ok = false;
+        }
+        if (walnutLightest > 180) {
+            std::printf("render_smoke: walnut is not darker than oak\n");
+            ok = false;
+        }
+    }
+
+    // --- Checker: the pattern category --------------------------------------
+    // A pattern has to be two tones, not a grey average: both the bone and the
+    // charcoal squares must be present on the rendered face.
+    {
+        wb::Document checkerDoc;
+        checkerDoc.addFace({wb::Vec3(0.0, 0.0, 0.0), wb::Vec3(1.2, 0.0, 0.0),
+                            wb::Vec3(1.2, 0.9, 0.0), wb::Vec3(0.0, 0.9, 0.0)});
+        checkerDoc.applyMaterial({0}, wb::Material::finishOf(wb::FaceFinish::Checker));
+
+        Camera checkerCamera;
+        checkerCamera.setViewport(kWidth, kHeight);
+        checkerCamera.setOrthographic(true);
+        checkerCamera.setTarget({0.6, 0.45, 0.0});
+        checkerCamera.setDistance(2.0);
+
+        meshRenderer.setMesh(&gl, wb::triangulate(checkerDoc.mesh()));
+        meshRenderer.setOverlay(&gl, {});
+        renderFrame(gl, grid, checkerCamera, &meshRenderer);
+        const QImage checkerFrame = fbo.toImage().convertToFormat(QImage::Format_RGB32);
+        checkerFrame.save(QStringLiteral("render_checker.png"));
+
+        int lightPixels = 0;
+        int darkPixels = 0;
+        for (int y = 0; y < kHeight; ++y) {
+            const auto* line = reinterpret_cast<const QRgb*>(checkerFrame.constScanLine(y));
+            for (int x = 0; x < kWidth; ++x) {
+                const int lum = luminance(line[x]);
+                if (lum > 170)
+                    ++lightPixels;
+                else if (lum < 70)
+                    ++darkPixels;
+            }
+        }
+        std::printf("render_smoke: checker face %d light px, %d dark px\n", lightPixels,
+                    darkPixels);
+        if (lightPixels < 5000 || darkPixels < 5000) {
+            std::printf("render_smoke: the checker face is missing one of its two tones\n");
+            ok = false;
         }
     }
 

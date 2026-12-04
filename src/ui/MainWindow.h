@@ -9,6 +9,7 @@
 
 #include <cstdint>
 
+#include "model/document.h"
 #include "ui/AppStyle.h"
 #include "ui/PreferencesDialog.h"
 
@@ -26,6 +27,7 @@ class QTimer;
 class QToolButton;
 class PropertiesPanel;
 class CollectionsPanel;
+class FinishPanel;
 
 enum class ToolKind;
 
@@ -44,6 +46,12 @@ public:
     /// recent-projects list. Offers to save the current model first. Returns
     /// false (and leaves the model alone) when the file cannot be read.
     bool openProject(const QString& path);
+
+    /// Draws the window in `choice` from now on and stores it, which is what
+    /// accepting a theme in Preferences does. The icons are redrawn with it,
+    /// since a glyph is a painted pixmap rather than a shape drawn from the
+    /// palette.
+    void setInterfaceTheme(ThemeChoice choice);
 
     /// Starts an empty document and saves it at `path`, so a project made from
     /// the start window is a real file with a name from the first moment.
@@ -97,6 +105,7 @@ private:
     void activateTool(ToolKind tool);
     void setPropertiesVisible(bool visible);
     void setCollectionsVisible(bool visible);
+    void setFinishVisible(bool visible);
     void refreshCollections();
     void updateMeasurementPreview();
     void showAutoSaveToast(const QString& fileName);
@@ -109,6 +118,14 @@ private:
     /// bar paints from the application stylesheet, the tool palette from its own
     /// paintEvent, so both are restyled from the one number.
     void applyChromeTranslucency();
+    /// Applies the current theme choice to the whole window: the application
+    /// sheet and palette, then the surfaces that carry their own stylesheets.
+    /// Used for a choice made in Preferences and for the system's scheme moving
+    /// while the choice is Follow the system.
+    void applyInterfaceTheme();
+    /// Redraws every icon in the theme's glyph ink. A pixmap icon carries the
+    /// colour it was painted with, so the theme cannot reach it any other way.
+    void refreshIcons();
     /// Starts, restarts or stops the auto-save timer to match the preference.
     void applyAutoSaveInterval();
     /// Keeps the version an auto-save is about to overwrite beside the document,
@@ -135,6 +152,11 @@ private:
     Viewport* viewport_ = nullptr;
     PropertiesPanel* propertiesPanel_ = nullptr;
     CollectionsPanel* collectionsPanel_ = nullptr;
+    FinishPanel* finishPanel_ = nullptr;
+    /// The material the Paint tool applies and the materials panel shows as
+    /// checked. Kept by the shell so switching tools or documents does not lose
+    /// the user's choice.
+    wb::Material activeMaterial_;
     /// The icon rail on the right that reopens the side panels.
     QFrame* sidePalette_ = nullptr;
     /// The floating tool palette, a child of the viewport so it overlays the
@@ -186,6 +208,7 @@ private:
     QAction* resetViewAct_ = nullptr;
     QAction* propertiesAct_ = nullptr;
     QAction* collectionsAct_ = nullptr;
+    QAction* finishAct_ = nullptr;
     QAction* xrayAct_ = nullptr;
     QAction* referenceLinesAct_ = nullptr;
     QAction* cursorDotAct_ = nullptr;
@@ -202,6 +225,11 @@ private:
     /// through, as a percentage: 0 draws both solid. Read from the settings at
     /// start, changed in Preferences, and applied to both at once.
     int chromeTranslucency_ = kDefaultChromeTranslucency;
+
+    /// The interface theme the settings ask for: Workbench's light or dark, or the
+    /// system's own choice. Read at start, changed in Preferences, and applied to
+    /// the running window rather than kept for the next start.
+    ThemeChoice themeChoice_ = kDefaultThemeChoice;
 
     /// Writes the open document to its own file every `autoSaveMinutes_`
     /// minutes; nullptr until the constructor has built it.

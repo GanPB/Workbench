@@ -14,8 +14,9 @@
 namespace wb {
 namespace {
 
-// 6 adds the leader line's start as a second point on a text entry.
-constexpr int kFormatVersion = 6;
+// 6 adds the leader line's start as a second point on a text entry; 7 adds the
+// per-face finish, written as `facefinish <face> wood` (or brick/concrete).
+constexpr int kFormatVersion = 10;
 
 /// The path handed in is UTF-8, which is what QString::toStdString() produces.
 /// Building the filesystem path from char8_t keeps that meaning on Windows too,
@@ -137,6 +138,43 @@ bool saveDocument(const Document& document, std::ostream& out, std::string* erro
             << "\n";
     }
 
+    // Only the faces that carry a finish are written; a plain face is absent.
+    // The names are the palette's own, so a saved file names a finish the way
+    // the program does.
+    for (int face = 0; face < mesh.faceCount(); ++face) {
+        switch (mesh.faceFinish(face)) {
+        case FaceFinish::Oak:
+            out << "facefinish " << face << " oak\n";
+            break;
+        case FaceFinish::Walnut:
+            out << "facefinish " << face << " walnut\n";
+            break;
+        case FaceFinish::Pine:
+            out << "facefinish " << face << " pine\n";
+            break;
+        case FaceFinish::Mahogany:
+            out << "facefinish " << face << " mahogany\n";
+            break;
+        case FaceFinish::Brick:
+            out << "facefinish " << face << " brick\n";
+            break;
+        case FaceFinish::Concrete:
+            out << "facefinish " << face << " concrete\n";
+            break;
+        case FaceFinish::Checker:
+            out << "facefinish " << face << " checker\n";
+            break;
+        case FaceFinish::Stripes:
+            out << "facefinish " << face << " stripes\n";
+            break;
+        case FaceFinish::Herringbone:
+            out << "facefinish " << face << " herringbone\n";
+            break;
+        case FaceFinish::Plain:
+            break;
+        }
+    }
+
     for (const Segment& edge : document.looseEdges())
         out << "edge " << edge.a.x << ' ' << edge.a.y << ' ' << edge.a.z << ' ' << edge.b.x << ' '
             << edge.b.y << ' ' << edge.b.z << "\n";
@@ -227,6 +265,7 @@ bool loadDocument(Document& document, std::istream& in, std::string* error)
     };
     std::vector<PendingCollection> pendingCollections;
     std::vector<std::pair<int, Vec3>> pendingFaceColors;
+    std::vector<std::pair<int, FaceFinish>> pendingFaceFinishes;
 
     std::string line;
     int lineNumber = 1;
@@ -335,6 +374,38 @@ bool loadDocument(Document& document, std::istream& in, std::string* error)
                 return bad("malformed face colour.");
             if (ordinal < 0) return bad("a face colour refers to a missing face.");
             pendingFaceColors.emplace_back(ordinal, color);
+        } else if (kind == "facefinish") {
+            if (version < 7) return bad("a face finish in an older file.");
+            int ordinal = 0;
+            std::string name;
+            if (!(stream >> ordinal >> name) || !atEnd(stream))
+                return bad("malformed face finish.");
+            if (ordinal < 0) return bad("a face finish refers to a missing face.");
+            // "wood" was the format's only timber before the species were
+            // split out; it reads as oak so version 7 and 8 files keep their
+            // finish instead of losing it.
+            if (name == "oak" || name == "wood")
+                pendingFaceFinishes.emplace_back(ordinal, FaceFinish::Oak);
+            else if (name == "walnut")
+                pendingFaceFinishes.emplace_back(ordinal, FaceFinish::Walnut);
+            else if (name == "pine")
+                pendingFaceFinishes.emplace_back(ordinal, FaceFinish::Pine);
+            else if (name == "mahogany")
+                pendingFaceFinishes.emplace_back(ordinal, FaceFinish::Mahogany);
+            else if (name == "brick")
+                pendingFaceFinishes.emplace_back(ordinal, FaceFinish::Brick);
+            else if (name == "concrete")
+                pendingFaceFinishes.emplace_back(ordinal, FaceFinish::Concrete);
+            else if (name == "checker")
+                pendingFaceFinishes.emplace_back(ordinal, FaceFinish::Checker);
+            else if (name == "stripes")
+                pendingFaceFinishes.emplace_back(ordinal, FaceFinish::Stripes);
+            else if (name == "herringbone")
+                pendingFaceFinishes.emplace_back(ordinal, FaceFinish::Herringbone);
+            else if (name == "plain")
+                pendingFaceFinishes.emplace_back(ordinal, FaceFinish::Plain);
+            else
+                return bad("an unknown face finish.");
         } else if (kind == "group" || kind == "component") {
             std::string ordinals;
             if (!(stream >> ordinals))
@@ -377,6 +448,12 @@ bool loadDocument(Document& document, std::istream& in, std::string* error)
         if (entry.first >= loaded.mesh().faceCount())
             return fail("A face colour refers to a face that does not exist.");
         loaded.setFaceColors({entry.first}, entry.second);
+    }
+
+    for (const auto& entry : pendingFaceFinishes) {
+        if (entry.first >= loaded.mesh().faceCount())
+            return fail("A face finish refers to a face that does not exist.");
+        loaded.setFaceFinishes({entry.first}, entry.second);
     }
 
     // Groups and components are attached after all faces exist, mapping file

@@ -26,6 +26,10 @@ public:
     /// Rebuilds the list from the document, keeping the first row selected.
     void refresh();
 
+    /// Rebuilds the panel's own stylesheet from the active theme's colours, so a
+    /// theme change reaches a card that styled itself when it was built.
+    void restyle();
+
 signals:
     void collapseRequested();
     /// A group or component was renamed or removed.
@@ -34,6 +38,8 @@ signals:
     void facesSelected(const std::vector<int>& faces);
 
 private:
+    void applyStyle();
+
     wb::Document* document_ = nullptr;
     QListWidget* list_ = nullptr;
 };

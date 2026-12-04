@@ -277,6 +277,7 @@ Viewport::Viewport(QWidget* parent)
       polygonTool_(document_, 6, "Polygon"),
       arcTool_(document_),
       eraserTool_(document_),
+      paintTool_(document_),
       pushPullTool_(document_),
       offsetTool_(document_),
       filletTool_(document_)
@@ -870,6 +871,7 @@ void Viewport::resetToolActions()
     polygonTool_.activate();
     arcTool_.activate();
     eraserTool_.activate();
+    paintTool_.activate();
     pushPullTool_.activate();
     offsetTool_.activate();
     filletTool_.activate();
@@ -901,6 +903,8 @@ std::vector<int> Viewport::hoverFaces() const
         add(offsetTool_.highlightFace());
     else if (tool_ == ToolKind::Eraser)
         add(eraserTool_.highlightFace());
+    else if (tool_ == ToolKind::Paint)
+        add(paintTool_.highlightFace());
 
     return faces;
 }
@@ -908,14 +912,21 @@ std::vector<int> Viewport::hoverFaces() const
 void Viewport::updateHighlight()
 {
     // The selection is the blue fill; whatever the active tool hovers is
-    // stippled over it. Both lists feed one upload, so a change in either is
-    // what triggers the redraw.
+    // stippled over it. Both are just per-vertex marks, so a cue change rewrites
+    // the mark buffer and nothing else: no retriangulation and no geometry
+    // upload, which is what made hovering a large model expensive.
     const std::vector<int> selected = selectTool_.selection();
     const std::vector<int> hovered = hoverFaces();
     if (selected == highlightedFaces_ && hovered == hoveredFaces_) return;
     highlightedFaces_ = selected;
     hoveredFaces_ = hovered;
-    if (ready_) rebuildModel();
+    if (!ready_) return;
+
+    const bool borrowed = QOpenGLContext::currentContext() != context();
+    if (borrowed) makeCurrent();
+    meshRenderer_.setFaceMarks(this, highlightedFaces_, hoveredFaces_);
+    if (borrowed) doneCurrent();
+    update();
 }
 
 void Viewport::setTool(ToolKind tool)
@@ -1235,6 +1246,7 @@ void Viewport::hoverTool(const QPointF& position)
         case ToolKind::Arc: arcTool_.hover(query); break;
         case ToolKind::Polygon: polygonTool_.hover(query); break;
         case ToolKind::Eraser: eraserTool_.hover(query); break;
+        case ToolKind::Paint: paintTool_.hover(query); break;
         case ToolKind::PushPull: pushPullTool_.hover(query); break;
         case ToolKind::Offset: offsetTool_.hover(query); break;
         case ToolKind::Fillet: filletTool_.hover(query); break;
@@ -1728,6 +1740,7 @@ void Viewport::emitToolStatus()
         case ToolKind::Circle: prompt = circleTool_.prompt(unit_); break;
         case ToolKind::Polygon: prompt = polygonTool_.prompt(unit_); break;
         case ToolKind::Eraser: prompt = eraserTool_.prompt(unit_); break;
+        case ToolKind::Paint: prompt = paintTool_.prompt(); break;
         case ToolKind::PushPull: prompt = pushPullTool_.prompt(unit_); break;
         case ToolKind::Offset: prompt = offsetTool_.prompt(unit_); break;
         case ToolKind::Fillet: prompt = filletTool_.prompt(unit_); break;
@@ -1889,6 +1902,7 @@ bool Viewport::previewMeasurement(const QString& text)
         case ToolKind::Arc:
         case ToolKind::Select:
         case ToolKind::Eraser:
+        case ToolKind::Paint:
         case ToolKind::None:
             return false;
     }
@@ -2228,6 +2242,7 @@ void Viewport::mousePressEvent(QMouseEvent* event)
             case ToolKind::Arc: changed = arcTool_.click(query); break;
             case ToolKind::Polygon: changed = polygonTool_.click(query); break;
             case ToolKind::Eraser: changed = eraserTool_.click(query); break;
+            case ToolKind::Paint: changed = paintTool_.click(query); break;
             case ToolKind::PushPull: changed = pushPullTool_.click(query); break;
             case ToolKind::Offset: changed = offsetTool_.click(query); break;
             case ToolKind::Fillet: changed = filletTool_.click(query); break;
@@ -2693,6 +2708,30 @@ void Viewport::contextMenuEvent(QContextMenuEvent* event)
             QAction* clearColorAction = menu.addAction(tr("Clear Colour"));
             connect(clearColorAction, &QAction::triggered, this, [this] {
                 if (document_.clearFaceColors(document_.selection().faces)) {
+                    rebuildModel();
+                    updateOverlay();
+                    update();
+                }
+            });
+
+            // The finish sits beside the colour: both belong to the faces being
+            // held, and both are one undo step. Wood is a procedural plank drawn
+            // from world position, so a whole object reads as one board.
+            menu.addSeparator();
+            QAction* woodAction = menu.addAction(tr("Wood Finish"));
+            connect(woodAction, &QAction::triggered, this, [this] {
+                if (document_.setFaceFinishes(document_.selection().faces,
+                                              wb::FaceFinish::Oak)) {
+                    rebuildModel();
+                    updateOverlay();
+                    update();
+                }
+            });
+
+            QAction* plainAction = menu.addAction(tr("Plain Finish"));
+            connect(plainAction, &QAction::triggered, this, [this] {
+                if (document_.setFaceFinishes(document_.selection().faces,
+                                              wb::FaceFinish::Plain)) {
                     rebuildModel();
                     updateOverlay();
                     update();

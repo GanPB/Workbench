@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(Workbench VERSION 1.0.1 LANGUAGES CXX)
+project(Workbench VERSION 1.0.2 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -62,6 +62,8 @@ set(WORKBENCH_SOURCES
     src/ui/PropertiesPanel.cpp
     src/ui/CollectionsPanel.h
     src/ui/CollectionsPanel.cpp
+    src/ui/FinishPanel.h
+    src/ui/FinishPanel.cpp
     src/ui/PreferencesDialog.h
     src/ui/PreferencesDialog.cpp
     src/ui/Language.h
