@@ -1,13 +1,16 @@
 #include <QAction>
 #include <QApplication>
 #include <QCheckBox>
+#include <QColor>
 #include <QComboBox>
 #include <QCoreApplication>
+#include <QDoubleSpinBox>
 #include <QFileInfo>
 #include <QKeyEvent>
 #include <QLineEdit>
 #include <QMetaObject>
 #include <QMouseEvent>
+#include <QPalette>
 #include <QSettings>
 #include <QStatusBar>
 #include <QTemporaryDir>
@@ -225,6 +228,48 @@ int main(int argc, char** argv)
         autoSaveSwitch->setChecked(true);
         check(!autoSaveInterval->isHidden(), "turning it back on shows the interval again");
     }
+
+    // Windows in its dark theme hands the application a dark palette, and the
+    // Preferences dialog's native-drawn controls (spin box fields, combo boxes,
+    // check indicators) used to draw on it with dark ink. The application keeps
+    // its light palette instead, restoring it whenever the platform replaces it;
+    // setting a dark one here stands in for the platform, which no test can set.
+    const QPalette originalPalette = app.palette();
+    QPalette darkPalette;
+    darkPalette.setColor(QPalette::Window, QColor(32, 32, 32));
+    darkPalette.setColor(QPalette::WindowText, QColor(240, 240, 240));
+    darkPalette.setColor(QPalette::Base, QColor(24, 24, 24));
+    darkPalette.setColor(QPalette::Text, QColor(240, 240, 240));
+    darkPalette.setColor(QPalette::Button, QColor(45, 45, 45));
+    darkPalette.setColor(QPalette::ButtonText, QColor(240, 240, 240));
+    app.setPalette(darkPalette);
+    check(app.palette().color(QPalette::Base).lightness() > 200,
+          "the application puts its light palette back after the platform replaced it");
+    {
+        PreferencesDialog darkPreferences(PreferencesDialog::Settings{}, &window);
+        auto* speed = darkPreferences.findChild<QDoubleSpinBox*>(QStringLiteral("orbitSpeed"));
+        check(speed != nullptr, "Camera offers the orbit speed field");
+        if (speed) {
+            check(speed->palette().color(QPalette::Base).lightness() > 200,
+                  "the speed field keeps a light surface under a dark theme");
+            check(speed->palette().color(QPalette::Text).lightness() < 100,
+                  "the speed field keeps dark ink on that surface");
+        }
+        auto* language = darkPreferences.findChild<QComboBox*>(QStringLiteral("language"));
+        check(language != nullptr, "General offers the language list");
+        if (language) {
+            check(language->palette().color(QPalette::Base).lightness() > 200,
+                  "the language field keeps a light surface under a dark theme");
+        }
+        auto* savingSwitch =
+            darkPreferences.findChild<QCheckBox*>(QStringLiteral("autoSaveEnabled"));
+        check(savingSwitch != nullptr, "General offers the auto-save switch");
+        if (savingSwitch) {
+            check(savingSwitch->palette().color(QPalette::Base).lightness() > 200,
+                  "a check box indicator keeps a light surface under a dark theme");
+        }
+    }
+    app.setPalette(originalPalette);
 
     if (failures == 0) std::printf("ui_test: all checks passed\n");
     return failures == 0 ? 0 : 1;
