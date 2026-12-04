@@ -2,6 +2,35 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
+## Session 174 — one light palette for the whole interface
+
+Windows in its dark theme gave the application a dark palette while Workbench's surfaces stayed
+light. The stylesheet only reaches the parts it names, so the controls that draw themselves — a spin
+box's field and arrows, a check box's indicator, a combo box's closed field — went dark inside the
+light Preferences dialog, with dark ink on them; the Preferences options were the visible case.
+
+- **A light QPalette** (`appLightPalette()` in `src/ui/AppStyle`) now carries the stylesheet's own
+  colours for every role and group, and `applyAppStyle` installs it on the application beside the
+  stylesheet, so controls built later inherit it too.
+- **A theme change while the app runs replaces that palette.** A small application event filter
+  (`LightPaletteKeeper`) handles `QEvent::ApplicationPaletteChange` and puts the light palette back,
+  so the switch Windows makes at dusk cannot leave the interface half dark.
+- **Fusion on Windows** (`src/main.cpp`, Windows builds only). The native Windows styles draw some
+  parts from the system theme and, in the Windows 11 style, only honour palette roles that are set on
+  the widget itself — the application-level palette reads as unset to that style. Fusion paints from
+  the palette and the stylesheet alone, which is what the rest of the interface already assumes. The
+  cost is that Windows native spin/combo arrows and check indicators are now drawn by Fusion.
+- `styleComboBoxPopup` builds its palettes from the shared one instead of repeating the colours.
+
+**Verification:** build clean with no warnings; `ctest` 8/8 including `ui_test`, which now sets a dark
+application palette the way Windows does and requires the application palette to come back light and
+the Preferences speed field, language list and auto-save check box to keep light surfaces and dark
+ink. `QT_QPA_PLATFORM=offscreen ./build/workbench` starts without a stylesheet warning.
+
+**Limits:** none of this was seen on Windows. Whether Fusion is the look the user wants in place of
+the native Windows arrows is a judgement for a frame, and the `LightPaletteKeeper` path is exercised
+by the test's palette change, not by a real OS theme switch.
+
 ## Session 173 — make combo-box options readable on Windows
 
 - Assigned each combo box an explicit light closed-field palette and a dedicated popup list with
@@ -155,7 +184,7 @@ Living handoff file. **Update this at the end of every work session.**
   the documented headless GL route could not be used. The Windows exit prompt has not yet been
   checked on the machine where the contrast issue was reported.
 
-Last updated: 2026-12-03 (session 173: make combo-box options readable on Windows)
+Last updated: 2026-12-04 (session 174: one light palette for the whole interface)
 Current milestone: **M1–M6 — done**, feature-complete against the v1 scope in PROJECT_GUIDE §2
 The project is version **1.0.1** and has an install and packaging target. The Linux CI run is
 green (confirmed by the user).

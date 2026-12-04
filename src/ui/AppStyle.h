@@ -1,5 +1,7 @@
 #pragma once
 
+#include <QPalette>
+
 class QApplication;
 class QComboBox;
 
@@ -20,6 +22,17 @@ inline constexpr int kDefaultChromeTranslucency = 20;
 /// command bar (0-100). The menus, the status bar and the bottom strip stay
 /// opaque whatever it is.
 void applyAppStyle(QApplication& app, int chromeTranslucency = kDefaultChromeTranslucency);
+
+/// The palette behind the stylesheet: the same surfaces and ink, as a QPalette.
+///
+/// The stylesheet cannot reach the controls that draw themselves (a spin box's
+/// field and arrows, a check box's indicator, a combo box's closed field), and
+/// those take their colours from the palette. Windows in its dark theme hands
+/// the application a dark palette, which turns those parts dark inside
+/// Workbench's light surfaces, with dark ink on them. `applyAppStyle` therefore
+/// installs this palette for the whole application, and puts it back when the
+/// platform replaces it.
+QPalette appLightPalette();
 
 /// Gives combo-box popup lists explicit colours, since some Windows styles
 /// ignore the application palette while drawing the popup.

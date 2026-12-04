@@ -3,6 +3,7 @@
 #include <QApplication>
 #include <QColor>
 #include <QComboBox>
+#include <QGuiApplication>
 #include <QListView>
 #include <QPalette>
 #include <QString>
@@ -110,11 +111,95 @@ QString appStyleSheet(int chromeTranslucency)
         .arg(barAlpha);
 }
 
+/// The same colours as the stylesheet, as a palette. Only the roles a control
+/// paints itself with matter here, but the border and shadow roles are filled in
+/// too so a native-drawn frame does not pick up a grey from the platform theme.
+QPalette buildLightPalette()
+{
+    QPalette palette;
+    palette.setColor(QPalette::Window, QColor(238, 241, 246));
+    palette.setColor(QPalette::WindowText, QColor(39, 52, 73));
+    palette.setColor(QPalette::Base, QColor(255, 255, 255));
+    palette.setColor(QPalette::AlternateBase, QColor(247, 249, 252));
+    palette.setColor(QPalette::Text, QColor(39, 52, 73));
+    palette.setColor(QPalette::Button, QColor(238, 243, 251));
+    palette.setColor(QPalette::ButtonText, QColor(43, 58, 81));
+    palette.setColor(QPalette::BrightText, QColor(255, 255, 255));
+    palette.setColor(QPalette::PlaceholderText, QColor(154, 167, 184));
+    palette.setColor(QPalette::Highlight, QColor(58, 96, 168));
+    palette.setColor(QPalette::HighlightedText, QColor(255, 255, 255));
+    palette.setColor(QPalette::ToolTipBase, QColor(39, 52, 73));
+    palette.setColor(QPalette::ToolTipText, QColor(255, 255, 255));
+    palette.setColor(QPalette::Link, QColor(58, 96, 168));
+    palette.setColor(QPalette::Light, QColor(255, 255, 255));
+    palette.setColor(QPalette::Midlight, QColor(238, 243, 251));
+    palette.setColor(QPalette::Mid, QColor(215, 223, 234));
+    palette.setColor(QPalette::Dark, QColor(207, 217, 230));
+    palette.setColor(QPalette::Shadow, QColor(154, 167, 184));
+
+    // A disabled field is a pale surface with muted ink, the same as the
+    // stylesheet's `QLineEdit:disabled` rule.
+    palette.setColor(QPalette::Disabled, QPalette::WindowText, QColor(154, 167, 184));
+    palette.setColor(QPalette::Disabled, QPalette::Text, QColor(154, 167, 184));
+    palette.setColor(QPalette::Disabled, QPalette::ButtonText, QColor(154, 167, 184));
+    palette.setColor(QPalette::Disabled, QPalette::Base, QColor(242, 245, 250));
+    palette.setColor(QPalette::Disabled, QPalette::Button, QColor(242, 245, 250));
+    palette.setColor(QPalette::Disabled, QPalette::Highlight, QColor(220, 230, 245));
+    palette.setColor(QPalette::Disabled, QPalette::HighlightedText, QColor(154, 167, 184));
+    return palette;
+}
+
+}  // namespace
+
+QPalette appLightPalette()
+{
+    return buildLightPalette();
+}
+
+namespace {
+
+/// Watches the application for a palette the platform has replaced — Windows
+/// sends one when the system theme changes — and puts the light palette back.
+/// The stylesheet cannot draw the native-drawn parts of a control, so once the
+/// application palette is dark they go dark inside Workbench's light surfaces.
+class LightPaletteKeeper : public QObject {
+public:
+    using QObject::QObject;
+
+    bool eventFilter(QObject*, QEvent* event) override
+    {
+        if (event->type() != QEvent::ApplicationPaletteChange) return false;
+        // Replacing the palette is what this filter does, so it must not react to
+        // its own change.
+        static bool restoring = false;
+        if (restoring) return false;
+        if (QGuiApplication::palette() == appLightPalette()) return false;
+        restoring = true;
+        QGuiApplication::setPalette(appLightPalette());
+        restoring = false;
+        return false;
+    }
+};
+
 }  // namespace
 
 void applyAppStyle(QApplication& app, int chromeTranslucency)
 {
     app.setStyleSheet(appStyleSheet(chromeTranslucency));
+    // The palette is what the controls the stylesheet does not draw use, and on
+    // Windows it is otherwise the system's (dark, when the OS is), which leaves
+    // their dark ink on dark fields unreadable. Setting it also means a control
+    // added later inherits it rather than the platform's.
+    app.setPalette(appLightPalette());
+
+    // Switching the system theme while Workbench runs replaces the application
+    // palette, and with it every control the stylesheet leaves alone. The
+    // keeper puts the light palette back. Installed once: applyChromeTranslucency
+    // re-applies the style whenever the translucency preference changes.
+    if (!app.property("wbLightPaletteInstalled").toBool()) {
+        app.setProperty("wbLightPaletteInstalled", true);
+        app.installEventFilter(new LightPaletteKeeper(&app));
+    }
 }
 
 void styleComboBoxPopup(QComboBox* combo)
@@ -122,7 +207,7 @@ void styleComboBoxPopup(QComboBox* combo)
     if (!combo) return;
 
     auto* view = new QListView(combo);
-    QPalette comboPalette = combo->palette();
+    QPalette comboPalette = appLightPalette();
     for (const QPalette::ColorGroup group : {QPalette::Active, QPalette::Inactive,
                                               QPalette::Disabled}) {
         comboPalette.setColor(group, QPalette::Base, QColor(255, 255, 255));
@@ -134,13 +219,9 @@ void styleComboBoxPopup(QComboBox* combo)
     }
     combo->setPalette(comboPalette);
 
-    QPalette palette = view->palette();
+    QPalette palette = comboPalette;
     for (const QPalette::ColorGroup group : {QPalette::Active, QPalette::Inactive,
                                               QPalette::Disabled}) {
-        palette.setColor(group, QPalette::Base, QColor(255, 255, 255));
-        palette.setColor(group, QPalette::Window, QColor(255, 255, 255));
-        palette.setColor(group, QPalette::Text, QColor(39, 52, 73));
-        palette.setColor(group, QPalette::WindowText, QColor(39, 52, 73));
         palette.setColor(group, QPalette::Highlight, QColor(58, 96, 168));
         palette.setColor(group, QPalette::HighlightedText, QColor(255, 255, 255));
     }

@@ -5,6 +5,10 @@
 #include <QStringList>
 #include <QSurfaceFormat>
 
+#ifdef Q_OS_WIN
+#include <QStyleFactory>
+#endif
+
 #include "ui/AppStyle.h"
 #include "ui/Language.h"
 #include "ui/MainWindow.h"
@@ -59,6 +63,16 @@ int main(int argc, char** argv)
     // widgets built later. Preferences therefore applies a change at next start.
     wb::installLanguage(
         wb::languageFromKey(QSettings().value(QStringLiteral("ui/language")).toString()));
+
+#ifdef Q_OS_WIN
+    // The Windows styles paint some parts themselves — a spin box's arrows, a
+    // check box's indicator, a combo box's arrow — from the system theme rather
+    // than from the palette, so a dark Windows theme draws them dark inside
+    // Workbench's light surfaces whichever palette the application has. Fusion
+    // paints from the palette and the stylesheet alone, which is what the rest
+    // of the interface already assumes.
+    app.setStyle(QStyleFactory::create(QStringLiteral("Fusion")));
+#endif
 
     applyAppStyle(app);
 
