@@ -2,6 +2,20 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
+## Session 192 — prepare version 1.0.2
+
+Bumped `project(Workbench VERSION ...)` to **1.0.2** for the next tagged release. Since 1.0.1 the
+work is sessions 186–191: a Paint tool and materials card (colours, four wood species, surfaces and
+patterns), wood grain that reads as boards, the tool palette showing the tool a swatch started, the
+hover and undo performance work, and an accent ring and glyph on the chosen tool.
+
+**Verification before tagging:** Debug build clean, `ctest` 8/8, and a Release `cpack` runs the
+install rules and names the Linux archive `Workbench-1.0.2-Linux.tar.gz`.
+
+The tag is `v1.0.2` on `main`; `main` is fast-forwarded to `origin/main` and then given the `dev`
+merge before tagging, because the two histories had diverged while releases were merged by pull
+request.
+
 ## Session 191 — the chosen tool is marked, not just shaded
 
 The floating tool card marked the active tool with `@selected`, a fill a few RGB steps away from
