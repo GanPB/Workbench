@@ -194,6 +194,26 @@ NeighbourEffect neighbourEffect(const Mesh& mesh, const std::vector<int>& loop, 
 
 }  // namespace
 
+std::size_t Mesh::memoryFootprint() const
+{
+    std::size_t bytes = vertices_.capacity() * sizeof(Vertex) +
+                        halfEdges_.capacity() * sizeof(HalfEdge) +
+                        faces_.capacity() * sizeof(Face);
+    for (const Face& face : faces_) bytes += face.holes.capacity() * sizeof(int);
+
+    // Map nodes carry the key, the value and the tree links; the exact layout
+    // is the standard library's, so this is an estimate that only has to be
+    // close enough to bound the history.
+    bytes += edgeSlots_.size() * (sizeof(std::pair<int, int>) + sizeof(std::array<int, 2>) +
+                                  3 * sizeof(void*));
+    bytes += faceColors_.size() * (sizeof(std::pair<const int, Vec3>) + 3 * sizeof(void*));
+    bytes += faceFinishes_.size() *
+             (sizeof(std::pair<const int, FaceFinish>) + 3 * sizeof(void*));
+    bytes += spatialHash_.size() * (sizeof(CellKey) + sizeof(std::vector<int>) +
+                                    3 * sizeof(void*));
+    return bytes;
+}
+
 // ---------------------------------------------------------------------------
 // Vertices
 // ---------------------------------------------------------------------------

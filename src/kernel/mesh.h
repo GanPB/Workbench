@@ -306,6 +306,11 @@ public:
     int faceCount() const { return static_cast<int>(faces_.size()); }
     int halfEdgeCount() const { return static_cast<int>(halfEdges_.size()); }
 
+    /// Bytes of heap this mesh is holding, near enough to decide whether an undo
+    /// snapshot is worth keeping. Counts the vertex, half-edge and face arrays,
+    /// each face's openings, and the edge-slot and material maps.
+    std::size_t memoryFootprint() const;
+
     const std::vector<Vertex>& vertices() const { return vertices_; }
     const std::vector<HalfEdge>& halfEdges() const { return halfEdges_; }
     const std::vector<Face>& faces() const { return faces_; }

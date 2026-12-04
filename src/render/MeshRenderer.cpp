@@ -382,22 +382,26 @@ bool MeshRenderer::initialize(QOpenGLFunctions_3_3_Core* gl)
 
     gl->glGenVertexArrays(1, &solidVao_);
     gl->glGenBuffers(1, &solidVbo_);
+    gl->glGenBuffers(1, &markVbo_);
     gl->glBindVertexArray(solidVao_);
     gl->glBindBuffer(GL_ARRAY_BUFFER, solidVbo_);
+    // Position, normal, colour and finish are static: eleven floats a vertex,
+    // with the cue mark in a buffer of its own below.
+    constexpr int stride = 11 * sizeof(float);
     gl->glEnableVertexAttribArray(0);
-    gl->glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 12 * sizeof(float), nullptr);
+    gl->glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, stride, nullptr);
     gl->glEnableVertexAttribArray(1);
-    gl->glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, 12 * sizeof(float),
+    gl->glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, stride,
                               reinterpret_cast<const void*>(3 * sizeof(float)));
-    gl->glEnableVertexAttribArray(2);
-    gl->glVertexAttribPointer(2, 1, GL_FLOAT, GL_FALSE, 12 * sizeof(float),
-                              reinterpret_cast<const void*>(6 * sizeof(float)));
     gl->glEnableVertexAttribArray(3);
-    gl->glVertexAttribPointer(3, 4, GL_FLOAT, GL_FALSE, 12 * sizeof(float),
-                              reinterpret_cast<const void*>(7 * sizeof(float)));
+    gl->glVertexAttribPointer(3, 4, GL_FLOAT, GL_FALSE, stride,
+                              reinterpret_cast<const void*>(6 * sizeof(float)));
     gl->glEnableVertexAttribArray(4);
-    gl->glVertexAttribPointer(4, 1, GL_FLOAT, GL_FALSE, 12 * sizeof(float),
-                              reinterpret_cast<const void*>(11 * sizeof(float)));
+    gl->glVertexAttribPointer(4, 1, GL_FLOAT, GL_FALSE, stride,
+                              reinterpret_cast<const void*>(10 * sizeof(float)));
+    gl->glBindBuffer(GL_ARRAY_BUFFER, markVbo_);
+    gl->glEnableVertexAttribArray(2);
+    gl->glVertexAttribPointer(2, 1, GL_FLOAT, GL_FALSE, 0, nullptr);
     gl->glBindVertexArray(0);
 
     gl->glGenVertexArrays(1, &edgeVao_);
@@ -439,39 +443,21 @@ void MeshRenderer::setMesh(QOpenGLFunctions_3_3_Core* gl, const wb::RenderMesh& 
                            const std::vector<int>& hoveredFaces,
                            const glm::dvec3& reference)
 {
-    // Each face is marked once, then looked up per vertex: 0 plain, 1 hovered,
-    // 2 selected. Selection wins over hover, so a face being held keeps its
-    // blue fill while the cursor passes over it.
-    int faceSlots = 0;
-    for (int face : mesh.triangleFaces) faceSlots = std::max(faceSlots, face + 1);
-    std::vector<unsigned char> marks(static_cast<std::size_t>(faceSlots), 0);
-    for (int face : hoveredFaces)
-        if (face >= 0 && face < faceSlots) marks[face] = 1;
-    for (int face : selectedFaces)
-        if (face >= 0 && face < faceSlots) marks[face] = 2;
-
-    // Interleave position, normal and mark for the solid pass.
     reference_ = reference;
+    faceIds_ = mesh.triangleFaces;
+
+    // Interleave the static attributes for the solid pass. The cue mark is not
+    // in here: it changes on every hover and lives in its own buffer.
     std::vector<float> interleaved;
-    interleaved.reserve(mesh.trianglePositions.size() * 12 / 3);
+    interleaved.reserve(mesh.trianglePositions.size() * 11 / 3);
     const int vertices = static_cast<int>(mesh.trianglePositions.size() / 3);
     for (int i = 0; i < vertices; ++i) {
-        const int triangle = i / 3;
-        const int face = triangle < static_cast<int>(mesh.triangleFaces.size())
-                             ? mesh.triangleFaces[triangle]
-                             : -1;
-        const float marked =
-            face >= 0 && face < faceSlots
-                ? static_cast<float>(marks[static_cast<std::size_t>(face)])
-                : 0.0f;
-
         interleaved.push_back(static_cast<float>(mesh.trianglePositions[i * 3 + 0] - reference.x));
         interleaved.push_back(static_cast<float>(mesh.trianglePositions[i * 3 + 1] - reference.y));
         interleaved.push_back(static_cast<float>(mesh.trianglePositions[i * 3 + 2] - reference.z));
         interleaved.push_back(mesh.triangleNormals[i * 3 + 0]);
         interleaved.push_back(mesh.triangleNormals[i * 3 + 1]);
         interleaved.push_back(mesh.triangleNormals[i * 3 + 2]);
-        interleaved.push_back(marked);
         const bool hasColor = (i * 4 + 3) < static_cast<int>(mesh.triangleColors.size());
         if (hasColor) {
             interleaved.push_back(mesh.triangleColors[i * 4 + 0]);
@@ -507,6 +493,41 @@ void MeshRenderer::setMesh(QOpenGLFunctions_3_3_Core* gl, const wb::RenderMesh& 
     gl->glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(edges.size() * sizeof(float)),
                      edges.empty() ? nullptr : edges.data(), GL_DYNAMIC_DRAW);
 
+    gl->glBindBuffer(GL_ARRAY_BUFFER, 0);
+
+    setFaceMarks(gl, selectedFaces, hoveredFaces);
+}
+
+void MeshRenderer::setFaceMarks(QOpenGLFunctions_3_3_Core* gl,
+                                const std::vector<int>& selectedFaces,
+                                const std::vector<int>& hoveredFaces)
+{
+    if (solidVertexCount_ <= 0) return;
+
+    // Each face is marked once, then looked up per vertex: 0 plain, 1 hovered,
+    // 2 selected. Selection wins over hover, so a face being held keeps its
+    // blue fill while the cursor passes over it.
+    int faceSlots = 0;
+    for (int face : faceIds_) faceSlots = std::max(faceSlots, face + 1);
+    std::vector<unsigned char> faceMark(static_cast<std::size_t>(faceSlots), 0);
+    for (int face : hoveredFaces)
+        if (face >= 0 && face < faceSlots) faceMark[face] = 1;
+    for (int face : selectedFaces)
+        if (face >= 0 && face < faceSlots) faceMark[face] = 2;
+
+    std::vector<float> marks(static_cast<std::size_t>(solidVertexCount_), 0.0f);
+    for (int i = 0; i < solidVertexCount_; ++i) {
+        const int triangle = i / 3;
+        if (triangle >= static_cast<int>(faceIds_.size())) continue;
+        const int face = faceIds_[triangle];
+        if (face >= 0 && face < faceSlots)
+            marks[static_cast<std::size_t>(i)] = static_cast<float>(faceMark[face]);
+    }
+
+    gl->glBindBuffer(GL_ARRAY_BUFFER, markVbo_);
+    gl->glBufferData(GL_ARRAY_BUFFER,
+                     static_cast<GLsizeiptr>(marks.size() * sizeof(float)), marks.data(),
+                     GL_DYNAMIC_DRAW);
     gl->glBindBuffer(GL_ARRAY_BUFFER, 0);
 }
 
@@ -658,6 +679,7 @@ void MeshRenderer::drawOverlay(QOpenGLFunctions_3_3_Core* gl,
 void MeshRenderer::destroy(QOpenGLFunctions_3_3_Core* gl)
 {
     if (solidVbo_ != 0) gl->glDeleteBuffers(1, &solidVbo_);
+    if (markVbo_ != 0) gl->glDeleteBuffers(1, &markVbo_);
     if (solidVao_ != 0) gl->glDeleteVertexArrays(1, &solidVao_);
     if (edgeVbo_ != 0) gl->glDeleteBuffers(1, &edgeVbo_);
     if (edgeVao_ != 0) gl->glDeleteVertexArrays(1, &edgeVao_);
@@ -665,7 +687,8 @@ void MeshRenderer::destroy(QOpenGLFunctions_3_3_Core* gl)
     if (overlayVao_ != 0) gl->glDeleteVertexArrays(1, &overlayVao_);
     if (overlayFillVbo_ != 0) gl->glDeleteBuffers(1, &overlayFillVbo_);
     if (overlayFillVao_ != 0) gl->glDeleteVertexArrays(1, &overlayFillVao_);
-    solidVbo_ = solidVao_ = edgeVbo_ = edgeVao_ = 0;
+    solidVbo_ = solidVao_ = markVbo_ = edgeVbo_ = edgeVao_ = 0;
+    faceIds_.clear();
     overlayVbo_ = overlayVao_ = 0;
     overlayFillVbo_ = overlayFillVao_ = 0;
     solidVertexCount_ = 0;

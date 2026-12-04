@@ -329,7 +329,14 @@ private:
         std::vector<int> guides;
     };
 
+    /// History is bounded by steps and by memory. Whole-model snapshots are
+    /// cheap at sketch scale, but at tens of thousands of faces one step is
+    /// tens of megabytes, so the oldest are dropped until the stack fits.
     static constexpr std::size_t kMaxUndo = 100;
+    static constexpr std::size_t kMaxUndoBytes = 256u * 1024u * 1024u;
+
+    /// Heap the snapshot holds, near enough to decide what to drop.
+    static std::size_t snapshotBytes(const Snapshot& state);
 
     SelectionIds selectionIds() const;
     /// Rewrites the selection and group membership through stable ids, dropping

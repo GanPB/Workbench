@@ -975,7 +975,11 @@ int main(int argc, char** argv)
         extrudeCamera.setTarget({2.0, 1.5, 1.0});
         extrudeCamera.setDistance(14.0);
 
-        meshRenderer.setMesh(&gl, wb::triangulate(extruded.mesh()), {topFace});
+        // The marks arrive through their own path, exactly as a hover or a
+        // selection change does, so this also covers the route that no longer
+        // retriangulates or re-uploads the model.
+        meshRenderer.setMesh(&gl, wb::triangulate(extruded.mesh()));
+        meshRenderer.setFaceMarks(&gl, {topFace}, {});
         meshRenderer.setOverlay(&gl, {});
         renderFrame(gl, grid, extrudeCamera, &meshRenderer);
 

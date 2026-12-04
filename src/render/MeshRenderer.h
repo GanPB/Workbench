@@ -41,6 +41,15 @@ public:
                  const std::vector<int>& selectedFaces = {},
                  const std::vector<int>& hoveredFaces = {},
                  const glm::dvec3& reference = glm::dvec3(0.0));
+
+    /// Updates only the face cue marks, leaving the geometry buffers untouched.
+    /// A hover or selection change goes through here rather than re-triangulating
+    /// and re-uploading the model: the marks are one float per vertex in their
+    /// own buffer, so the cost follows the visible geometry, not the document.
+    void setFaceMarks(QOpenGLFunctions_3_3_Core* gl,
+                      const std::vector<int>& selectedFaces,
+                      const std::vector<int>& hoveredFaces);
+
     void draw(QOpenGLFunctions_3_3_Core* gl, const glm::mat4& viewProjection);
 
     /// X-ray: faces turn glassy and stop hiding the edges behind them, so the
@@ -74,7 +83,13 @@ private:
 
     unsigned int solidVao_ = 0;
     unsigned int solidVbo_ = 0;
+    /// Selection/hover marks, one float per vertex, in their own dynamic buffer
+    /// so a cue change does not touch the static geometry.
+    unsigned int markVbo_ = 0;
     int solidVertexCount_ = 0;
+    /// Face index per triangle, kept from the last setMesh so a mark update
+    /// needs no RenderMesh.
+    std::vector<int> faceIds_;
 
     unsigned int edgeVao_ = 0;
     unsigned int edgeVbo_ = 0;

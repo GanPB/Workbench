@@ -912,14 +912,21 @@ std::vector<int> Viewport::hoverFaces() const
 void Viewport::updateHighlight()
 {
     // The selection is the blue fill; whatever the active tool hovers is
-    // stippled over it. Both lists feed one upload, so a change in either is
-    // what triggers the redraw.
+    // stippled over it. Both are just per-vertex marks, so a cue change rewrites
+    // the mark buffer and nothing else: no retriangulation and no geometry
+    // upload, which is what made hovering a large model expensive.
     const std::vector<int> selected = selectTool_.selection();
     const std::vector<int> hovered = hoverFaces();
     if (selected == highlightedFaces_ && hovered == hoveredFaces_) return;
     highlightedFaces_ = selected;
     hoveredFaces_ = hovered;
-    if (ready_) rebuildModel();
+    if (!ready_) return;
+
+    const bool borrowed = QOpenGLContext::currentContext() != context();
+    if (borrowed) makeCurrent();
+    meshRenderer_.setFaceMarks(this, highlightedFaces_, hoveredFaces_);
+    if (borrowed) doneCurrent();
+    update();
 }
 
 void Viewport::setTool(ToolKind tool)

@@ -2,6 +2,62 @@
 
 Living handoff file. **Update this at the end of every work session.**
 
+## Session 190 — hover stops re-uploading the model, and history has a memory budget
+
+The first two items from session 189's list are done.
+
+- **Selection and hover marks own a buffer.** The renderer used to interleave a per-vertex cue
+  mark into the solid vertex data, so any hover or selection change had to retriangulate the whole
+  document, re-pack every buffer and upload the model again (5.5 MB at 20k faces, 13.7 MB at 50k).
+  `MeshRenderer` now keeps the static attributes at 11 floats a vertex and puts the mark in a
+  separate dynamic buffer; `setFaceMarks()` rewrites only that buffer, from the per-triangle face
+  ids kept by the last `setMesh()`. `Viewport::updateHighlight()` calls it instead of
+  `rebuildModel()`, borrowing the widget's context when the change arrives outside `paintGL`. A
+  hover now touches a few hundred kilobytes to a couple of megabytes instead of the whole model.
+  `render_smoke` exercises this route directly: it uploads the mesh with no marks and then selects
+  `topFace` through `setFaceMarks`, and still requires the selection fill to read blue.
+- **Undo is bounded by memory as well as steps.** `Mesh::memoryFootprint()` accounts for the vertex,
+  half-edge and face arrays, each face's openings, and the edge-slot, material and spatial-hash
+  maps. `Document::record()` sums that over the history after every edit and drops the oldest
+  snapshots until the stack fits `kMaxUndoBytes` (256 MB), always keeping the newest so one edit
+  can still be undone. The step cap stays at 100 for small documents.
+
+**Measured** (Release `-O2`, headless, temporary benchmark removed afterwards): a 20k-face mesh is
+**17.5 MB per snapshot**, so 100 steps would be 1.7 GB — close to the 1.9 GB RSS session 189 saw. A
+real 5k-face document built through `Document::addFace` peaked at **460 MB RSS** instead of growing
+without bound, and after 100 material edits it held **72 undo steps** in **440 MB**, at 11.2 ms per
+edit. Undoing all 72 took 147 ms.
+
+**Verified:** build clean; `ctest` 8/8, including the new `setFaceMarks` path in `render_smoke`.
+
+**Still open:** `Document::addFace` is still quadratic (5,000 separate faces took 27.4 s to draw in
+the benchmark), and picking still scans every face. The per-command undo deltas from session 189's
+list would remove the remaining snapshot cost entirely.
+
+## Session 189 — performance baseline at 1k–50k faces
+
+Measured headless on one core, Release (`-O2`), with a temporary benchmark built from the kernel,
+model and inference sources (not committed; the file and binary were removed afterwards). Faces
+were a grid of separate quads built through `Mesh::addFaceWelded` to measure steady-state work:
+
+| faces | triangulate | pickFace | one material edit (snapshot) | undo | save |
+|---|---|---|---|---|---|
+| 1,000 | 0.25 ms | 0.07 ms | 0.86 ms | 0.38 ms | 2.2 ms |
+| 5,000 | 1.5 ms | 0.33 ms | 5.8 ms | 3.3 ms | 13 ms |
+| 20,000 | 10.7 ms | 1.3 ms | 27.6 ms | 24.1 ms | 57 ms |
+| 50,000 | 27.8 ms | 3.4 ms | 83.9 ms | 85.8 ms | 143 ms |
+
+Undo history at 20,000 faces costs about **20 MB per step** (1.9 GB RSS for 100 edits), because each
+edit snapshots the whole document. Drawing through `Document::addFace` is **quadratic** in the number
+of faces: 1,000 separate faces took 0.59 s, 2,000 took 2.6 s — each add scans every existing face for
+containment/overlap.
+
+Also measured: a hover or selection change re-runs `triangulate` and re-packs/re-uploads every buffer
+(5.5 MB of solid vertices at 20k, 13.7 MB at 50k). Verdict: fine at sketch scale (≤5k faces), but
+20k+ needs work. First priorities, in order: per-command undo instead of whole-model snapshots (or a
+byte-bounded history), cache the render mesh by revision and update only the per-vertex mark on
+hover/selection, and index faces for `addFace`/picking instead of scanning them all.
+
 ## Session 188 — wood that reads as a board
 
 The four wood finishes were flat colour fields with rings around a world axis. The shader now

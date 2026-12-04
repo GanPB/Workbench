@@ -2034,6 +2034,19 @@ void Document::captureIntoActiveComponent(const Snapshot& before)
     }
 }
 
+std::size_t Document::snapshotBytes(const Snapshot& state)
+{
+    std::size_t bytes = sizeof(Snapshot);
+    bytes += state.mesh.memoryFootprint();
+    bytes += state.looseEdges.capacity() * sizeof(Segment);
+    bytes += state.guides.capacity() * sizeof(Segment);
+    bytes += state.texts.capacity() * sizeof(TextLabel);
+    bytes += state.points.capacity() * sizeof(PointMarker);
+    bytes += state.groups.capacity() * sizeof(Group);
+    bytes += state.components.capacity() * sizeof(Component);
+    return bytes;
+}
+
 void Document::record(const Snapshot& before)
 {
     // New geometry drawn while a component is open joins that component, so
@@ -2042,6 +2055,18 @@ void Document::record(const Snapshot& before)
 
     undo_.push_back(before);
     if (undo_.size() > kMaxUndo) undo_.erase(undo_.begin());
+
+    // A step cap alone let a large document hold gigabytes of snapshots: at
+    // 20k faces, 100 steps measured 1.9 GB of RSS. Drop the oldest steps until
+    // the history fits its memory budget, always keeping the newest one so a
+    // single edit can still be undone.
+    std::size_t bytes = 0;
+    for (const Snapshot& state : undo_) bytes += snapshotBytes(state);
+    while (undo_.size() > 1 && bytes > kMaxUndoBytes) {
+        bytes -= snapshotBytes(undo_.front());
+        undo_.erase(undo_.begin());
+    }
+
     redo_.clear();
 }
 
